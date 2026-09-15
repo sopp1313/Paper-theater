@@ -1,0 +1,42 @@
+# ── Python / Node / OS ──
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+web/dist/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.env
+
+# ── 모델 가중치 (절대 커밋 금지) ──
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+models/*
+!models/.gitkeep
+
+# ── 데이터·산출물 (용량·저작권) ──
+data/raw/*
+!data/raw/.gitkeep
+data/annot/*
+!data/annot/.gitkeep
+data/out/*
+!data/out/.gitkeep
+/out/
+*.npz
+
+# 테스트용 작은 파일은 예외로 커밋
+!tests/fixtures/**
+
+# 손 표본: 도안(SVG)만 커밋, 사진은 Drive
+samples/**/*.jpg
+samples/**/*.jpeg
+samples/**/*.heic
+
+# png·svg는 전역으로 무시하지 않는다 (README 그림, 웹 아이콘이 사라짐)
