@@ -44,8 +44,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ k: Math.min(Math.max(Math.round(k), 1), maxK) })
   },
   setMaxK: (maxK) => set((state) => ({ maxK, k: Math.min(state.k, maxK) })),
-  setLambda: (key, value) =>
-    set((state) => ({ lambda: { ...state.lambda, [key]: value } })),
+  setLambda: (key, value) => set((state) => ({ lambda: { ...state.lambda, [key]: value } })),
   setLayerVisibility: (layerId, visible) =>
     set((state) => ({
       layerVisibility: { ...state.layerVisibility, [layerId]: visible },

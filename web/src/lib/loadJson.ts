@@ -1,7 +1,4 @@
-export async function loadJson<T>(
-  url: string,
-  isValid: (data: unknown) => data is T,
-): Promise<T> {
+export async function loadJson<T>(url: string, isValid: (data: unknown) => data is T): Promise<T> {
   const res = await fetch(url)
   if (!res.ok) {
     throw new Error(`Failed to load JSON at ${url}: ${res.status} ${res.statusText}`)
