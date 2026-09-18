@@ -13,7 +13,7 @@ interface SliderProps {
 function Slider({ label, value, min, max, step, onChange, format }: SliderProps) {
   const display = format ? format(value) : value.toFixed(2)
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+    <label className="flex flex-col gap-1">
       <span>
         {label}: {display}
       </span>
@@ -24,6 +24,7 @@ function Slider({ label, value, min, max, step, onChange, format }: SliderProps)
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
+        className="w-[200px]"
       />
     </label>
   )
@@ -44,48 +45,54 @@ export function ControlPanel() {
   const setViewMode = useAppStore((s) => s.setViewMode)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: 16 }}>
-      <Slider
-        label="θ (관람 반각, deg)"
-        value={thetaDeg}
-        min={0}
-        max={90}
-        step={1}
-        onChange={setThetaDeg}
-        format={(v) => v.toFixed(0)}
-      />
-      <Slider
-        label="K (시트 수)"
-        value={k}
-        min={1}
-        max={maxK}
-        step={1}
-        onChange={setK}
-        format={(v) => v.toFixed(0)}
-      />
-      {LAMBDA_KEYS.map((key) => (
+    <aside className="flex flex-col gap-4 p-4">
+      <fieldset className="flex flex-col gap-3">
+        <legend>파라미터</legend>
         <Slider
-          key={key}
-          label={`λ_${key}`}
-          value={lambda[key]}
+          label="θ (관람 반각, deg)"
+          value={thetaDeg}
           min={0}
-          max={2}
-          step={0.05}
-          onChange={(value) => setLambda(key, value)}
+          max={90}
+          step={1}
+          onChange={setThetaDeg}
+          format={(v) => v.toFixed(0)}
         />
-      ))}
-      <div style={{ display: 'flex', gap: 8 }}>
+        <Slider
+          label="K (시트 수)"
+          value={k}
+          min={1}
+          max={maxK}
+          step={1}
+          onChange={setK}
+          format={(v) => v.toFixed(0)}
+        />
+        {LAMBDA_KEYS.map((key) => (
+          <Slider
+            key={key}
+            label={`λ_${key}`}
+            value={lambda[key]}
+            min={0}
+            max={2}
+            step={0.05}
+            onChange={(value) => setLambda(key, value)}
+          />
+        ))}
+      </fieldset>
+      <fieldset className="flex gap-2">
+        <legend>뷰 모드</legend>
         {VIEW_MODES.map((mode) => (
           <button
             key={mode}
             type="button"
             onClick={() => setViewMode(mode)}
             disabled={viewMode === mode}
+            aria-pressed={viewMode === mode}
+            className="rounded border px-2 py-1 disabled:opacity-50"
           >
             {mode}
           </button>
         ))}
-      </div>
-    </div>
+      </fieldset>
+    </aside>
   )
 }

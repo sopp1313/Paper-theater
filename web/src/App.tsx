@@ -1,16 +1,15 @@
 import { ControlPanel } from './views/ControlPanel'
 import { SceneView } from './views/SceneView'
 import { useAppStore } from './store/useAppStore'
-import './App.css'
 
 function App() {
   const viewMode = useAppStore((s) => s.viewMode)
 
   return (
-    <section id="center" style={{ display: 'flex', gap: 24, padding: 24 }}>
+    <main id="center" className="flex items-start gap-6 p-6">
       <ControlPanel />
       {viewMode === 'scene' && <SceneView />}
-    </section>
+    </main>
   )
 }
 

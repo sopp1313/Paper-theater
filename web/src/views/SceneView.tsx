@@ -4,7 +4,7 @@ import { OrbitControls } from '@react-three/drei'
 // J1-3 확인용: three + @react-three/fiber + @react-three/drei가 실제로 함께 뜨는지 검증
 export function SceneView() {
   return (
-    <div style={{ width: 320, height: 240, background: '#000' }}>
+    <figure className="h-60 w-80 bg-black">
       <Canvas camera={{ position: [2, 2, 2] }}>
         <ambientLight intensity={0.6} />
         <directionalLight position={[3, 3, 3]} />
@@ -14,6 +14,7 @@ export function SceneView() {
         </mesh>
         <OrbitControls />
       </Canvas>
-    </div>
+      <figcaption className="sr-only">3D 미리보기</figcaption>
+    </figure>
   )
 }
