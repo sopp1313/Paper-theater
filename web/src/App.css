@@ -1,0 +1,7 @@
+#center {
+  align-items: flex-start;
+}
+
+input[type='range'] {
+  width: 200px;
+}
