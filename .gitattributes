@@ -1,0 +1,57 @@
+# ============================================================
+# 줄바꿈 규약
+#
+# 3인이 Windows를 쓴다. 이 파일이 없으면 clone 만 해도 텍스트 파일 전체가
+# "수정됨"으로 보이고, 그 상태로 커밋하면 한 줄만 고친 PR이 229줄 변경으로
+# 나타나 리뷰가 불가능해진다.
+#
+# 저장소 안에서는 항상 LF, 체크아웃할 때도 LF 로 둔다.
+#
+# 이 파일을 넣은 뒤 한 번만 정규화한다 (한 사람이 하고 커밋):
+#   git add --renormalize .
+#   git status          # 줄바꿈만 바뀐 파일들이 보인다
+#   git commit -m "chore: LF 로 정규화"
+# ============================================================
+
+* text=auto eol=lf
+
+# 확실히 텍스트인 것
+*.py     text eol=lf
+*.pyi    text eol=lf
+*.md     text eol=lf
+*.txt    text eol=lf
+*.json   text eol=lf
+*.jsonl  text eol=lf
+*.toml   text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.cfg    text eol=lf
+*.ini    text eol=lf
+*.csv    text eol=lf
+*.ts     text eol=lf
+*.tsx    text eol=lf
+*.js     text eol=lf
+*.jsx    text eol=lf
+*.css    text eol=lf
+*.html   text eol=lf
+*.svg    text eol=lf
+.gitignore      text eol=lf
+.gitattributes  text eol=lf
+
+# Windows 배치 파일만 CRLF 여야 동작한다
+*.bat    text eol=crlf
+*.cmd    text eol=crlf
+
+# 이진 파일 — diff·머지를 시도하지 않는다
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.webp   binary
+*.pdf    binary
+*.npz    binary
+*.npy    binary
+*.pth    binary
+*.ckpt   binary
+*.onnx   binary
+*.safetensors binary
+*.zip    binary

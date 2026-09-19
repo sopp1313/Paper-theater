@@ -1,0 +1,60 @@
+# ============================================================
+# paper-theater / requirements.txt
+#
+# 3인이 같은 방법으로 설치한다. 아래 순서를 지킨다.
+#
+#   1) torch 를 먼저, 반드시 CPU 인덱스로 설치한다
+#   2) 그다음 pip install -r requirements.txt
+#
+# ------------------------------------------------------------
+# torch — CPU 빌드로 통일 (0-11, 0-14)
+#
+# 팀 기본 환경에 NVIDIA GPU가 없다 (Intel Iris Xe 내장 그래픽).
+# CPU판과 CUDA판을 섞어 깔면 추론 결과가 미세하게 달라지므로
+# 3인 모두 CPU 빌드를 쓴다. src/config.py 의 device 도 'cpu' 고정이다.
+#
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+#
+# NVIDIA GPU를 쓰게 되는 사람이 생기면 임의로 CUDA 빌드를 깔지 말고
+# 먼저 3인이 합의한다. 합의하면 이 머리말과 src/config.py 를 함께 고친다.
+# ============================================================
+
+torch
+torchvision
+
+# ---- 모델 (없으면 파이프라인 첫 모듈부터 동작 불가) ----
+transformers            # Depth Anything V2
+segment-anything        # SAM
+simple-lama-inpainting  # LaMa (4주차 연결)
+huggingface-hub
+timm
+
+# ---- 영상처리 ----
+# opencv-contrib-python 만 설치한다. opencv-python 을 함께 깔면
+# 충돌로 cv2.ximgproc 가 사라진다 (0-12). check_env.py 가 검사한다.
+opencv-contrib-python
+numpy
+scipy
+scikit-image
+scikit-learn
+Pillow
+
+# ---- 최적화 ----
+networkx
+PyMaxflow
+cvxpy
+mip
+
+# ---- 기하·도면 ----
+shapely
+pymatting
+# potrace 백엔드는 0-11e(= 정아람 J1-9)에서 정한다. 정해지면 여기에 추가한다.
+# 후보: potracer(순수 파이썬) / pypotrace / 시스템 potrace + subprocess
+
+# ---- 개발 ----
+pydantic>=2.0
+pytest
+black
+ruff
+pre-commit
+tqdm

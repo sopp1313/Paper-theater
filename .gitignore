@@ -40,3 +40,22 @@ samples/**/*.jpeg
 samples/**/*.heic
 
 # png·svg는 전역으로 무시하지 않는다 (README 그림, 웹 아이콘이 사라짐)
+
+# ── 아래는 0-세팅에서 추가 ──
+
+# labels.npy — README 의 파일 파이프라인이 이름을 정한 산출물.
+# data/out/* 로도 걸리지만 확장자로 한 번 더 막는다.
+*.npy
+# 테스트용 작은 파일은 계속 예외로 둔다 (gitignore 는 마지막 규칙이 이긴다)
+!tests/fixtures/**
+
+# 빌드·캐시
+build/
+dist/
+.mypy_cache/
+.ipynb_checkpoints/
+web/.vite/
+
+# 비밀값 — 예시 파일은 커밋한다
+.env.*
+!.env.example
