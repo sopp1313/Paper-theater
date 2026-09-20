@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import networkx as nx
 import numpy as np
 
 # 브로드캐스팅 중간 배열(청크 행 수 × width × n_seeds)의 원소 수 상한
@@ -62,3 +63,35 @@ def split_label_map() -> np.ndarray:
         ],
         dtype=np.int32,
     )
+
+
+def random_dag(n: int, density: float, seed: int = 0) -> nx.DiGraph:
+    """노드 0..n-1, 랜덤 순열 상 앞→뒤 쌍에만 density 비율로 간선을 넣은 DAG."""
+    if n < 0 or not 0.0 <= density <= 1.0:
+        raise ValueError("n must be >= 0 and density in [0, 1]")
+    rng = np.random.default_rng(seed)
+    perm = rng.permutation(n).tolist()
+    g = nx.DiGraph()
+    g.add_nodes_from(range(n))
+    for i in range(n - 1):
+        hit = np.flatnonzero(rng.random(n - i - 1) < density) + i + 1
+        g.add_edges_from((perm[i], perm[j]) for j in hit.tolist())
+    return g
+
+
+def inject_cycles(
+    g: nx.DiGraph, k: int, seed: int = 0
+) -> tuple[nx.DiGraph, list[tuple[int, int]]]:
+    """DAG 사본에 순환을 닫는 역방향 간선 k 개를 넣고, 넣은 간선 목록도 돌려준다."""
+    if k < 0:
+        raise ValueError(f"k must be >= 0, got {k}")
+    # u 에서 v 로 갈 수 있는 쌍만 후보다. v→u 를 넣어야 반드시 순환이 닫힌다
+    cand = [(v, u) for u in sorted(g) for v in sorted(nx.descendants(g, u))]
+    out = g.copy()
+    if not cand or k == 0:
+        return out, []
+    rng = np.random.default_rng(seed)
+    pick = rng.choice(len(cand), size=min(k, len(cand)), replace=False)
+    added = [cand[i] for i in pick.tolist()]
+    out.add_edges_from(added)
+    return out, added
