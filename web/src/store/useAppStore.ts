@@ -31,7 +31,7 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
-  thetaDeg: 30,
+  thetaDeg: 20,
   k: 1,
   maxK: 20,
   lambda: { d: 1, s: 1, c: 1, w: 1 },
