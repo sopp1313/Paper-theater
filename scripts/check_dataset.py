@@ -69,7 +69,11 @@ def main() -> int:
         errors.append("SOURCES.csv 가 없다")
     else:
         with open(src, encoding="utf-8", newline="") as f:
-            rows = {r["image_id"]: r for r in csv.DictReader(f)}
+            csv_rows = list(csv.DictReader(f))
+        for iid, count in sorted(Counter(r["image_id"] for r in csv_rows).items()):
+            if count != 1:
+                errors.append(f"{iid}: SOURCES.csv 에 {count}번 기록됨")
+        rows = {r["image_id"]: r for r in csv_rows}
         for iid in sorted(set(sizes) - set(rows)):
             errors.append(f"{iid}: SOURCES.csv 에 기록 없음")
         for iid in sorted(set(rows) - set(sizes)):

@@ -232,6 +232,8 @@ def region_meta(
     ``depth`` 를 주면 깊이 통계를 붙인다 (클수록 멂, [0,1]). 분할 단계는
     깊이 없이도 돌아야 하므로 선택이다.
     """
+    if depth is not None and depth.shape != labels.shape:
+        raise ValueError(f"깊이맵 {depth.shape} 과 라벨맵 {labels.shape} 크기가 다르다")
     h, w = labels.shape
     n = int(labels.max()) + 1
     flat = labels.ravel()
@@ -367,7 +369,12 @@ def segment_image(
     sam_out = run_sam(img, **sam_override)
     t_sam = time.perf_counter() - t_sam0
 
-    labels, filled, stats = masks_to_labels([m["segmentation"] for m in sam_out], img.shape[:2])
+    labels, filled, stats = masks_to_labels(
+        [m["segmentation"] for m in sam_out],
+        img.shape[:2],
+        min_area=min_area,
+        min_width=min_width,
+    )
     check_contract(labels)
     regions = region_meta(labels, filled=filled, depth=depth)
 
