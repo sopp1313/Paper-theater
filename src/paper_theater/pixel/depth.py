@@ -6,7 +6,8 @@
 --------
 - float32, 작업 해상도(장변 1024). ``segment.py`` 라벨맵과 크기가 같다
 - **[0, 1], 클수록 멀다.** 0 이 가장 가깝고 1 이 가장 멀다
-- 이미지별 정규화라 이미지 간 비교는 불가능하다
+- 이미지별 로그 시차 정규화 (1~99 백분위 클립). 이미지 간 비교는 불가능하다
+- depth.npz 에는 'raw'(모델 원출력)도 들어 있다. 받는 쪽은 'depth' 만 쓰면 된다
 - 불확실도는 아직 없다 (L2-1a). 0 으로 채우지 않고 저장하지 않는다
 
 왜 pipeline 을 안 쓰나
@@ -57,21 +58,48 @@ UPSAMPLE_METHODS: tuple[str, ...] = ("guided_filter", "joint_bilateral", "naive_
 # ---------------------------------------------------------------------------
 
 
-def normalize_far(raw: np.ndarray, *, raw_larger_is_near: bool | None = None) -> np.ndarray:
+def normalize_far(
+    raw: np.ndarray,
+    *,
+    raw_larger_is_near: bool | None = None,
+    mode: str | None = None,
+    clip: tuple[float, float] | None = None,
+) -> np.ndarray:
     """원출력을 [0,1] "클수록 멀다" 로 바꾼다.
 
-    역수(1/d)가 아니라 선형 반전이다. 상대 깊이에는 스케일·오프셋이 없어서
-    역수를 취해도 물리 깊이가 되지 않고, 먼 곳에서 값이 발산해 τ 기준이
-    이미지마다 달라진다. 깊이 범위(p90-p10)와 τ 가 스케일에 의존하므로 [0,1]
-    선형으로 고정한다.
+    mode="log" (기본)
+        시차를 양수로 옮긴 뒤 -log 를 취하고, 백분위로 잘라 [0,1] 로 편다.
+        거리 비율이 같은 간격이 된다 (2 m 와 4 m 사이 = 10 m 와 20 m 사이).
+    mode="linear"
+        값을 선형으로 뒤집는다. 가까운 물체 하나가 범위를 다 차지해 먼 쪽이
+        뭉개진다. 비교용으로만 남긴다.
+
+    역수(1/시차)는 쓰지 않는다. 상대 깊이에는 스케일·오프셋이 없어 역수를 취해도
+    물리 깊이가 되지 않고, 이번엔 먼 쪽이 범위를 다 차지해 가까운 쪽이 뭉개진다.
     """
-    near = CFG.pixel.depth_raw_larger_is_near if raw_larger_is_near is None else raw_larger_is_near
+    p = CFG.pixel
+    near = p.depth_raw_larger_is_near if raw_larger_is_near is None else raw_larger_is_near
+    mode = p.depth_normalization if mode is None else mode
+    lo_p, hi_p = p.depth_clip_percentile if clip is None else clip
     r = raw.astype(np.float64)
-    lo, hi = float(r.min()), float(r.max())
-    if hi - lo < 1e-12:
+    span = float(r.max() - r.min())
+    if span < 1e-12:
         return np.zeros(raw.shape, np.float32)
-    n = (r - lo) / (hi - lo)
-    return (1.0 - n if near else n).astype(np.float32)
+
+    if mode == "linear":
+        far = -r if near else r
+    elif mode == "log":
+        # 시차를 (0, 1] 로 옮기고 바닥을 둔다. 방향이 반대인 모델이면 먼저 뒤집는다
+        disp = r if near else (r.max() - r)
+        disp = (disp - disp.min()) / span + 1e-3
+        far = -np.log(disp)
+    else:
+        raise ValueError(f"모르는 정규화 '{mode}'. 'log' 또는 'linear'")
+
+    lo, hi = np.percentile(far, [lo_p, hi_p])
+    if hi - lo < 1e-12:
+        lo, hi = far.min(), far.max()
+    return np.clip((far - lo) / (hi - lo), 0.0, 1.0).astype(np.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -81,6 +109,15 @@ def normalize_far(raw: np.ndarray, *, raw_larger_is_near: bool | None = None) ->
 
 def _guide01(img_rgb: np.ndarray) -> np.ndarray:
     return img_rgb.astype(np.float32) / 255.0
+
+
+def guided_radius(low_h: int, guide_h: int) -> int:
+    """업샘플 배율에 맞춘 guidedFilter 반경.
+
+    config 값이 0 이면 자동. 반경이 배율보다 크면 키우는 것보다 뭉개는 게 많다.
+    """
+    r = CFG.pixel.guided_filter_radius
+    return r if r > 0 else max(2, round(guide_h / max(low_h, 1)))
 
 
 def upsample(
@@ -118,19 +155,30 @@ def upsample(
     return np.clip(out, 0.0, 1.0).astype(np.float32)
 
 
-def edge_sharpness(depth: np.ndarray, labels: np.ndarray) -> float:
-    """영역 경계에서의 깊이 기울기 평균 ÷ 영역 내부 기울기 평균.
+def sharpness_stats(depth: np.ndarray, labels: np.ndarray) -> dict[str, float]:
+    """업샘플 방식 비교용 간이 수치.
 
-    클수록 깊이 불연속이 경계에 몰려 있다 = 경계 보존이 잘 됐다.
-    세 업샘플 방식을 비교하는 간이 지표다 (정식 지표는 관계 방향 정확도).
+    edge      영역 경계 ±1 px 의 깊이 기울기 평균. **클수록 경계가 또렷하다**
+    interior  경계에서 5 px 밖의 기울기 평균. 작을수록 평평하다
+    ratio     edge / interior
+
+    ratio 만 보면 안 된다. 전체를 뭉개도 내부가 더 많이 평평해져 ratio 가 오른다.
+    실제로 naive 블러가 guided 와 같은 ratio 를 낸 적이 있다. edge 를 함께 본다.
+
+    정식 지표는 관계 방향 정확도(L3-1)다. 이건 주석 전에 쓰는 대용이다.
     """
+    import cv2
+
     gy, gx = np.gradient(depth.astype(np.float64))
     g = np.hypot(gx, gy)
-    edge = np.zeros(labels.shape, bool)
-    edge[:, :-1] |= labels[:, :-1] != labels[:, 1:]
-    edge[:-1, :] |= labels[:-1, :] != labels[1:, :]
-    inner = ~edge
-    return float(g[edge].mean() / max(g[inner].mean(), 1e-12))
+    e = np.zeros(labels.shape, bool)
+    e[:, :-1] |= labels[:, :-1] != labels[:, 1:]
+    e[:-1, :] |= labels[:-1, :] != labels[1:, :]
+    eu = e.astype(np.uint8)
+    near = cv2.dilate(eu, np.ones((3, 3), np.uint8)).astype(bool)
+    far = ~cv2.dilate(eu, np.ones((11, 11), np.uint8)).astype(bool)
+    edge, interior = float(g[near].mean()), float(g[far].mean())
+    return {"edge": edge, "interior": interior, "ratio": edge / max(interior, 1e-12)}
 
 
 # ---------------------------------------------------------------------------
@@ -220,13 +268,15 @@ def estimate_depth(image_path: str | Path, *, method: Method = "guided_filter") 
             "dtype": "float32",
             "range": [0.0, 1.0],
             "direction": "클수록 멀다",
-            "normalization": "이미지별 선형. 이미지 간 비교 불가",
+            "normalization": f"이미지별 {p.depth_normalization}, 백분위 {list(p.depth_clip_percentile)} 클립. 이미지 간 비교 불가",
             "uncertainty": None,
         },
         "params": {
             "model": CFG.models.depth_model_id,
             "model_source": _model_source(),
             "raw_larger_is_near": p.depth_raw_larger_is_near,
+            "normalization": p.depth_normalization,
+            "clip_percentile": list(p.depth_clip_percentile),
             "upsample": method,
             "guided_filter_radius": p.guided_filter_radius,
             "guided_filter_eps": p.guided_filter_eps,
@@ -241,7 +291,9 @@ def estimate_depth(image_path: str | Path, *, method: Method = "guided_filter") 
 def save_depth(res: DepthResult, out_dir: str | Path) -> Path:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(out / "depth.npz", depth=res.depth)
+    # raw 는 모델 원출력(저해상도, 가공 없음). 정규화를 바꿔 다시 돌릴 때와
+    # L2-1a 불확실도 실험에 쓴다. 받는 쪽은 'depth' 키만 보면 된다.
+    np.savez_compressed(out / "depth.npz", depth=res.depth, raw=res.raw.astype(np.float32))
     (out / "depth.json").write_text(
         json.dumps(res.meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
     )

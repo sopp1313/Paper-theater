@@ -10,15 +10,16 @@ import pytest
 from paper_theater.pixel.depth import (
     UPSAMPLE_METHODS,
     attach_depth_to_regions,
-    edge_sharpness,
+    guided_radius,
     normalize_far,
+    sharpness_stats,
     upsample,
 )
 
 
 def test_normalize_far_flips_disparity():
     raw = np.array([[10.0, 5.0, 0.0]])  # 원출력: 왼쪽이 가장 가깝다
-    d = normalize_far(raw, raw_larger_is_near=True)
+    d = normalize_far(raw, raw_larger_is_near=True, mode="linear", clip=(0, 100))
     assert d.dtype == np.float32
     assert d.min() == 0.0 and d.max() == 1.0
     assert d[0, 0] == 0.0 and d[0, 2] == 1.0, "가까운 쪽이 0, 먼 쪽이 1"
@@ -26,8 +27,30 @@ def test_normalize_far_flips_disparity():
 
 def test_normalize_far_keeps_depth_direction():
     raw = np.array([[0.0, 5.0, 10.0]])
-    d = normalize_far(raw, raw_larger_is_near=False)
+    d = normalize_far(raw, raw_larger_is_near=False, mode="linear", clip=(0, 100))
     assert d[0, 0] == 0.0 and d[0, 2] == 1.0
+
+
+@pytest.mark.parametrize("near", [True, False])
+def test_log_normalization_keeps_order(near):
+    rng = np.random.default_rng(0)
+    raw = rng.random((20, 20)) * 5
+    d = normalize_far(raw, raw_larger_is_near=near, mode="log", clip=(0, 100))
+    order = np.argsort(raw.ravel())
+    dd = d.ravel()[order]
+    assert (np.diff(dd) <= 1e-6).all() if near else (np.diff(dd) >= -1e-6).all()
+    assert d.min() == 0.0 and d.max() == 1.0
+
+
+def test_log_spreads_far_scene_that_linear_squashes():
+    """p001 에서 실제로 겪은 문제 — 가까운 물체 하나 때문에 먼 쪽이 뭉개진다."""
+    far_scene = np.linspace(0.2, 1.0, 900)  # 시차 작음 = 멀다
+    near_bush = np.full(100, 6.0)  # 시차 큼 = 아주 가깝다
+    raw = np.r_[far_scene, near_bush].reshape(10, 100)
+    lin = normalize_far(raw, mode="linear", clip=(0, 100)).ravel()[:900]
+    log = normalize_far(raw, mode="log", clip=(0, 100)).ravel()[:900]
+    assert np.ptp(lin) < 0.2, "선형이면 먼 쪽 900화소가 좁은 구간에 몰린다"
+    assert np.ptp(log) > 0.4, "로그는 먼 쪽을 넓게 편다"
 
 
 def test_normalize_far_flat_input():
@@ -53,6 +76,12 @@ def test_upsample_shape_and_range(method):
     assert d.min() >= 0.0 and d.max() <= 1.0
 
 
+def test_guided_radius_follows_upsample_ratio():
+    """반경이 배율보다 크면 키우는 것보다 뭉개는 게 많다 (p001 에서 실제로 겪음)."""
+    assert guided_radius(518, 709) == 2
+    assert guided_radius(180, 720) == 4
+
+
 def test_guided_filter_survives_gray_guide():
     """R=G=B 인 guide 는 RGB 공분산이 특이해 eps 가 작으면 guidedFilter 가 망가진다.
 
@@ -60,9 +89,9 @@ def test_guided_filter_survives_gray_guide():
     config.guided_filter_eps 를 누가 너무 작게 바꾼 것이다.
     """
     img, low, labels = _step_scene()
-    g = edge_sharpness(upsample(low, img, "guided_filter"), labels)
-    n = edge_sharpness(upsample(low, img, "naive_blur"), labels)
-    assert g > n, f"guided {g:.2f} 가 naive {n:.2f} 보다 선명해야 한다"
+    g = sharpness_stats(upsample(low, img, "guided_filter"), labels)["edge"]
+    n = sharpness_stats(upsample(low, img, "naive_blur"), labels)["edge"]
+    assert g > n, f"guided 경계 {g:.4f} 가 naive {n:.4f} 보다 커야 한다"
 
 
 def test_unknown_method():

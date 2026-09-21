@@ -180,7 +180,14 @@ class ModelSpec:
 class PixelSpec:
     """깊이 추정·분할·관계 추출 파라미터."""
 
-    guided_filter_radius: int = 8
+    guided_filter_radius: int = 0
+    """cv2.ximgproc.guidedFilter 반경 [px]. **0 이면 업샘플 배율에서 자동으로 정한다.**
+
+    반경은 키우는 폭에 맞춰야 한다. 고정 8 을 쓰다가 실제 사진에서 guided 가
+    joint bilateral·naive 보다 흐려졌다. 원인은 Depth Anything 원출력이 518x742,
+    작업 해상도가 709x1024 라 배율이 1.38 배뿐인데 반경 8 로 뭉갰던 것이다.
+    자동값은 max(2, round(배율)) 이다.
+    """
     """cv2.ximgproc.guidedFilter 반경 [px]. 원본 컬러를 guide로 쓴다."""
 
     guided_filter_eps: float = 1e-2
@@ -197,6 +204,20 @@ class PixelSpec:
 
     depth.py 가 이걸 보고 뒤집어 "클수록 멀다" 로 저장한다. 공식 문서에 명시가
     없어 **L1-3 육안 확인으로 확정**한다. 틀렸으면 이 값만 바꾼다.
+    """
+
+    depth_normalization: str = "log"
+    """원출력(시차) → [0,1] 변환. "log" 또는 "linear".
+
+    "linear" 는 시차를 선형으로 뒤집는데, 가까운 물체 하나가 값 범위를 다 차지해
+    먼 쪽이 0.7~1.0 에 몰린다. p001 에서 화소의 85% 가 0.7 이상이었고 τ=0.2 병합이
+    61 영역을 5 개로 뭉갰다. "log" 는 -log(시차) 라 거리 비율을 같은 간격으로 펼친다.
+    제안서 3.3 이 지각 깊이를 log 로 정의한 것과 같은 생각이다.
+    """
+
+    depth_clip_percentile: tuple[float, float] = (1.0, 99.0)
+    """정규화 전에 이 백분위 밖을 잘라낸다. 하늘처럼 시차가 0 에 가까운 곳이
+    로그에서 발산해 범위를 다 차지하는 걸 막는다.
     """
 
     jbu_diameter: int = 9

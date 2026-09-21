@@ -57,11 +57,11 @@ def main() -> int:
     from paper_theater.pixel.depth import (
         UPSAMPLE_METHODS,
         attach_depth_to_regions,
-        edge_sharpness,
         estimate_depth,
         normalize_far,
         save_depth,
         save_preview,
+        sharpness_stats,
         upsample,
     )
 
@@ -102,9 +102,12 @@ def main() -> int:
             print(f"  regions.json 에 깊이 통계 붙임 ({n}개 영역)")
             if args.compare:
                 labels = np.load(out_dir / "labels.npy")
+                print(f"    {'방식':<18}{'경계±1px':>10}{'내부':>9}{'비':>7}")
                 for m in UPSAMPLE_METHODS:
                     d = res.depth if m == args.upsample else extra[m]
-                    print(f"    경계 선명도 {m:<16} {edge_sharpness(d, labels):6.2f}")
+                    s = sharpness_stats(d, labels)
+                    print(f"    {m:<18}{s['edge']:10.4f}{s['interior']:9.4f}{s['ratio']:7.2f}")
+                print("    경계 값이 클수록 또렷하다. 비만 보면 전체를 뭉갠 쪽이 유리해진다")
         print(
             f"  → {out_dir.relative_to(ROOT).as_posix()}/depth_preview.png 를 열어 확인할 것 (L1-3)"
         )

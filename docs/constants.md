@@ -116,9 +116,11 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 
 | 상수 | 값 | 뜻 |
 | --- | --- | --- |
-| `guided_filter_radius` | 8 px | `cv2.ximgproc.guidedFilter` 반경 |
+| `guided_filter_radius` | **0 = 자동** | `max(2, round(업샘플 배율))`. 고정 8 은 배율 1.38 배에서 오히려 뭉갰다 |
 | `guided_filter_eps` | **1e-2** | guide 를 [0,1] RGB 로 쓸 때. 1e-3 이하면 공분산이 특이해져 오히려 뭉갠다 |
-| `depth_raw_larger_is_near` | True | Depth Anything 원출력 방향 가정. **L1-3 육안 확인으로 확정** |
+| `depth_raw_larger_is_near` | True | Depth Anything 원출력은 클수록 가깝다. **L1-3 에서 확인** (p001: 위 0.17, 아래 4.81) |
+| `depth_normalization` | **log** | -log(시차) 후 [0,1]. 선형은 p001 에서 화소 85% 가 0.7 이상에 몰려 τ 병합이 무너졌다 |
+| `depth_clip_percentile` | 1 ~ 99 | 로그에서 하늘 쪽이 발산하지 않게 자른다 |
 | `jbu_diameter` / `jbu_sigma_color` / `jbu_sigma_space` | 9 / 0.1 / 8 | joint bilateral 비교군 (L1-11) |
 | `naive_downscale` | 4 | ablation 1/4 다운·업샘플 (L1-10). 기존 프로토타입과 같은지 확인할 것 |
 | `min_region_area_px` | 400 px | 이보다 작은 성분은 이웃에 흡수 (L1-6) |
