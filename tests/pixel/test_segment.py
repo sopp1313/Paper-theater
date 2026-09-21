@@ -159,3 +159,10 @@ def test_save_preview_follows_label_size(tmp_path):
     labels[:, 20:] = 1
     save_preview(img, labels, tmp_path / "p.png")
     assert Image.open(tmp_path / "p.png").size == (40 * 2 + 8, 60)
+
+
+def test_region_meta_rejects_depth_size_mismatch():
+    """깊이맵이 라벨맵과 크기가 다르면 잘못된 화소로 통계를 내지 않고 멈춘다."""
+    labels = np.zeros((10, 12), np.int32)
+    with pytest.raises(ValueError):
+        region_meta(labels, depth=np.zeros((20, 24), np.float32))
