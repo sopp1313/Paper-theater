@@ -42,10 +42,10 @@ from paper_theater.pixel.segment import resize_long_side
 __all__ = [
     "UPSAMPLE_METHODS",
     "DepthResult",
-    "attach_depth_to_regions",
     "estimate_depth",
     "infer_raw",
     "normalize_far",
+    "region_depth_stats",
     "upsample",
 ]
 
@@ -139,7 +139,7 @@ def upsample(
         out = cv2.ximgproc.guidedFilter(
             guide=_guide01(guide_rgb),
             src=base,
-            radius=p.guided_filter_radius,
+            radius=guided_radius(low.shape[0], h),
             eps=p.guided_filter_eps,
         )
     elif method == "joint_bilateral":
@@ -278,7 +278,8 @@ def estimate_depth(image_path: str | Path, *, method: Method = "guided_filter") 
             "normalization": p.depth_normalization,
             "clip_percentile": list(p.depth_clip_percentile),
             "upsample": method,
-            "guided_filter_radius": p.guided_filter_radius,
+            "guided_filter_radius": guided_radius(raw.shape[0], img.shape[0]),
+            "guided_filter_radius_auto": p.guided_filter_radius == 0,
             "guided_filter_eps": p.guided_filter_eps,
             "device": CFG.resolve_device(),
         },
@@ -288,42 +289,37 @@ def estimate_depth(image_path: str | Path, *, method: Method = "guided_filter") 
     return DepthResult(image_path.stem, depth, img, raw, meta)
 
 
-def save_depth(res: DepthResult, out_dir: str | Path) -> Path:
+def save_depth(
+    res: DepthResult, out_dir: str | Path, *, regions: list[dict[str, Any]] | None = None
+) -> Path:
+    """depth.npz · depth.json 저장. ``regions`` 가 있으면 depth.json 의 "regions" 에 넣는다."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     # raw 는 모델 원출력(저해상도, 가공 없음). 정규화를 바꿔 다시 돌릴 때와
     # L2-1a 불확실도 실험에 쓴다. 받는 쪽은 'depth' 키만 보면 된다.
     np.savez_compressed(out / "depth.npz", depth=res.depth, raw=res.raw.astype(np.float32))
+    doc = dict(res.meta)
+    if regions is not None:
+        doc["regions"] = regions
+        doc["regions_labels"] = "labels.npy"
     (out / "depth.json").write_text(
-        json.dumps(res.meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+        json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
     return out
 
 
-def attach_depth_to_regions(out_dir: str | Path, depth: np.ndarray) -> int | None:
-    """같은 폴더에 labels.npy·regions.json 이 있으면 영역별 깊이 통계를 붙인다.
+def region_depth_stats(labels: np.ndarray, depth: np.ndarray) -> list[dict[str, Any]]:
+    """영역별 깊이 통계. depth.json 의 "regions" 에 들어간다.
 
-    반환: 갱신한 영역 수. 파일이 없으면 None.
+    regions.json 은 segment 단계의 파일이라 여기서 고치지 않는다
+    (README: 각 단계는 자기 파일만 쓰고, 앞 단계 파일은 읽기만 한다).
     """
     from paper_theater.pixel.segment import region_meta
 
-    out = Path(out_dir)
-    lab_p, reg_p = out / "labels.npy", out / "regions.json"
-    if not (lab_p.exists() and reg_p.exists()):
-        return None
-    labels = np.load(lab_p)
     if labels.shape != depth.shape:
         raise ValueError(f"라벨맵 {labels.shape} 과 깊이맵 {depth.shape} 크기가 다르다")
-    doc = json.loads(reg_p.read_text(encoding="utf-8"))
-    stats = {r["id"]: r for r in region_meta(labels, depth=depth)}
     keys = ("depth_median", "depth_p10", "depth_p90", "depth_range")
-    for r in doc["regions"]:
-        r.update({k: stats[r["id"]][k] for k in keys})
-    doc["depth_attached"] = True
-    reg_p.write_text(
-        json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
-    )
-    return len(doc["regions"])
+    return [{"id": r["id"], **{k: r[k] for k in keys}} for r in region_meta(labels, depth=depth)]
 
 
 def save_preview(res: DepthResult, path: Path, extra: dict[str, np.ndarray] | None = None) -> None:
