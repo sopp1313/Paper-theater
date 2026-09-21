@@ -19,6 +19,7 @@ from paper_theater.pixel.segment import (
     components4,
     masks_to_labels,
     region_meta,
+    save_preview,
 )
 
 H, W = 60, 80
@@ -147,3 +148,14 @@ def test_thick_region_is_not_absorbed_by_width_rule():
     a, b = rect(0, 60, 0, 40), rect(0, 60, 40, 80)
     _, _, st = masks_to_labels([a, b], (H, W), min_area=10, min_width=4)
     assert st.n_regions == 2
+
+
+def test_save_preview_follows_label_size(tmp_path):
+    """미리보기는 설정값이 아니라 라벨맵 크기를 따른다 (PR #21 리뷰)."""
+    Image = pytest.importorskip("PIL.Image")
+
+    img = np.zeros((300, 200, 3), np.uint8)
+    labels = np.zeros((60, 40), np.int32)
+    labels[:, 20:] = 1
+    save_preview(img, labels, tmp_path / "p.png")
+    assert Image.open(tmp_path / "p.png").size == (40 * 2 + 8, 60)

@@ -9,9 +9,11 @@ import pytest
 
 from paper_theater.pixel.depth import (
     UPSAMPLE_METHODS,
-    attach_depth_to_regions,
+    DepthResult,
     guided_radius,
     normalize_far,
+    region_depth_stats,
+    save_depth,
     sharpness_stats,
     upsample,
 )
@@ -100,26 +102,48 @@ def test_unknown_method():
         upsample(low, img, "bicubic")
 
 
-def test_attach_depth_to_regions(tmp_path):
+def test_upsample_uses_resolved_guided_radius(monkeypatch):
+    """upsample 이 config 값(0)이 아니라 배율로 계산한 반경을 실제로 넘기는지 (PR #22 리뷰)."""
+    import cv2
+
+    seen = {}
+    real = cv2.ximgproc.guidedFilter
+
+    def spy(**kw):
+        seen["radius"] = kw["radius"]
+        return real(**kw)
+
+    monkeypatch.setattr(cv2.ximgproc, "guidedFilter", spy)
+    low = np.random.default_rng(0).random((50, 40)).astype(np.float32)
+    img = np.zeros((200, 160, 3), np.uint8)
+    upsample(low, img, "guided_filter")
+    assert seen["radius"] == guided_radius(50, 200) == 4
+
+
+def test_region_depth_stats():
     labels = np.zeros((4, 6), np.int32)
     labels[:, 3:] = 1
-    np.save(tmp_path / "labels.npy", labels)
-    (tmp_path / "regions.json").write_text(
-        json.dumps({"regions": [{"id": 0}, {"id": 1}]}), encoding="utf-8"
-    )
     depth = np.tile(np.linspace(0, 1, 6, dtype=np.float32), (4, 1))
-    assert attach_depth_to_regions(tmp_path, depth) == 2
-    doc = json.loads((tmp_path / "regions.json").read_text(encoding="utf-8"))
-    assert doc["depth_attached"] is True
-    assert doc["regions"][0]["depth_median"] < doc["regions"][1]["depth_median"]
+    regs = region_depth_stats(labels, depth)
+    assert [r["id"] for r in regs] == [0, 1]
+    assert regs[0]["depth_median"] < regs[1]["depth_median"]
 
 
-def test_attach_depth_skips_without_segment(tmp_path):
-    assert attach_depth_to_regions(tmp_path, np.zeros((2, 2), np.float32)) is None
-
-
-def test_attach_depth_rejects_size_mismatch(tmp_path):
-    np.save(tmp_path / "labels.npy", np.zeros((4, 4), np.int32))
-    (tmp_path / "regions.json").write_text('{"regions": []}', encoding="utf-8")
+def test_region_depth_stats_rejects_size_mismatch():
     with pytest.raises(ValueError):
-        attach_depth_to_regions(tmp_path, np.zeros((5, 5), np.float32))
+        region_depth_stats(np.zeros((4, 4), np.int32), np.zeros((5, 5), np.float32))
+
+
+def test_save_depth_keeps_segment_file_untouched(tmp_path):
+    """깊이 통계는 depth.json 에 들어가고 regions.json 은 그대로다 (README 파일 소유 규칙)."""
+    labels = np.zeros((4, 6), np.int32)
+    labels[:, 3:] = 1
+    reg_p = tmp_path / "regions.json"
+    reg_p.write_text('{"regions": [{"id": 0}, {"id": 1}]}', encoding="utf-8")
+    before = reg_p.read_bytes()
+    depth = np.tile(np.linspace(0, 1, 6, dtype=np.float32), (4, 1))
+    res = DepthResult("t", depth, np.zeros((4, 6, 3), np.uint8), depth, {"image_id": "t"})
+    save_depth(res, tmp_path, regions=region_depth_stats(labels, depth))
+    doc = json.loads((tmp_path / "depth.json").read_text(encoding="utf-8"))
+    assert [r["id"] for r in doc["regions"]] == [0, 1]
+    assert reg_p.read_bytes() == before
