@@ -423,10 +423,21 @@ def save_result(res: SegmentResult, out_dir: str | Path | None = None, *, previe
 
 
 def save_preview(img_rgb: np.ndarray, labels: np.ndarray, path: Path) -> None:
-    """원본 | 라벨 색칠 + 경계선. L1-6 육안 확인용."""
+    """원본 | 라벨 색칠 + 경계선. L1-6 육안 확인용.
+
+    ``img_rgb`` 는 ``labels`` 크기에 맞춰 줄인다. 설정값(장변 길이)을 다시 읽지 않으므로
+    segment_image 가 다른 해상도로 돌았어도 크기가 어긋나지 않는다.
+    """
+    import cv2
     from PIL import Image
 
-    img = resize_long_side(img_rgb)
+    h, w = labels.shape
+    img = img_rgb
+    if img.shape[:2] != (h, w):
+        shrink = img.shape[0] > h
+        img = cv2.resize(
+            img_rgb, (w, h), interpolation=cv2.INTER_AREA if shrink else cv2.INTER_LINEAR
+        )
     rng = np.random.default_rng(0)
     pal = rng.integers(40, 230, size=(int(labels.max()) + 1, 3), dtype=np.uint8)
     col = pal[labels]
