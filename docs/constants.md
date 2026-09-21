@@ -136,6 +136,8 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 | `sam_sweep` | 3조합 | L1-8 파라미터 스윕 후보 (points/iou/stability/min_area) |
 | `merge_tau_sweep` | 0.05 / 0.10 / 0.15 / 0.20 | L2-4 τ 스윕 후보 |
 | `merge_hist_bins` | 256 | 병합 판정에서 깊이 백분위를 근사하는 히스토그램 구간 수 |
+| `direction_min_depth_diff` | 0.005 | 밴드 중앙값 차가 이보다 작으면 방향 미정 (L2-8) |
+| `confidence_scale` | 1.0 | L2-11 임시 신뢰도 척도 |
 
 ## 관계 신뢰도 가중치 (제안서 2.3)
 

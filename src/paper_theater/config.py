@@ -285,6 +285,21 @@ class PixelSpec:
     boundary_band_px: int = 3
     """공유 경계 ±k px 밴드. 이 밴드의 깊이 중앙값을 비교해 방향을 정한다 (L2-8)."""
 
+    direction_min_depth_diff: float = 0.005
+    """밴드 중앙값 차가 이보다 작으면 방향을 정하지 않는다 (direction = 0).
+
+    깊이는 [0,1] 정규화 단위다. 합성 표본의 3→5 간선이 0.006 차이라
+    이보다 크게 잡으면 그 표본의 순환이 사라진다. L3-1 정확도 측정 후 조정한다.
+    """
+
+    confidence_scale: float = 1.0
+    """L2-11 임시 신뢰도 c = 1 − exp(−|Δd| · L / scale).
+
+    Δd 는 밴드 중앙값 차 [0,1], L 은 공유 경계 길이 [px]. "깊이 차 × 경계 길이"
+    두 특징만 쓴다. 불확실도·T-junction 은 4주차라 쓰지 않는다. 5-fold 학습
+    (ConfidenceSpec) 으로 대체되기 전까지의 임시식이다.
+    """
+
     merge_tau_sweep: tuple[float, ...] = (0.05, 0.10, 0.15, 0.20)
     """L2-4 τ 스윕 후보. merge_depth_range_tau 확정 전까지 이 값들을 돌린다."""
 
