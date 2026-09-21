@@ -180,6 +180,58 @@ class ModelSpec:
 class PixelSpec:
     """깊이 추정·분할·관계 추출 파라미터."""
 
+    guided_filter_radius: int = 0
+    """cv2.ximgproc.guidedFilter 반경 [px]. **0 이면 업샘플 배율에서 자동으로 정한다.**
+
+    반경은 키우는 폭에 맞춰야 한다. 고정 8 을 쓰다가 실제 사진에서 guided 가
+    joint bilateral·naive 보다 흐려졌다. 원인은 Depth Anything 원출력이 518x742,
+    작업 해상도가 709x1024 라 배율이 1.38 배뿐인데 반경 8 로 뭉갰던 것이다.
+    자동값은 max(2, round(배율)) 이다.
+    """
+    """cv2.ximgproc.guidedFilter 반경 [px]. 원본 컬러를 guide로 쓴다."""
+
+    guided_filter_eps: float = 1e-2
+    """guide 를 [0,1] RGB 로 정규화했을 때의 값이다.
+
+    1e-3 이하로 두면 안 된다. RGB 세 채널이 비슷한 곳(평탄한 하늘, 회색 벽)에서
+    3x3 공분산이 거의 특이해져, guidedFilter 가 경계를 보존하기는커녕 반경 전체를
+    선형 경사로 뭉갠다. naive 블러보다 흐려진다. 실제로 테스트에서 잡혔다
+    (tests/pixel/test_depth.py::test_guided_filter_survives_gray_guide).
+    """
+
+    depth_raw_larger_is_near: bool = True
+    """Depth Anything V2 원출력의 방향. True 면 값이 클수록 가깝다(disparity).
+
+    depth.py 가 이걸 보고 뒤집어 "클수록 멀다" 로 저장한다. 공식 문서에 명시가
+    없어 **L1-3 육안 확인으로 확정**한다. 틀렸으면 이 값만 바꾼다.
+    """
+
+    depth_normalization: str = "log"
+    """원출력(시차) → [0,1] 변환. "log" 또는 "linear".
+
+    "linear" 는 시차를 선형으로 뒤집는데, 가까운 물체 하나가 값 범위를 다 차지해
+    먼 쪽이 0.7~1.0 에 몰린다. p001 에서 화소의 85% 가 0.7 이상이었고 τ=0.2 병합이
+    61 영역을 5 개로 뭉갰다. "log" 는 -log(시차) 라 거리 비율을 같은 간격으로 펼친다.
+    제안서 3.3 이 지각 깊이를 log 로 정의한 것과 같은 생각이다.
+    """
+
+    depth_clip_percentile: tuple[float, float] = (1.0, 99.0)
+    """정규화 전에 이 백분위 밖을 잘라낸다. 하늘처럼 시차가 0 에 가까운 곳이
+    로그에서 발산해 범위를 다 차지하는 걸 막는다.
+    """
+
+    jbu_diameter: int = 9
+    """joint bilateral 비교군 (L1-11) 이웃 지름 [px]."""
+
+    jbu_sigma_color: float = 0.1
+    """joint bilateral 색 표준편차. guide [0,1] 기준."""
+
+    jbu_sigma_space: float = 8.0
+    """joint bilateral 공간 표준편차 [px]."""
+
+    naive_downscale: int = 4
+    """ablation (L1-10) — 기존 프로토타입의 1/4 다운·업샘플 블러."""
+
     sam_points_per_side: int = 32
     """SamAutomaticMaskGenerator. L1-8에서 3조합 실험 후 확정."""
 
