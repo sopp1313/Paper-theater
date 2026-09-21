@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -278,6 +279,10 @@ INTENDED = {
 }
 INTENDED_CYCLE = [3, 4, 5]
 
+MIN_CYCLE_MARGIN = 0.04
+"""순환 간선의 밴드 중앙값 차 하한. 이보다 작으면 밴드 계산 방식에 따라 방향이 뒤집힌다
+(처음 버전의 3→5 가 0.006 이라 실제로 뒤집혔다. README 참고)."""
+
 
 def main() -> int:
     lab = build_labels()
@@ -294,6 +299,35 @@ def main() -> int:
         if d["direction"] != 0
     ]
     comps = [c for c in sccs(list(range(len(regs))), edges) if len(c) >= 2]
+
+    # 불변식 두 개를 쓰기 전에 검사한다. 실패하면 기존 참조 파일을 덮어쓰지 않는다
+    ok_scc = any(sorted(c) == INTENDED_CYCLE for c in comps)
+    margins = {
+        f"{a}-{b}": abs(dirs[f"{a}-{b}"]["band_median_a"] - dirs[f"{a}-{b}"]["band_median_b"])
+        for a, b in combinations(sorted(INTENDED_CYCLE), 2)
+    }
+    min_margin = round(min(margins.values()), 5)
+    ok_margin = min_margin >= MIN_CYCLE_MARGIN
+
+    print(f"영역 {len(regs)}개, 인접 쌍 {len(pair_count)}개")
+    for (a, b), n in sorted(pair_count.items()):
+        d = dirs[f"{a}-{b}"]
+        arrow = "→" if d["direction"] == 1 else ("←" if d["direction"] == -1 else "—")
+        print(
+            f"  {a}({NAMES[a]}) {arrow} {b}({NAMES[b]})   "
+            f"쌍 {n:4d}  고유화소 {len(boundary[f'{a}-{b}']):4d}  "
+            f"밴드중앙값 {d['band_median_a']:.3f} / {d['band_median_b']:.3f}"
+        )
+    print(f"\n크기 2 이상 강결합 성분: {comps}")
+    print(f"의도한 순환: {INTENDED_CYCLE}")
+    print("순환 재현: " + ("성공" if ok_scc else "실패 — 깊이 값을 조정해야 한다"))
+    print(
+        f"순환 간선 최소 마진: {min_margin:.4f} (하한 {MIN_CYCLE_MARGIN}) "
+        + ("통과" if ok_margin else "미달 — 깊이 값을 조정해야 한다")
+    )
+    if not (ok_scc and ok_margin):
+        print("불변식 실패. 참조 파일을 쓰지 않았다.")
+        return 1
 
     np.save(OUT / "toy_labels.npy", lab)
     np.save(OUT / "toy_depth.npy", dep)
@@ -324,25 +358,13 @@ def main() -> int:
         "intended_direction": INTENDED,
         "intended_cycle": INTENDED_CYCLE,
         "detected_scc": comps,
+        "cycle_min_margin": min_margin,
     }
     (OUT / "toy_expected.json").write_text(
         json.dumps(expected, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
-
-    print(f"영역 {len(regs)}개, 인접 쌍 {len(pair_count)}개")
-    for (a, b), n in sorted(pair_count.items()):
-        d = dirs[f"{a}-{b}"]
-        arrow = "→" if d["direction"] == 1 else ("←" if d["direction"] == -1 else "—")
-        print(
-            f"  {a}({NAMES[a]}) {arrow} {b}({NAMES[b]})   "
-            f"쌍 {n:4d}  고유화소 {len(boundary[f'{a}-{b}']):4d}  "
-            f"밴드중앙값 {d['band_median_a']:.3f} / {d['band_median_b']:.3f}"
-        )
-    print(f"\n크기 2 이상 강결합 성분: {comps}")
-    print(f"의도한 순환: {INTENDED_CYCLE}")
-    ok = any(sorted(c) == INTENDED_CYCLE for c in comps)
-    print("순환 재현: " + ("성공" if ok else "실패 — 깊이 값을 조정해야 한다"))
-    return 0 if ok else 1
+    print("참조 파일 저장 완료.")
+    return 0
 
 
 if __name__ == "__main__":
