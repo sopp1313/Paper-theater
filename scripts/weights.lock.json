@@ -22,9 +22,14 @@
     "depth_anything_v2_small": {
       "kind": "hf_snapshot",
       "repo_id": "depth-anything/Depth-Anything-V2-Small-hf",
-      "revision": null,
+      "revision": "5426e4f0f36572d16453bbda7a8389317b1bef99",
       "revision_note": "--pin 실행 시 해결된 커밋 SHA가 기록된다. main 은 움직이므로 고정해야 한다.",
-      "allow_patterns": ["*.json", "*.safetensors", "*.txt", "*.md"],
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors",
+        "*.txt",
+        "*.md"
+      ],
       "approx_mb": 100,
       "required_for": "src/pixel/depth.py (L1-1, L1-3, L1-5)"
     },

@@ -110,8 +110,8 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 완료일 | |
-| `scripts/check_env.py` 전체 통과 — 이윤교 | ☐ |
+| 완료일 | (3인 모두 끝나면 기입) |
+| `scripts/check_env.py` 전체 통과 — 이윤교 | ☑ 2026-09-21, 35/35 |
 | `scripts/check_env.py` 전체 통과 — 이예은 | ☐ |
 | `scripts/check_env.py` 전체 통과 — 정아람 | ☐ |
 | 3인 clone 후 환경 재현 확인 | ☐ |
