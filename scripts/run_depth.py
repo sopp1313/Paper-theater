@@ -12,8 +12,8 @@
     depth.json           메타 + 방향 확인값
     depth_preview.png    원본 | 깊이 (밝을수록 멂)  ← L1-3 육안 확인
 
-같은 폴더에 segment 결과(labels.npy, regions.json)가 있으면 영역별 깊이 통계를
-regions.json 에 붙인다.
+같은 폴더에 segment 결과(labels.npy)가 있으면 영역별 깊이 통계를 depth.json 의
+"regions" 에 넣는다. regions.json 은 segment 단계 파일이라 건드리지 않는다.
 """
 
 from __future__ import annotations
@@ -56,9 +56,9 @@ def main() -> int:
 
     from paper_theater.pixel.depth import (
         UPSAMPLE_METHODS,
-        attach_depth_to_regions,
         estimate_depth,
         normalize_far,
+        region_depth_stats,
         save_depth,
         save_preview,
         sharpness_stats,
@@ -73,7 +73,10 @@ def main() -> int:
     for p in paths:
         res = estimate_depth(p, method=args.upsample)
         out_dir = CFG.data_out_dir / (res.image_id + (f"__{args.tag}" if args.tag else ""))
-        save_depth(res, out_dir)
+        lab_p = out_dir / "labels.npy"
+        labels = np.load(lab_p) if lab_p.exists() else None
+        regs = region_depth_stats(labels, res.depth) if labels is not None else None
+        save_depth(res, out_dir, regions=regs)
 
         extra = {}
         if args.compare:
@@ -97,11 +100,9 @@ def main() -> int:
             )
         )
 
-        n = attach_depth_to_regions(out_dir, res.depth)
-        if n is not None:
-            print(f"  regions.json 에 깊이 통계 붙임 ({n}개 영역)")
+        if regs is not None:
+            print(f"  depth.json 에 영역별 깊이 통계 넣음 ({len(regs)}개 영역)")
             if args.compare:
-                labels = np.load(out_dir / "labels.npy")
                 print(f"    {'방식':<18}{'경계±1px':>10}{'내부':>9}{'비':>7}")
                 for m in UPSAMPLE_METHODS:
                     d = res.depth if m == args.upsample else extra[m]
