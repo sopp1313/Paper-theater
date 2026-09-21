@@ -224,7 +224,7 @@ def directions(lab, dep, boundary, band=3):
     """
     from itertools import product
 
-    res = {}
+    res, raw = {}, {}
     for key, pts in boundary.items():
         a, b = (int(x) for x in key.split("-"))
         cells = set()
@@ -236,6 +236,7 @@ def directions(lab, dep, boundary, band=3):
         da = [dep[rc] for rc in cells if lab[rc] == a]
         db = [dep[rc] for rc in cells if lab[rc] == b]
         ma, mb = float(np.median(da)), float(np.median(db))
+        raw[key] = (ma, mb)
         # 작은 쪽이 가깝다 = 앞. +1 은 a 가 b 를 가린다
         res[key] = {
             "a": a,
@@ -244,7 +245,7 @@ def directions(lab, dep, boundary, band=3):
             "band_median_b": round(mb, 5),
             "direction": 1 if ma < mb else (-1 if mb < ma else 0),
         }
-    return res
+    return res, raw
 
 
 def sccs(nodes, edges):
@@ -291,7 +292,7 @@ def main() -> int:
 
     pair_count, boundary = adjacency(lab)
     regs = regions(lab, dep)
-    dirs = directions(lab, dep, boundary)
+    dirs, raw_medians = directions(lab, dep, boundary)
 
     edges = [
         (d["a"], d["b"]) if d["direction"] == 1 else (d["b"], d["a"])
@@ -302,12 +303,20 @@ def main() -> int:
 
     # 불변식 두 개를 쓰기 전에 검사한다. 실패하면 기존 참조 파일을 덮어쓰지 않는다
     ok_scc = any(sorted(c) == INTENDED_CYCLE for c in comps)
-    margins = {
-        f"{a}-{b}": abs(dirs[f"{a}-{b}"]["band_median_a"] - dirs[f"{a}-{b}"]["band_median_b"])
+    # 노드 집합만 보면 순환의 방향이 통째로 뒤집혀도 통과한다. 의도한 앞뒤와 간선을 맞춰 본다
+    intended_edges = {
+        (int(text.split()[0]), int(next(x for x in key.split("-") if x != text.split()[0])))
+        for key, text in INTENDED.items()
+    }
+    wrong_edges = sorted(intended_edges - set(edges))
+    ok_dir = not wrong_edges
+    # 마진은 반올림 전 중앙값으로 검사한다. 출력과 JSON 에만 반올림 값을 쓴다
+    raw_margins = {
+        f"{a}-{b}": abs(raw_medians[f"{a}-{b}"][0] - raw_medians[f"{a}-{b}"][1])
         for a, b in combinations(sorted(INTENDED_CYCLE), 2)
     }
-    min_margin = round(min(margins.values()), 5)
-    ok_margin = min_margin >= MIN_CYCLE_MARGIN
+    ok_margin = min(raw_margins.values()) >= MIN_CYCLE_MARGIN
+    min_margin = round(min(raw_margins.values()), 5)
 
     print(f"영역 {len(regs)}개, 인접 쌍 {len(pair_count)}개")
     for (a, b), n in sorted(pair_count.items()):
@@ -322,10 +331,14 @@ def main() -> int:
     print(f"의도한 순환: {INTENDED_CYCLE}")
     print("순환 재현: " + ("성공" if ok_scc else "실패 — 깊이 값을 조정해야 한다"))
     print(
+        "의도한 앞뒤: "
+        + ("전부 일치" if ok_dir else f"어긋남 {wrong_edges} — 깊이 값을 조정해야 한다")
+    )
+    print(
         f"순환 간선 최소 마진: {min_margin:.4f} (하한 {MIN_CYCLE_MARGIN}) "
         + ("통과" if ok_margin else "미달 — 깊이 값을 조정해야 한다")
     )
-    if not (ok_scc and ok_margin):
+    if not (ok_scc and ok_dir and ok_margin):
         print("불변식 실패. 참조 파일을 쓰지 않았다.")
         return 1
 
