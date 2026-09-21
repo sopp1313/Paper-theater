@@ -68,7 +68,7 @@ def main() -> int:
         "params": {
             "boundary_band_px": CFG.pixel.boundary_band_px,
             "direction_min_depth_diff": CFG.pixel.direction_min_depth_diff,
-            "confidence": "1 - exp(-|Δd|·L/scale), 임시 (L2-11)",
+            "confidence": "x/(x+scale), x=|Δd|·L, 임시 (L2-11)",
             "confidence_scale": CFG.pixel.confidence_scale,
             "nonadjacent_radius_px": round(CFG.nonadjacent_radius_px, 2),
             "theta_deg": CFG.viewing.theta_deg,

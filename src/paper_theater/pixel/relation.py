@@ -13,7 +13,7 @@
 -----------------
 direction  +1 = a 가 b 를 가린다 (a 가 앞) · −1 = 반대 · 0 = 정하지 못함
 kind       "adjacent" (L2-8) 또는 "nonadjacent" (L2-10)
-confidence 0..1. L2-11 임시식
+confidence 0..1. L2-11 임시식. 측정할 수 없으면 None
 features   depth_diff, boundary_len_px, depth_uncertainty(None), t_junction(None)
 
 None 인 두 특징은 4주차 항목이다. 0.0 으로 채우지 않는다 — 0.0 은 "측정했고 0".
@@ -89,9 +89,15 @@ def direction_from_medians(ma: float, mb: float, delta: float | None = None) -> 
 
 
 def confidence(depth_diff: float, boundary_len_px: float, scale: float | None = None) -> float:
-    """L2-11 임시식 c = 1 − exp(−|Δd| · L / scale). 5-fold 학습 전까지만 쓴다."""
+    """L2-11 임시식 c = x / (x + scale), x = |Δd| · L. 5-fold 학습 전까지만 쓴다.
+
+    1 − exp(−x/scale) 는 쓰지 않는다. p001 에서 x 가 0.04~15 로 수백 배 퍼져 있어
+    어떤 scale 을 골라도 위쪽 20% 가 0.99 이상으로 포화해 동률이 된다. x/(x+scale) 은
+    x = scale 에서 0.5 이고 큰 쪽에서도 천천히 1 에 다가가 순서가 남는다.
+    """
     scale = CFG.pixel.confidence_scale if scale is None else scale
-    return float(1.0 - np.exp(-abs(depth_diff) * boundary_len_px / scale))
+    x = abs(depth_diff) * boundary_len_px
+    return float(x / (x + scale))
 
 
 def _band_medians(labels, depth, pts, a, b, k):
@@ -129,7 +135,8 @@ def adjacent_edges(
         ma, mb, na, nb = _band_medians(labels, depth, boundary[key], a, b, band)
         L = int(lengths.get(key, 0))
         if ma is None:
-            edges.append(_edge(a, b, 0, "adjacent", None, None, 0.0, L, 0.0, na, nb))
+            # 밴드에 한쪽 화소가 없다 = 측정하지 못함. 0.0 은 "측정했고 0" 이라 쓰지 않는다
+            edges.append(_edge(a, b, 0, "adjacent", None, None, None, L, None, na, nb))
             continue
         d = direction_from_medians(ma, mb)
         diff = abs(ma - mb)
@@ -187,7 +194,7 @@ def _edge(a, b, d, kind, ma, mb, diff, L, conf, na, nb) -> dict:
         "band_px_a": na,
         "band_px_b": nb,
         "features": {
-            "depth_diff": round(float(diff), 5),
+            "depth_diff": None if diff is None else round(float(diff), 5),
             "boundary_len_px": L,
             "depth_uncertainty": None,
             "t_junction": None,

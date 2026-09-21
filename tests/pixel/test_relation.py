@@ -98,6 +98,25 @@ def test_direction_rule():
     assert direction_from_medians(0.300, 0.304, delta=0.01) == 0
 
 
+def test_unmeasured_edge_is_none_not_zero():
+    """밴드에 한쪽 화소가 없으면 depth_diff·confidence 는 None 이다 (PR #24 리뷰)."""
+    labels = np.zeros((20, 20), np.int32)
+    labels[:, 10:] = 1
+    depth = np.full((20, 20), 0.5, np.float32)
+    far_from_1 = np.array([[5, 1], [6, 1]], np.int64)  # 영역 0 안쪽, 영역 1 은 밴드 밖
+    (e,) = adjacent_edges(labels, depth, {"0-1": far_from_1}, band=1)
+    assert e["direction"] == 0
+    assert e["confidence"] is None
+    assert e["features"]["depth_diff"] is None
+
+
+def test_confidence_does_not_saturate_on_typical_edges():
+    """p001 의 p90 수준 간선도 0.99 밑이라 순서가 남는다 (PR #24 리뷰)."""
+    assert confidence(0.065, 400) < 0.99
+    assert confidence(0.0106, 99, scale=0.8) == pytest.approx(0.567, abs=0.01)
+    assert confidence(0.03, 200) < confidence(0.03, 400) < confidence(0.06, 400)
+
+
 def test_confidence_grows_with_depth_diff_and_length():
     assert confidence(0.0, 100) == 0.0
     assert confidence(0.1, 10) < confidence(0.1, 100) < 1.0
