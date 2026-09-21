@@ -116,13 +116,17 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 
 | 상수 | 값 | 뜻 |
 | --- | --- | --- |
-| `guided_filter_radius` | 8 px | `cv2.ximgproc.guidedFilter` 반경 |
-| `guided_filter_eps` | 1e-3 | |
+| `min_region_area_px` | 400 px | 이보다 작은 성분은 이웃에 흡수 (L1-6) |
+| `min_region_width_px` | 4 px | 이보다 가는 성분도 흡수. 면적으로 못 잡는 가장자리 띠용 |
+| `region_connectivity` | 4 | 한 라벨 = 4-연결 단일 성분. 예은과 합의 |
 | `sam_points_per_side` | 32 | L1-8에서 3조합 실험 후 확정 |
 | `sam_pred_iou_thresh` | 0.88 | 위와 같음 |
 | `sam_min_mask_region_area` | 400 px | 위와 같음 |
 | `target_vertices` | 30 ~ 80 | 미달이 많으면 L2-6(SLIC 세분) 착수 |
 | `boundary_band_px` | 3 px | 공유 경계 ±k px 밴드. 이 밴드의 깊이 중앙값으로 방향 결정 (L2-8) |
+| `sam_stability_score_thresh` | 0.95 | SAM 기본값. 경계 불확실한 마스크를 여기서 버림 (L1-8) |
+| `sam_crop_n_layers` | 0 | 1 이상이면 여러 배율로 재시도. 느려짐 |
+| `sam_sweep` | 3조합 | L1-8 파라미터 스윕 후보 (points/iou/stability/min_area) |
 
 ## 관계 신뢰도 가중치 (제안서 2.3)
 

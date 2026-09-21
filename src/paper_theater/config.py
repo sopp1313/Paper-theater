@@ -180,16 +180,49 @@ class ModelSpec:
 class PixelSpec:
     """깊이 추정·분할·관계 추출 파라미터."""
 
-    guided_filter_radius: int = 8
-    """cv2.ximgproc.guidedFilter 반경 [px]. 원본 컬러를 guide로 쓴다."""
-
-    guided_filter_eps: float = 1e-3
-
     sam_points_per_side: int = 32
     """SamAutomaticMaskGenerator. L1-8에서 3조합 실험 후 확정."""
 
     sam_pred_iou_thresh: float = 0.88
     sam_min_mask_region_area: int = 400
+
+    sam_stability_score_thresh: float = 0.95
+    """SAM 기본값. 나뭇잎처럼 경계가 불확실한 마스크가 여기서 대거 버려진다 (L1-8)."""
+
+    sam_crop_n_layers: int = 0
+    """1 이상이면 이미지를 잘라 여러 배율로 다시 돌린다. 작은 물체가 잡히지만 수 배 느리다."""
+
+    min_region_area_px: int = 400
+    """이보다 작은 연결 성분은 경계를 가장 길게 공유하는 이웃에 흡수한다 [px].
+
+    작업 해상도(장변 1024) 기준. 겹침 해소 뒤 남은 부스러기, SAM 이 덮지 않은
+    작은 빈틈, 나뭇잎 사이로 보이는 하늘 조각이 전부 이 한 규칙으로 처리된다.
+    L1-8 실험에서 조정한다.
+    """
+
+    min_region_width_px: int = 4
+    """이보다 가는 성분도 흡수한다 [px]. 면적만으로는 길고 가는 띠를 못 잡는다.
+
+    판정은 성분 안에서 경계까지의 최대 거리(내접 반지름) 기준이다.
+    사진 가장자리 1~3줄짜리 띠가 400px 을 넘겨 살아남는 일을 막는다.
+    """
+
+    region_connectivity: int = 4
+    """영역 연결성. 한 라벨 = 4-연결 단일 성분 (예은과 합의한 계약).
+
+    인접 판정도 같은 값을 쓴다. 8 이면 대각선만 닿은 영역도 인접이 되어
+    경계 길이가 부푼다.
+    """
+
+    sam_sweep: tuple[tuple[int, float, float, int], ...] = (
+        (32, 0.88, 0.95, 400),
+        (32, 0.80, 0.88, 400),
+        (48, 0.80, 0.88, 1000),
+    )
+    """L1-8 세 조합 — (points_per_side, pred_iou_thresh, stability_score_thresh,
+    min_region_area_px). A 는 기본값, B 는 p001 에서 61영역이 나온 조합, C 는 점을
+    늘리고 흡수 기준을 키운 조합이다.
+    """
 
     target_vertices_min: int = 30
     """정점 수 목표 하한. 미달이 많으면 L2-6(SLIC 세분) 착수."""

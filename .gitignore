@@ -59,3 +59,6 @@ web/.vite/
 # 비밀값 — 예시 파일은 커밋한다
 .env.*
 !.env.example
+
+# 사진은 올리지 않지만 출처 기록은 남긴다 (docs/dataset.md)
+!data/raw/SOURCES.csv
