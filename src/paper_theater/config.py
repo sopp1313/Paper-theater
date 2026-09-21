@@ -183,13 +183,77 @@ class PixelSpec:
     guided_filter_radius: int = 8
     """cv2.ximgproc.guidedFilter 반경 [px]. 원본 컬러를 guide로 쓴다."""
 
-    guided_filter_eps: float = 1e-3
+    guided_filter_eps: float = 1e-2
+    """guide 를 [0,1] RGB 로 정규화했을 때의 값이다.
+
+    1e-3 이하로 두면 안 된다. RGB 세 채널이 비슷한 곳(평탄한 하늘, 회색 벽)에서
+    3x3 공분산이 거의 특이해져, guidedFilter 가 경계를 보존하기는커녕 반경 전체를
+    선형 경사로 뭉갠다. naive 블러보다 흐려진다. 실제로 테스트에서 잡혔다
+    (tests/pixel/test_depth.py::test_guided_filter_survives_gray_guide).
+    """
+
+    depth_raw_larger_is_near: bool = True
+    """Depth Anything V2 원출력의 방향. True 면 값이 클수록 가깝다(disparity).
+
+    depth.py 가 이걸 보고 뒤집어 "클수록 멀다" 로 저장한다. 공식 문서에 명시가
+    없어 **L1-3 육안 확인으로 확정**한다. 틀렸으면 이 값만 바꾼다.
+    """
+
+    jbu_diameter: int = 9
+    """joint bilateral 비교군 (L1-11) 이웃 지름 [px]."""
+
+    jbu_sigma_color: float = 0.1
+    """joint bilateral 색 표준편차. guide [0,1] 기준."""
+
+    jbu_sigma_space: float = 8.0
+    """joint bilateral 공간 표준편차 [px]."""
+
+    naive_downscale: int = 4
+    """ablation (L1-10) — 기존 프로토타입의 1/4 다운·업샘플 블러."""
 
     sam_points_per_side: int = 32
     """SamAutomaticMaskGenerator. L1-8에서 3조합 실험 후 확정."""
 
     sam_pred_iou_thresh: float = 0.88
     sam_min_mask_region_area: int = 400
+
+    sam_stability_score_thresh: float = 0.95
+    """SAM 기본값. 나뭇잎처럼 경계가 불확실한 마스크가 여기서 대거 버려진다 (L1-8)."""
+
+    sam_crop_n_layers: int = 0
+    """1 이상이면 이미지를 잘라 여러 배율로 다시 돌린다. 작은 물체가 잡히지만 수 배 느리다."""
+
+    min_region_area_px: int = 400
+    """이보다 작은 연결 성분은 경계를 가장 길게 공유하는 이웃에 흡수한다 [px].
+
+    작업 해상도(장변 1024) 기준. 겹침 해소 뒤 남은 부스러기, SAM 이 덮지 않은
+    작은 빈틈, 나뭇잎 사이로 보이는 하늘 조각이 전부 이 한 규칙으로 처리된다.
+    L1-8 실험에서 조정한다.
+    """
+
+    min_region_width_px: int = 4
+    """이보다 가는 성분도 흡수한다 [px]. 면적만으로는 길고 가는 띠를 못 잡는다.
+
+    판정은 성분 안에서 경계까지의 최대 거리(내접 반지름) 기준이다.
+    사진 가장자리 1~3줄짜리 띠가 400px 을 넘겨 살아남는 일을 막는다.
+    """
+
+    region_connectivity: int = 4
+    """영역 연결성. 한 라벨 = 4-연결 단일 성분 (예은과 합의한 계약).
+
+    인접 판정도 같은 값을 쓴다. 8 이면 대각선만 닿은 영역도 인접이 되어
+    경계 길이가 부푼다.
+    """
+
+    sam_sweep: tuple[tuple[int, float, float, int], ...] = (
+        (32, 0.88, 0.95, 400),
+        (32, 0.80, 0.88, 400),
+        (48, 0.80, 0.88, 1000),
+    )
+    """L1-8 세 조합 — (points_per_side, pred_iou_thresh, stability_score_thresh,
+    min_region_area_px). A 는 기본값, B 는 p001 에서 61영역이 나온 조합, C 는 점을
+    늘리고 흡수 기준을 키운 조합이다.
+    """
 
     target_vertices_min: int = 30
     """정점 수 목표 하한. 미달이 많으면 L2-6(SLIC 세분) 착수."""
@@ -198,6 +262,27 @@ class PixelSpec:
     """정점 수 목표 상한. 초과하면 L2-3(병합)으로 줄인다."""
 
     boundary_band_px: int = 3
+
+    direction_min_depth_diff: float = 0.005
+    """밴드 중앙값 차가 이보다 작으면 방향을 정하지 않는다 (direction = 0).
+
+    깊이는 [0,1] 정규화 단위다. 합성 표본의 3→5 간선이 0.006 차이라
+    이보다 크게 잡으면 그 표본의 순환이 사라진다. L3-1 정확도 측정 후 조정한다.
+    """
+
+    confidence_scale: float = 1.0
+    """L2-11 임시 신뢰도 c = 1 − exp(−|Δd| · L / scale).
+
+    Δd 는 밴드 중앙값 차 [0,1], L 은 공유 경계 길이 [px]. "깊이 차 × 경계 길이"
+    두 특징만 쓴다. 불확실도·T-junction 은 4주차라 쓰지 않는다. 5-fold 학습
+    (ConfidenceSpec) 으로 대체되기 전까지의 임시식이다.
+    """
+
+    merge_tau_sweep: tuple[float, ...] = (0.05, 0.10, 0.15, 0.20)
+    """L2-4 τ 스윕 후보. merge_depth_range_tau 확정 전까지 이 값들을 돌린다."""
+
+    merge_hist_bins: int = 256
+    """병합 판정에서 깊이 백분위를 히스토그램으로 근사할 때의 구간 수 (정밀도 1/256)."""
     """공유 경계 ±k px 밴드. 이 밴드의 깊이 중앙값을 비교해 방향을 정한다 (L2-8)."""
 
     merge_depth_range_tau: Any = Tbd(
