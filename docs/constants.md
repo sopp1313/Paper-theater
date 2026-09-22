@@ -134,6 +134,8 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 | `sam_stability_score_thresh` | 0.95 | SAM 기본값. 경계 불확실한 마스크를 여기서 버림 (L1-8) |
 | `sam_crop_n_layers` | 0 | 1 이상이면 여러 배율로 재시도. 느려짐 |
 | `sam_sweep` | 3조합 | L1-8 파라미터 스윕 후보 (points/iou/stability/min_area) |
+| `merge_tau_sweep` | 0.05 / 0.10 / 0.15 / 0.20 | L2-4 τ 스윕 후보 |
+| `merge_hist_bins` | 256 | 병합 판정에서 깊이 백분위를 근사하는 히스토그램 구간 수 |
 
 ## 관계 신뢰도 가중치 (제안서 2.3)
 

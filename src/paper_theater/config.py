@@ -285,6 +285,12 @@ class PixelSpec:
     boundary_band_px: int = 3
     """공유 경계 ±k px 밴드. 이 밴드의 깊이 중앙값을 비교해 방향을 정한다 (L2-8)."""
 
+    merge_tau_sweep: tuple[float, ...] = (0.05, 0.10, 0.15, 0.20)
+    """L2-4 τ 스윕 후보. merge_depth_range_tau 확정 전까지 이 값들을 돌린다."""
+
+    merge_hist_bins: int = 256
+    """병합 판정에서 깊이 백분위를 히스토그램으로 근사할 때의 구간 수 (정밀도 1/256)."""
+
     merge_depth_range_tau: Any = Tbd(
         "merge_depth_range_tau",
         due="2주차 (L2-4 스윕)",
