@@ -36,16 +36,17 @@ def cmd_hist() -> int:
     rows = []
     for f in sorted(CFG.data_out_dir.glob("*/regions.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
-        rows.append((d["image_id"], d["stats"]["n_regions"], d["params"]["points_per_side"]))
+        # 같은 사진의 sweep·tag 결과가 따로 있으므로 사진 이름이 아니라 결과 폴더 이름으로 센다
+        rows.append((f.parent.name, d["stats"]["n_regions"], d["params"]["points_per_side"]))
     if not rows:
         print("regions.json 이 없다. 먼저 분할을 돌릴 것.")
         return 1
-    print(f"{'image_id':<28}{'정점':>6}  {'pps':>4}  목표 {lo}~{hi}")
+    print(f"{'결과 폴더':<28}{'정점':>6}  {'pps':>4}  목표 {lo}~{hi}")
     for iid, n, pps in rows:
         mark = "미달" if n < lo else ("초과" if n > hi else "")
         print(f"{iid:<28}{n:>6}  {pps:>4}  {'#' * min(n // 5, 40)} {mark}")
     under = sum(n < lo for _, n, _ in rows)
-    print(f"\n{len(rows)}장 중 {lo}개 미만 {under}장 → L2-6(SLIC) 착수 판단 근거")
+    print(f"\n결과 {len(rows)}건 중 {lo}개 미만 {under}건 → L2-6(SLIC) 착수 판단 근거")
     return 0
 
 

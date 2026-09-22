@@ -42,6 +42,9 @@ def main() -> int:
     from paper_theater.config import CFG
 
     raw = CFG.data_raw_dir
+    if not raw.is_dir():
+        print(f"문제 1건:\n  - 사진 폴더가 없다: {raw}")
+        return 1
     files = sorted(p for p in raw.iterdir() if p.suffix.lower() in {".jpg", ".jpeg", ".png"})
     errors: list[str] = []
     types: Counter = Counter()
@@ -69,7 +72,12 @@ def main() -> int:
         errors.append("SOURCES.csv 가 없다")
     else:
         with open(src, encoding="utf-8", newline="") as f:
-            csv_rows = list(csv.DictReader(f))
+            reader = csv.DictReader(f)
+            csv_rows = list(reader)
+            header = reader.fieldnames or []
+        if "image_id" not in header:
+            errors.append(f"SOURCES.csv 에 image_id 열이 없다 (열: {', '.join(header) or '없음'})")
+            csv_rows = []
         for iid, count in sorted(Counter(r["image_id"] for r in csv_rows).items()):
             if count != 1:
                 errors.append(f"{iid}: SOURCES.csv 에 {count}번 기록됨")
