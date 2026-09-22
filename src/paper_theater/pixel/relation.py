@@ -59,6 +59,8 @@ def load_boundary(path) -> dict[str, np.ndarray]:
         if a >= b:
             raise ValueError(f"경계 키는 a < b 여야 한다: '{k}'")
         arr = z[k]
+        if arr.dtype != np.int32:
+            raise ValueError(f"'{k}' 의 dtype 이 int32 가 아니다: {arr.dtype}")
         if arr.ndim != 2 or arr.shape[1] != 2:
             raise ValueError(f"'{k}' 의 모양이 [N,2] 가 아니다: {arr.shape}")
         out[k] = arr.astype(np.int64)

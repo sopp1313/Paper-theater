@@ -33,8 +33,12 @@ def toy():
 
 
 def _front(e):
-    """간선에서 앞에 있는 영역 id."""
-    return e["a"] if e["direction"] == 1 else e["b"]
+    """간선에서 앞에 있는 영역 id. 방향이 정해지지 않았으면(0) 실패시킨다."""
+    if e["direction"] == 1:
+        return e["a"]
+    if e["direction"] == -1:
+        return e["b"]
+    raise AssertionError(f"방향이 정해지지 않았다 (direction=0): {e['a']}-{e['b']}")
 
 
 @need_fx
