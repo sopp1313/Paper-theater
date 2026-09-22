@@ -120,7 +120,7 @@ def download_url(url: str, dest: Path) -> None:
 def handle_url_entry(name: str, entry: dict[str, Any], *, pin: bool, verify_only: bool) -> bool:
     dest = MODELS_DIR / entry["filename"]
     expected = entry.get("sha256")
-    prefix = entry.get("sha256_prefix")
+    md5_prefix = entry.get("md5_prefix")
 
     if not dest.exists():
         if verify_only:
@@ -146,18 +146,20 @@ def handle_url_entry(name: str, entry: dict[str, Any], *, pin: bool, verify_only
         _log(f"  해시 검증 통과: {actual[:16]}…")
         return True
 
-    if prefix and not actual.startswith(prefix):
-        _fail(
-            f"{name}: 파일명 접두어 불일치 (기대 {prefix}…, 실제 {actual[:6]}…)\n"
-            "    받은 파일이 의도한 체크포인트가 아니다."
-        )
-        return False
+    if md5_prefix:
+        md5 = hashlib.md5(dest.read_bytes()).hexdigest()
+        if not md5.startswith(md5_prefix):
+            _fail(
+                f"{name}: 파일명 접두어 불일치 (기대 MD5 {md5_prefix}…, 실제 {md5[:6]}…)\n"
+                "    받은 파일이 의도한 체크포인트가 아니다."
+            )
+            return False
 
     if pin:
         entry["sha256"] = actual
         _log(f"  해시 고정: {actual}")
     else:
-        _log(f"  해시 미고정. 접두어만 확인했다 ({actual[:6]}…)")
+        _log("  해시 미고정. 파일명의 MD5 접두어만 확인했다")
         _log(f"    전체 해시: {actual}")
         _log("    --pin 으로 한 번 기록하고 커밋할 것.")
     return True
@@ -196,6 +198,7 @@ def handle_hf_entry(name: str, entry: dict[str, Any], *, pin: bool, verify_only:
             revision=revision or "main",
             local_dir=str(target),
             allow_patterns=entry.get("allow_patterns"),
+            local_files_only=verify_only,
         )
     except Exception as e:
         _fail(

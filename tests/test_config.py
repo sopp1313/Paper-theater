@@ -9,7 +9,11 @@ import math
 
 import pytest
 
-from paper_theater.config import CFG, is_tbd
+from paper_theater import config as config_module
+from paper_theater.config import Config, is_tbd
+
+# 기본값 검사는 PT_* 환경변수와 무관해야 한다. 전역 CFG 대신 기본 Config 를 쓴다
+CFG = Config()
 
 
 def test_pixel_scale():
@@ -93,3 +97,22 @@ def test_device_is_cpu_by_default():
 def test_sam_variant_is_vit_b():
     """0-11b 확정. 버전이 다르면 3인의 분할 결과가 달라 지표 비교가 무의미해진다."""
     assert CFG.models.sam_variant == "vit_b"
+
+
+def test_env_overrides_apply(monkeypatch):
+    """PT_THETA_DEG·PT_DEVICE·PT_TAU 가 실제로 반영된다."""
+    monkeypatch.setenv("PT_THETA_DEG", "15")
+    monkeypatch.setenv("PT_DEVICE", "auto")
+    monkeypatch.setenv("PT_TAU", "0.1")
+    cfg = config_module._build()
+    assert cfg.viewing.theta_deg == 15.0
+    assert cfg.runtime.device == "auto"
+    assert cfg.pixel.merge_depth_range_tau == 0.1
+
+
+def test_no_env_gives_defaults(monkeypatch):
+    for k in ("PT_THETA_DEG", "PT_DEVICE", "PT_TAU"):
+        monkeypatch.delenv(k, raising=False)
+    cfg = config_module._build()
+    assert cfg.viewing.theta_deg == 20.0
+    assert is_tbd(cfg.pixel.merge_depth_range_tau)

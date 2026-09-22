@@ -13,9 +13,9 @@
       "kind": "url",
       "url": "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth",
       "filename": "sam_vit_b_01ec64.pth",
-      "sha256": null,
-      "sha256_prefix": "01ec64",
-      "prefix_note": "SAM 체크포인트 파일명 뒤 6자리는 관례상 SHA256의 앞 6자리다. 전체 해시가 고정되기 전까지는 이 접두어만 검증한다.",
+      "sha256": "ec2df62732614e57411cdcf32a23ffdf28910380d03139ee0f4fcbe91eb8c912",
+      "md5_prefix": "01ec64",
+      "prefix_note": "SAM 체크포인트 파일명 뒤 6자리는 MD5 의 앞 6자리다 (01ec64d2…). SHA-256 이 고정돼 있으면 SHA-256 으로만 검증한다.",
       "approx_mb": 375,
       "required_for": "src/pixel/segment.py (L1-4, L1-6)"
     },

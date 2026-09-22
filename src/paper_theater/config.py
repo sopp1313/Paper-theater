@@ -2,7 +2,7 @@
 
 코드 어디에서도 숫자를 직접 쓰지 않는다. 전부 여기서 가져온다.
 
-    from src.config import CFG
+    from paper_theater.config import CFG
     radius_px = CFG.nonadjacent_radius_px
 
 ``docs/constants.md``는 사람이 읽는 **사본**이다. 값을 바꿀 때는 이 파일을
@@ -449,13 +449,15 @@ def _load_overrides() -> dict[str, Any]:
     """환경변수로 값을 덮어쓴다. 실험용이며 커밋되는 값은 아니다.
 
     PT_THETA_DEG, PT_DEVICE, PT_TAU 만 지원한다. 덮어쓴 값으로 지표를
-    보고하면 안 되므로, 덮어쓰기가 걸리면 check_env.py가 경고를 낸다.
+    보고하면 안 된다.
     """
     out: dict[str, Any] = {}
     if (val := os.environ.get("PT_THETA_DEG")) is not None:
         out["theta_deg"] = float(val)
     if (val := os.environ.get("PT_DEVICE")) is not None:
         out["device"] = val
+    if (val := os.environ.get("PT_TAU")) is not None:
+        out["tau"] = float(val)
     return out
 
 
@@ -463,7 +465,8 @@ def _build() -> Config:
     ov = _load_overrides()
     viewing = ViewingSpec(theta_deg=ov.get("theta_deg", ViewingSpec.theta_deg))
     runtime = RuntimeSpec(device=ov.get("device", RuntimeSpec.device))
-    return Config(viewing=viewing, runtime=runtime)
+    pixel = PixelSpec(merge_depth_range_tau=ov["tau"]) if "tau" in ov else PixelSpec()
+    return Config(viewing=viewing, runtime=runtime, pixel=pixel)
 
 
 CFG: Config = _build()
