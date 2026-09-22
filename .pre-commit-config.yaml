@@ -1,0 +1,23 @@
+# pre-commit install  한 번 실행하면 커밋마다 자동으로 걸린다. (선택, 0-15)
+repos:
+  - repo: https://github.com/psf/black
+    rev: 26.5.1
+    hooks:
+      - id: black
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.8
+    hooks:
+      - id: ruff
+        args: [--fix]
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      # 가중치·데이터가 실수로 커밋되는 것을 막는다 (README 규칙 1)
+      - id: check-added-large-files
+        args: [--maxkb=2048]

@@ -1,0 +1,42 @@
+{
+  "_comment": [
+    "가중치 잠금 파일 (0-11c). 정본이며 손으로 채운다.",
+    "sha256 이 null 인 항목은 아직 고정되지 않았다.",
+    "한 사람이 `python scripts/download_weights.py --pin` 을 한 번 실행하면",
+    "실제 해시가 여기에 기록된다. 그 커밋을 머지한 뒤 나머지 두 사람은",
+    "`python scripts/download_weights.py` 로 같은 해시를 검증하며 받는다.",
+    "해시가 다르면 다운로드를 거부한다. 3인이 서로 다른 가중치를 쓰면",
+    "분할·깊이 결과가 달라져 지표 비교가 무의미해진다."
+  ],
+  "entries": {
+    "sam_vit_b": {
+      "kind": "url",
+      "url": "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth",
+      "filename": "sam_vit_b_01ec64.pth",
+      "sha256": "ec2df62732614e57411cdcf32a23ffdf28910380d03139ee0f4fcbe91eb8c912",
+      "md5_prefix": "01ec64",
+      "prefix_note": "SAM 체크포인트 파일명 뒤 6자리는 MD5 의 앞 6자리다 (01ec64d2…). SHA-256 이 고정돼 있으면 SHA-256 으로만 검증한다.",
+      "approx_mb": 375,
+      "required_for": "src/pixel/segment.py (L1-4, L1-6)"
+    },
+    "depth_anything_v2_small": {
+      "kind": "hf_snapshot",
+      "repo_id": "depth-anything/Depth-Anything-V2-Small-hf",
+      "revision": "5426e4f0f36572d16453bbda7a8389317b1bef99",
+      "revision_note": "--pin 실행 시 해결된 커밋 SHA가 기록된다. main 은 움직이므로 고정해야 한다.",
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors",
+        "*.txt",
+        "*.md"
+      ],
+      "approx_mb": 100,
+      "required_for": "src/pixel/depth.py (L1-1, L1-3, L1-5)"
+    },
+    "lama": {
+      "kind": "lazy",
+      "note": "simple-lama-inpainting 이 첫 호출 때 자체 캐시로 내려받는다. 4주차에 연결하므로 지금은 받지 않는다 (L3-8).",
+      "required_for": "src/pixel/inpaint.py (4주차)"
+    }
+  }
+}

@@ -1,0 +1,477 @@
+"""상수 단일 출처 (0-8c).
+
+코드 어디에서도 숫자를 직접 쓰지 않는다. 전부 여기서 가져온다.
+
+    from paper_theater.config import CFG
+    radius_px = CFG.nonadjacent_radius_px
+
+``docs/constants.md``는 사람이 읽는 **사본**이다. 값을 바꿀 때는 이 파일을
+고치고 ``docs/constants.md``를 따라 고친다. 반대 방향은 없다.
+
+아직 정하지 못한 값은 :data:`TBD`로 둔다. ``TBD``를 실수처럼 쓰면
+그 자리에서 예외가 난다. 0.0 같은 그럴듯한 기본값을 넣어두면 아무도
+모르는 사이에 그 값으로 실험이 돌아간다.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+__all__ = ["CFG", "PROJECT_ROOT", "TBD", "Config", "Tbd"]
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+"""저장소 루트. src/paper_theater/config.py 에서 두 단계 위다."""
+
+
+class Tbd:
+    """아직 정해지지 않은 상수.
+
+    산술에 쓰이면 예외를 낸다. 언제 정하기로 했는지를 함께 들고 있다.
+    """
+
+    __slots__ = ("due", "name", "note")
+
+    def __init__(self, name: str, due: str, note: str = "") -> None:
+        self.name = name
+        self.due = due
+        self.note = note
+
+    def _fail(self, *_: Any, **__: Any) -> Any:
+        raise NotImplementedError(
+            f"상수 {self.name}가 아직 정해지지 않았다 (확정 예정: {self.due}). "
+            f"{self.note} src/config.py 와 docs/constants.md 를 함께 고칠 것."
+        )
+
+    __float__ = _fail
+    __int__ = _fail
+    __add__ = __radd__ = _fail
+    __sub__ = __rsub__ = _fail
+    __mul__ = __rmul__ = _fail
+    __truediv__ = __rtruediv__ = _fail
+    __lt__ = __le__ = __gt__ = __ge__ = _fail
+
+    def __repr__(self) -> str:
+        return f"<TBD {self.name} due={self.due}>"
+
+    def __bool__(self) -> bool:
+        raise NotImplementedError(
+            f"상수 {self.name}가 미정이다. 값의 존재 여부는 " f"is_tbd({self.name!r}) 로 검사할 것."
+        )
+
+
+def is_tbd(value: Any) -> bool:
+    """미정 상수인지 검사한다. ``bool()``이 예외를 내므로 이걸 쓴다."""
+    return isinstance(value, Tbd)
+
+
+TBD = Tbd  # 편의 별칭
+
+
+# ---------------------------------------------------------------------------
+# 출력 사양 — 제안서 1.1. 물리 단위는 장면 깊이가 아니라 여기서 정의된다.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class OutputSpec:
+    """사용자 지정 출력 사양. 괄호 안이 기본값."""
+
+    W_mm: float = 148.0
+    """시트 인쇄 폭 [mm]. A5 단변."""
+
+    T_mm: float = 50.0
+    """상자 두께 [mm]. 시트 간격의 총합 상한."""
+
+    g_min_mm: float = 3.0
+    """최소 시트 간격 [mm]. 탭·슬롯 두께 기준."""
+
+    w_f_mm: float = 5.0
+    """프레임 테두리 띠 폭 [mm]. 제안서 1.2."""
+
+    long_side_px: int = 1024
+    """깊이 추정·분할의 작업 해상도. 장변 기준."""
+
+    @property
+    def s_mm_per_px(self) -> float:
+        """픽셀 스케일 [mm/px]. s = W_mm / long_side_px."""
+        return self.W_mm / self.long_side_px
+
+    def px_to_mm(self, px: float) -> float:
+        return px * self.s_mm_per_px
+
+    def mm_to_px(self, mm: float) -> float:
+        return mm / self.s_mm_per_px
+
+
+# ---------------------------------------------------------------------------
+# 관람 조건 — θ 하나가 세 최적화 문제의 제약 집합을 동시에 결정한다.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ViewingSpec:
+    """관람 반각과 그로부터 유도되는 값."""
+
+    theta_deg: float = 20.0
+    """관람 반각 [도]. 관람자가 정면에서 좌우로 벗어날 수 있는 최대 각도.
+
+    0-19에서 20°로 확정. 근거는 docs/constants.md 의 표.
+    요지: 30°이면 검사 반경이 화면 폭의 20%가 되어 거의 모든 영역 쌍이
+    간선 후보가 된다. 그래프가 조밀해지면 강결합 성분이 하나로 뭉쳐 순환
+    처리가 무의미해지고, 정확해 가능 규모(정점 30개)를 크게 벗어나며,
+    G1이 100%로 나와 판별력을 잃는다. 실제 관람 각도로도 18~20°가
+    현실적이다. 3주차 표본에서 조정한다.
+    """
+
+    @property
+    def theta_rad(self) -> float:
+        return math.radians(self.theta_deg)
+
+    @property
+    def tan_theta(self) -> float:
+        return math.tan(self.theta_rad)
+
+
+# ---------------------------------------------------------------------------
+# 모델 체크포인트 — 3인이 같은 버전을 쓰지 않으면 지표 비교가 무의미해진다.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """체크포인트 고정 (0-11b). 값을 바꾸면 3인이 동시에 바꿔야 한다."""
+
+    depth_model_id: str = "depth-anything/Depth-Anything-V2-Small-hf"
+    """Depth Anything V2. transformers 허브 ID."""
+
+    sam_variant: Literal["vit_b", "vit_l", "vit_h"] = "vit_b"
+    """SAM 변종. 정점 30~80개 목표면 vit_b(375MB)로 충분하다 (0-11b)."""
+
+    sam_checkpoint_name: str = "sam_vit_b_01ec64.pth"
+
+    lama_model_id: str = "simple-lama-inpainting"
+    """LaMa 인페인팅. 4주차 연결 예정."""
+
+    potrace_backend: Any = Tbd(
+        "potrace_backend",
+        due="0-11e (= 정아람 J1-9, 한 번만 한다)",
+        note=(
+            "potracer / pypotrace / 시스템 potrace + subprocess 중 하나. "
+            "벡터화 담당인 정아람이 정한다."
+        ),
+    )
+    """벡터화 백엔드. **미정** — 0-11e 와 정아람 J1-9 가 같은 항목이다."""
+
+    @property
+    def sam_checkpoint_path(self) -> Path:
+        return PROJECT_ROOT / "models" / self.sam_checkpoint_name
+
+
+# ---------------------------------------------------------------------------
+# 픽셀 도메인 파라미터 — 이윤교
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PixelSpec:
+    """깊이 추정·분할·관계 추출 파라미터."""
+
+    guided_filter_radius: int = 8
+    """cv2.ximgproc.guidedFilter 반경 [px]. 원본 컬러를 guide로 쓴다."""
+
+    guided_filter_eps: float = 1e-3
+
+    sam_points_per_side: int = 32
+    """SamAutomaticMaskGenerator. L1-8에서 3조합 실험 후 확정."""
+
+    sam_pred_iou_thresh: float = 0.88
+    sam_min_mask_region_area: int = 400
+
+    target_vertices_min: int = 30
+    """정점 수 목표 하한. 미달이 많으면 L2-6(SLIC 세분) 착수."""
+
+    target_vertices_max: int = 80
+    """정점 수 목표 상한. 초과하면 L2-3(병합)으로 줄인다."""
+
+    boundary_band_px: int = 3
+    """공유 경계 ±k px 밴드. 이 밴드의 깊이 중앙값을 비교해 방향을 정한다 (L2-8)."""
+
+    merge_depth_range_tau: Any = Tbd(
+        "merge_depth_range_tau",
+        due="2주차 (L2-4 스윕)",
+        note="인접 영역 병합 후 허용하는 내부 깊이 범위 상한. 3~4값 스윕으로 정한다.",
+    )
+    """τ — 병합 깊이 범위 상한. 상대 깊이 단위 (0~1 정규화)."""
+
+    depth_uncertainty_method: Any = Tbd(
+        "depth_uncertainty_method",
+        due="3주차 (L2-1a)",
+        note="(a) 입력 미세 변환 추론 분산 / (b) guidedFilter 전후 잔차 중 하나.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# 관계 신뢰도 — L2-11. 두 특징만 살리고 나머지는 가중치 0으로 필드만 유지한다.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ConfidenceSpec:
+    """관계 신뢰도 로지스틱 회귀 가중치 (제안서 2.3).
+
+    2주차에는 깊이 차와 경계 길이 두 특징만 쓴다. 불확실도와 T-junction은
+    4주차로 미뤘으므로 가중치 0으로 두고 스키마 필드만 유지한다.
+    제안서 21쪽: "신뢰도 설계가 덜 끝나도 스키마 필드는 먼저 확정한다."
+    """
+
+    w_depth_diff: float = 1.0
+    w_boundary_len: float = 1.0
+    w_depth_uncertainty: float = 0.0  # 4주차
+    w_t_junction: float = 0.0  # 4주차
+    bias: float = 0.0
+
+    learned: bool = False
+    """5-fold 교차검증으로 학습된 가중치인지. False면 위 값은 임시 초기값."""
+
+
+# ---------------------------------------------------------------------------
+# 최적화 — 이예은
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class OptimizationSpec:
+    """순환 처리·시트 배정 파라미터 (제안서 3.1~3.2)."""
+
+    # 목적 함수 가중치 λ_d, λ_s, λ_c, λ_w 는 제안서가 값을 정해두지 않았고,
+    # 시트 배정(3.2) 담당인 이예은이 정한다. 여기에 1.0 같은 그럴듯한 값을
+    # 미리 박아두면 그 값으로 실험이 돌아간 뒤에야 알게 된다.
+
+    exact_solve_max_vertices: int = 30
+    """정확해를 시도하는 정점 수 상한 (G5). 초과하면 근사만 보고한다."""
+
+    exact_solve_timeout_s: int = 600
+    """장당 10분. G5 기준."""
+
+    min_sheet_width_mm: Any = Tbd(
+        "min_sheet_width_mm",
+        due="3주차 (손 절단 표본 1호)",
+        note="w_min. 두꺼운 종이 커터칼 손 절단에서 실측한다.",
+    )
+    """w_min — 재료 최소 폭 [mm]."""
+
+
+# ---------------------------------------------------------------------------
+# 깊이 배치 — 정아람
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PlacementSpec:
+    """시트 z 좌표 볼록 최적화 (제안서 3.3)."""
+
+    allowed_exposure_mm2: Any = Tbd(
+        "allowed_exposure_mm2",
+        due="3주차 (손 절단 표본 1호, 간격별 노출 면적 실측)",
+        note="E. 전역 상수다. 쌍별 g*_ij 이분 탐색의 기준값.",
+    )
+    """E — 허용 노출 면적 [mm²]."""
+
+    fill_confidence_tau_c: Any = Tbd(
+        "fill_confidence_tau_c",
+        due="3주차 표본",
+        note="c(p) = exp(-d(p)/τ_c)·(1 - H(p)) 의 경계 거리 감쇠 상수 [px].",
+    )
+    """τ_c — 채움 신뢰도 경계 거리 감쇠 상수 [px]."""
+
+    slot_clearance_mm: float = 0.5
+    """슬롯 여유. 슬롯 폭 = 시트 두께 + 이 값 (제안서 5절 기본 +0.5mm)."""
+
+    kerf_offset_mm: float = 0.0
+    """커프 오프셋. 손 절단(커터칼) 기준 0. 자동 절단 장비 미확정."""
+
+
+# ---------------------------------------------------------------------------
+# 실행 환경
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RuntimeSpec:
+    """장치와 경로."""
+
+    device: Literal["cpu", "cuda", "auto"] = "cpu"
+    """추론 장치.
+
+    팀 기본 환경은 Intel Iris Xe 내장 그래픽 + CPU이므로 CUDA가 없다.
+    CPU로 고정해 3인의 추론 결과를 일치시킨다. NVIDIA GPU가 있는 사람이
+    생기면 'auto'가 아니라 이 값을 명시적으로 바꾸고 3인이 합의한다.
+    CPU판과 CUDA판을 섞어 쓰면 추론 결과가 미세하게 달라진다.
+    """
+
+    seed: int = 20224729
+    """난수 시드. 재현성을 위해 고정."""
+
+    num_threads: int = 0
+    """torch 스레드 수. 0이면 torch 기본값을 쓴다."""
+
+
+# ---------------------------------------------------------------------------
+# 묶음
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Config:
+    output: OutputSpec = field(default_factory=OutputSpec)
+    viewing: ViewingSpec = field(default_factory=ViewingSpec)
+    models: ModelSpec = field(default_factory=ModelSpec)
+    pixel: PixelSpec = field(default_factory=PixelSpec)
+    confidence: ConfidenceSpec = field(default_factory=ConfidenceSpec)
+    optimization: OptimizationSpec = field(default_factory=OptimizationSpec)
+    placement: PlacementSpec = field(default_factory=PlacementSpec)
+    runtime: RuntimeSpec = field(default_factory=RuntimeSpec)
+
+    # ---- 유도값. 손으로 계산해 적지 않는다 -----------------------------
+
+    @property
+    def s_mm_per_px(self) -> float:
+        """s = W_mm / 1024 ≈ 0.1445 [mm/px]."""
+        return self.output.s_mm_per_px
+
+    @property
+    def nonadjacent_radius_px(self) -> float:
+        """비인접 쌍 겹침 후보 검사 반경 [px].
+
+        T_mm · tanθ / s. θ=20°, T=50mm, s=0.1445 에서 약 126 px.
+        이 값은 시트 간격의 총합 상한 T_mm를 쓰는 **보수적** 상한이다.
+        3.3에서 z가 확정되면 실제 간격으로 1회 재검사한다 (제안서 2.3).
+        """
+        return self.output.T_mm * self.viewing.tan_theta / self.s_mm_per_px
+
+    @property
+    def max_exposure_band_px(self) -> float:
+        """인페인팅 최대 띠 폭 [px]. 비인접 검사 반경과 같은 식이다.
+
+        제안서 4절: 채울 범위를 가림 경계에서 최대 띠 폭 T_mm·tanθ/s 까지로
+        한정하고, 이 결과 한 번으로 3.3의 모든 간격 후보 신뢰도를 계산한다.
+        """
+        return self.nonadjacent_radius_px
+
+    @property
+    def g_min_px(self) -> float:
+        """최소 시트 간격을 픽셀로 [px]."""
+        return self.output.mm_to_px(self.output.g_min_mm)
+
+    @property
+    def w_f_px(self) -> float:
+        """프레임 테두리 띠 폭을 픽셀로 [px]."""
+        return self.output.mm_to_px(self.output.w_f_mm)
+
+    @property
+    def max_sheets_by_thickness(self) -> int:
+        """두께 제약만으로 정해지는 시트 수 상한.
+
+        Σ g_k ≤ T_mm, g_k ≥ g_min 에서 K - 1 ≤ T_mm / g_min.
+        Mirsky 정리 기반 상한(최장 경로 + 1)과 함께 min을 취해 쓴다.
+        """
+        return int(self.output.T_mm // self.output.g_min_mm) + 1
+
+    def resolve_device(self) -> str:
+        """'auto'를 실제 장치 이름으로 바꾼다."""
+        if self.runtime.device != "auto":
+            return self.runtime.device
+        try:
+            import torch
+
+            return "cuda" if torch.cuda.is_available() else "cpu"
+        except ImportError:
+            return "cpu"
+
+    # ---- 경로 ----------------------------------------------------------
+
+    @property
+    def models_dir(self) -> Path:
+        return PROJECT_ROOT / "models"
+
+    @property
+    def data_raw_dir(self) -> Path:
+        return PROJECT_ROOT / "data" / "raw"
+
+    @property
+    def data_annot_dir(self) -> Path:
+        return PROJECT_ROOT / "data" / "annot"
+
+    @property
+    def data_out_dir(self) -> Path:
+        return PROJECT_ROOT / "data" / "out"
+
+    def summary(self) -> str:
+        """docs/constants.md 와 대조하기 위한 요약. check_env.py가 출력한다."""
+        o, v, m = self.output, self.viewing, self.models
+        lines = [
+            f"W_mm = {o.W_mm:g}    T_mm = {o.T_mm:g}    "
+            f"g_min = {o.g_min_mm:g}mm    w_f = {o.w_f_mm:g}mm",
+            f"s = {o.W_mm:g}/{o.long_side_px} = {self.s_mm_per_px:.6f} mm/px",
+            "",
+            f"theta = {v.theta_deg:g} deg",
+            f"T_mm*tan(theta)/s = {self.nonadjacent_radius_px:.1f} px"
+            f"  ({self.nonadjacent_radius_px / o.long_side_px * 100:.1f}% of width)",
+            f"g_min = {self.g_min_px:.1f} px    w_f = {self.w_f_px:.1f} px",
+            f"max sheets by thickness = {self.max_sheets_by_thickness}",
+            "",
+            f"depth model = {m.depth_model_id}",
+            f"SAM         = {m.sam_variant} ({m.sam_checkpoint_name})",
+            f"potrace     = {'미정' if is_tbd(m.potrace_backend) else m.potrace_backend}",
+            f"device      = {self.runtime.device} -> {self.resolve_device()}",
+            "",
+            "TBD:",
+        ]
+        for group_name in (
+            "models",
+            "pixel",
+            "optimization",
+            "placement",
+        ):
+            group = getattr(self, group_name)
+            for fname in group.__dataclass_fields__:
+                val = getattr(group, fname)
+                if is_tbd(val):
+                    lines.append(f"  {val.name:26s} due {val.due}")
+        return "\n".join(lines)
+
+
+def _load_overrides() -> dict[str, Any]:
+    """환경변수로 값을 덮어쓴다. 실험용이며 커밋되는 값은 아니다.
+
+    PT_THETA_DEG, PT_DEVICE, PT_TAU 만 지원한다. 덮어쓴 값으로 지표를
+    보고하면 안 된다.
+    """
+    out: dict[str, Any] = {}
+    if (val := os.environ.get("PT_THETA_DEG")) is not None:
+        out["theta_deg"] = float(val)
+    if (val := os.environ.get("PT_DEVICE")) is not None:
+        out["device"] = val
+    if (val := os.environ.get("PT_TAU")) is not None:
+        out["tau"] = float(val)
+    return out
+
+
+def _build() -> Config:
+    ov = _load_overrides()
+    viewing = ViewingSpec(theta_deg=ov.get("theta_deg", ViewingSpec.theta_deg))
+    runtime = RuntimeSpec(device=ov.get("device", RuntimeSpec.device))
+    pixel = PixelSpec(merge_depth_range_tau=ov["tau"]) if "tau" in ov else PixelSpec()
+    return Config(viewing=viewing, runtime=runtime, pixel=pixel)
+
+
+CFG: Config = _build()
+"""프로세스 전역 설정. 이것만 import한다."""
+
+
+if __name__ == "__main__":
+    print(CFG.summary())

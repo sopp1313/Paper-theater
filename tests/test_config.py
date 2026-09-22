@@ -1,0 +1,118 @@
+"""상수 정본의 유도값 검사.
+
+docs/constants.md 에 적힌 숫자와 코드가 어긋나지 않게 고정한다.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from paper_theater import config as config_module
+from paper_theater.config import Config, is_tbd
+
+# 기본값 검사는 PT_* 환경변수와 무관해야 한다. 전역 CFG 대신 기본 Config 를 쓴다
+CFG = Config()
+
+
+def test_pixel_scale():
+    assert CFG.s_mm_per_px == pytest.approx(148.0 / 1024)
+    assert CFG.s_mm_per_px == pytest.approx(0.14453, abs=1e-5)
+
+
+def test_theta_is_20_degrees():
+    """0-19에서 확정. 바꿀 때 docs/constants.md 를 함께 고친다."""
+    assert CFG.viewing.theta_deg == 20.0
+
+
+def test_nonadjacent_radius_matches_docs():
+    """T_mm·tanθ/s = 126 px, 이미지 폭의 12.3 %. docs/constants.md 표의 값."""
+    r = CFG.nonadjacent_radius_px
+    assert r == pytest.approx(126.0, abs=1.0)
+    assert r / CFG.output.long_side_px == pytest.approx(0.123, abs=0.002)
+
+
+@pytest.mark.parametrize(
+    "theta_deg,expected_px",
+    [(15.0, 93.0), (20.0, 126.0), (30.0, 200.0)],
+)
+def test_radius_table_in_docs_is_correct(theta_deg, expected_px):
+    """docs/constants.md 의 θ 비교표를 검증한다."""
+    r = CFG.output.T_mm * math.tan(math.radians(theta_deg)) / CFG.s_mm_per_px
+    assert r == pytest.approx(expected_px, abs=1.5)
+
+
+def test_inpaint_band_equals_nonadjacent_radius():
+    """제안서 4절의 최대 띠 폭과 2.3의 검사 반경은 같은 식이다."""
+    assert CFG.max_exposure_band_px == CFG.nonadjacent_radius_px
+
+
+def test_tbd_constants_raise_on_arithmetic():
+    """미정 상수는 그럴듯한 기본값이 아니라 예외여야 한다."""
+    tau = CFG.pixel.merge_depth_range_tau
+    assert is_tbd(tau)
+    with pytest.raises(NotImplementedError):
+        _ = tau * 2.0
+    with pytest.raises(NotImplementedError):
+        _ = float(tau)
+
+
+def test_known_tbd_set():
+    """아직 확정되지 않은 상수 목록이 줄어들지 않았는지 본다.
+
+    값이 정해지면 이 테스트가 깨진다. 깨지는 것이 목적이다 — docs/constants.md
+    의 미정 표를 함께 고치라는 신호다.
+    """
+    pending = {
+        CFG.models.potrace_backend,
+        CFG.pixel.merge_depth_range_tau,
+        CFG.pixel.depth_uncertainty_method,
+        CFG.optimization.min_sheet_width_mm,
+        CFG.placement.allowed_exposure_mm2,
+        CFG.placement.fill_confidence_tau_c,
+    }
+    names = {t.name for t in pending if is_tbd(t)}
+    assert names == {
+        "potrace_backend",
+        "merge_depth_range_tau",
+        "depth_uncertainty_method",
+        "min_sheet_width_mm",
+        "allowed_exposure_mm2",
+        "fill_confidence_tau_c",
+    }
+
+
+def test_potrace_backend_is_not_decided_here():
+    """0-11e 는 정아람 J1-9 와 같은 항목이다. 픽셀 도메인에서 정하지 않는다."""
+    assert is_tbd(CFG.models.potrace_backend)
+
+
+def test_device_is_cpu_by_default():
+    """팀 기본 환경에 NVIDIA GPU가 없다. 3인이 같은 장치를 써야 한다."""
+    assert CFG.runtime.device == "cpu"
+    assert CFG.resolve_device() == "cpu"
+
+
+def test_sam_variant_is_vit_b():
+    """0-11b 확정. 버전이 다르면 3인의 분할 결과가 달라 지표 비교가 무의미해진다."""
+    assert CFG.models.sam_variant == "vit_b"
+
+
+def test_env_overrides_apply(monkeypatch):
+    """PT_THETA_DEG·PT_DEVICE·PT_TAU 가 실제로 반영된다."""
+    monkeypatch.setenv("PT_THETA_DEG", "15")
+    monkeypatch.setenv("PT_DEVICE", "auto")
+    monkeypatch.setenv("PT_TAU", "0.1")
+    cfg = config_module._build()
+    assert cfg.viewing.theta_deg == 15.0
+    assert cfg.runtime.device == "auto"
+    assert cfg.pixel.merge_depth_range_tau == 0.1
+
+
+def test_no_env_gives_defaults(monkeypatch):
+    for k in ("PT_THETA_DEG", "PT_DEVICE", "PT_TAU"):
+        monkeypatch.delenv(k, raising=False)
+    cfg = config_module._build()
+    assert cfg.viewing.theta_deg == 20.0
+    assert is_tbd(cfg.pixel.merge_depth_range_tau)

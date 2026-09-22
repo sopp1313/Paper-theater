@@ -1,0 +1,81 @@
+# ============================================================
+# paper-theater / requirements.txt
+#
+# 3인이 같은 방법으로 설치한다. 아래 순서를 지킨다.
+#
+#   1) torch 를 먼저, 반드시 CPU 인덱스로 설치한다
+#   2) 그다음 pip install -r requirements.txt
+#
+# ------------------------------------------------------------
+# torch — CPU 빌드로 통일 (0-11, 0-14)
+#
+# 팀 기본 환경에 NVIDIA GPU가 없다 (Intel Iris Xe 내장 그래픽).
+# CPU판과 CUDA판을 섞어 깔면 추론 결과가 미세하게 달라지므로
+# 3인 모두 CPU 빌드를 쓴다. src/config.py 의 device 도 'cpu' 고정이다.
+#
+#   pip install torch==2.14.0 torchvision==0.29.0 --index-url https://download.pytorch.org/whl/cpu
+#
+# 버전은 전부 == 로 고정한다. 2026-09-21 이윤교 환경에서 check_env.py 35/35 통과한 조합이다.
+# 올릴 때는 한 사람이 올려서 check_env.py 를 통과시킨 뒤 PR 로 바꾼다.
+# numpy 2.x 는 simple-lama-inpainting(numpy<2 요구)을 뺐기 때문에 가능하다.
+#
+# NVIDIA GPU를 쓰게 되는 사람이 생기면 임의로 CUDA 빌드를 깔지 말고
+# 먼저 3인이 합의한다. 합의하면 이 머리말과 src/config.py 를 함께 고친다.
+# ============================================================
+
+torch==2.14.0
+torchvision==0.29.0
+
+# ---- 모델 (없으면 파이프라인 첫 모듈부터 동작 불가) ----
+transformers==5.17.0  # Depth Anything V2
+segment-anything==1.0  # SAM
+huggingface-hub==1.32.0
+timm==1.0.29
+
+# LaMa 인페인팅 — 4주차(L3-8)에 연결한다. 지금은 깔지 않는다.
+#
+#   simple-lama-inpainting 이 opencv-python 을 의존성으로 끌어오는데,
+#   opencv-python 과 opencv-contrib-python 은 같은 cv2/ 디렉터리에 설치된다.
+#   둘이 같이 깔리면 설치 순서에 따라 cv2.ximgproc 이 사라지고,
+#   3인의 환경이 서로 달라진다 (0-12).
+#
+#   4주차에 아래 주석을 풀 때는 반드시 이 순서로:
+#     pip install simple-lama-inpainting
+#     pip uninstall -y opencv-python
+#     pip install --force-reinstall opencv-contrib-python
+#     python scripts/check_env.py      ← ximgproc 살아 있는지 확인
+#
+#   pip 이 "simple-lama-inpainting requires opencv-python" 경고를 내지만
+#   opencv-contrib-python 이 같은 cv2 모듈을 제공하므로 런타임은 멀쩡하다.
+#
+# simple-lama-inpainting
+
+# ---- 영상처리 ----
+# opencv-contrib-python 만 설치한다. opencv-python 을 함께 깔면
+# 충돌로 cv2.ximgproc 가 사라진다 (0-12). check_env.py 가 검사한다.
+opencv-contrib-python==5.0.0.93
+numpy==2.4.6
+scipy==1.17.1
+scikit-image==0.24.0
+scikit-learn==1.9.1
+Pillow==12.3.0
+
+# ---- 최적화 ----
+networkx==3.6.1
+PyMaxflow==1.3.2
+cvxpy==1.7.5
+mip==2.0.0
+
+# ---- 기하·도면 ----
+shapely==2.1.2
+pymatting==1.1.16
+# potrace 백엔드는 0-11e(= 정아람 J1-9)에서 정한다. 정해지면 여기에 추가한다.
+# 후보: potracer(순수 파이썬) / pypotrace / 시스템 potrace + subprocess
+
+# ---- 개발 ----
+pydantic==2.13.5
+pytest==9.1.1
+black==26.5.1
+ruff==0.16.8
+pre-commit==4.6.2
+tqdm==4.70.1
