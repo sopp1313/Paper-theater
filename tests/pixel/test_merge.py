@@ -48,6 +48,13 @@ def test_size_mismatch():
         merge_regions(np.zeros((4, 4), np.int32), np.zeros((5, 5), np.float32), 0.1)
 
 
+def test_non_finite_tau_rejected():
+    lab, d = _three_strips()
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError):
+            merge_regions(lab, d, tau=bad)
+
+
 def test_toy_fixture_small_tau_keeps_cycle_regions():
     fx = Path(__file__).resolve().parents[1] / "fixtures"
     if not (fx / "toy_labels.npy").exists():

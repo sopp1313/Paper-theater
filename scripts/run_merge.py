@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,6 +51,12 @@ def main() -> int:
             raise SystemExit(f"{f} 가 없다. {how} 를 --tag 를 맞춰 먼저 돌릴 것.")
     labels, depth = np.load(lab_p), np.load(dep_p)["depth"]
 
+    taus = list(args.tau) if args.tau is not None else list(CFG.pixel.merge_tau_sweep)
+    fmt_counts = Counter(f"{t:.2f}" for t in taus)
+    dup = sorted(k for k, c in fmt_counts.items() if c > 1)
+    if dup:
+        ap.error(f"tau 값이 소수 둘째 자리에서 겹친다 (결과 폴더가 덮인다): {', '.join(dup)}")
+
     base = (
         json.loads((src / "regions.json").read_text(encoding="utf-8"))
         if (src / "regions.json").exists()
@@ -59,7 +66,7 @@ def main() -> int:
     print(
         f"{'τ':>6}{'영역':>6}{'병합':>6}   목표 {CFG.pixel.target_vertices_min}~{CFG.pixel.target_vertices_max}"
     )
-    for r in sweep_tau(labels, depth, args.tau):
+    for r in sweep_tau(labels, depth, taus):
         out = src / f"tau_{r.tau:.2f}"
         out.mkdir(exist_ok=True)
         np.save(out / "labels.npy", r.labels)

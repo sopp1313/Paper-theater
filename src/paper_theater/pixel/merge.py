@@ -60,6 +60,8 @@ def merge_regions(labels: np.ndarray, depth: np.ndarray, tau: float) -> MergeRes
     """깊이 범위 기준 병합. ``labels`` 는 segment 계약을 지키는 라벨맵."""
     if labels.shape != depth.shape:
         raise ValueError(f"라벨맵 {labels.shape} 과 깊이맵 {depth.shape} 크기가 다르다")
+    if not np.isfinite(tau):
+        raise ValueError(f"tau 는 유한한 값이어야 한다 (nan/inf 불가): {tau}")
     check_contract(labels)
     bins = CFG.pixel.merge_hist_bins
     n = int(labels.max()) + 1
