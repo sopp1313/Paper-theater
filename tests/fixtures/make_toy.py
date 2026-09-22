@@ -285,6 +285,40 @@ MIN_CYCLE_MARGIN = 0.04
 (처음 버전의 3→5 가 0.006 이라 실제로 뒤집혔다. README 참고)."""
 
 
+def save_preview(
+    lab: np.ndarray, dep: np.ndarray, path: Path, *, scale: int = 6
+) -> None:
+    """왼쪽 라벨 색칠(+경계선) · 오른쪽 깊이 회색조(밝을수록 멂). 육안 확인용 (L1-3, README)."""
+    from PIL import Image
+
+    palette = np.array(
+        [
+            (135, 206, 235),  # 0 하늘
+            (214, 205, 196),  # 1 땅
+            (176, 176, 176),  # 2 먼 건물
+            (150, 158, 178),  # 3 손바닥
+            (240, 165, 60),  # 4 손잡이
+            (235, 120, 110),  # 5 손가락
+            (120, 200, 140),  # 6 머그 몸통
+        ],
+        dtype=np.uint8,
+    )
+    color = palette[lab % len(palette)].copy()
+    edge = np.zeros(lab.shape, bool)
+    edge[:, :-1] |= lab[:, :-1] != lab[:, 1:]
+    edge[:-1, :] |= lab[:-1, :] != lab[1:, :]
+    color[edge] = 0
+
+    gray = (np.clip(dep, 0, 1) * 255).astype(np.uint8)
+    gray_rgb = np.repeat(gray[:, :, None], 3, axis=2)
+
+    def up(a):
+        return np.repeat(np.repeat(a, scale, axis=0), scale, axis=1)
+
+    combo = np.hstack([up(color), up(gray_rgb)])
+    Image.fromarray(combo).save(path)
+
+
 def main() -> int:
     lab = build_labels()
     dep = build_depth(lab)
@@ -345,6 +379,7 @@ def main() -> int:
     np.save(OUT / "toy_labels.npy", lab)
     np.save(OUT / "toy_depth.npy", dep)
     np.savez_compressed(OUT / "toy_boundary.npz", **boundary)
+    save_preview(lab, dep, OUT / "toy_preview.png")
 
     expected = {
         "_comment": [
