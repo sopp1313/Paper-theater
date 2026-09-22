@@ -1,0 +1,8 @@
+{
+  "imageId": "dummy",
+  "pairs": [
+    { "a": 0, "b": 1, "sharedBoundaryLength": 42.5 },
+    { "a": 1, "b": 2, "sharedBoundaryLength": 18.0 },
+    { "a": 2, "b": 3, "sharedBoundaryLength": 9.3 }
+  ]
+}

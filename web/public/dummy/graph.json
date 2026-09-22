@@ -1,0 +1,8 @@
+{
+  "imageId": "dummy",
+  "edges": [
+    { "from": 0, "to": 1, "confidence": 0.92 },
+    { "from": 1, "to": 2, "confidence": 0.77 },
+    { "from": 2, "to": 3, "confidence": 0.55 }
+  ]
+}
