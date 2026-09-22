@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,6 +52,10 @@ def main() -> int:
         paths += sorted(p for p in CFG.data_raw_dir.iterdir() if p.suffix.lower() in IMAGE_EXT)
     if not paths:
         ap.error("사진 경로나 --all 이 필요하다")
+    stems = Counter(p.stem for p in paths)
+    dup = sorted(s for s, c in stems.items() if c > 1)
+    if dup:
+        ap.error(f"같은 이름의 사진이 두 번 들어왔다 (결과 폴더가 덮인다): {', '.join(dup)}")
 
     import numpy as np
 
