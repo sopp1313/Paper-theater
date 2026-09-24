@@ -383,6 +383,37 @@ def test_prepare_ignores_empty_annotation_file(prepared):
     assert out["label_map_sha256"] == common.label_map_sha256(changed.astype(np.int32))
 
 
+def test_prepare_clears_empty_annotation_so_it_can_be_opened(prepared):
+    """빈 주석 파일을 남겨두면 해시 검사에 걸려 그 사진을 못 연다."""
+    import annotate as ann
+
+    doc = common.new_annotation(prepared["doc"], "yeeun")
+    path = common.annotation_path("p001_landscape_cc0", "yeeun", prepared["dir"])
+    common.save_json_atomic(path, doc)
+
+    changed = prepared["labels"].copy()
+    changed[:, W // 3] = 0
+    new_doc = prepare.prepare_one(
+        "p001_landscape_cc0",
+        changed,
+        prepared["raw"],
+        tau=0.2,
+        source="test",
+        directory=prepared["dir"],
+    )
+    assert not path.exists()  # 치워졌다
+
+    # 새 라벨맵으로 문제없이 열린다
+    ses = ann.Session(
+        "p001_landscape_cc0",
+        "yeeun",
+        prepared["dir"],
+        ann.load_work_image("p001_landscape_cc0", prepared["dir"]),
+    )
+    assert ses.answered() == 0
+    assert ses.doc["label_map_sha256"] == new_doc["label_map_sha256"]
+
+
 def test_summarize_with_one_annotator_has_no_kappa(prepared):
     """혼자 주석했으면 일치도도 정답도 없다. 예외를 내지 않는다."""
     _annotate_all(prepared, "yungyo", [1, -1])

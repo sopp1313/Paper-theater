@@ -124,6 +124,13 @@ def prepare_one(
                     "덮으면 그 주석이 전부 무효가 된다. 멈춘다."
                 )
             print(f"  {image_id}: 라벨맵이 바뀌었다. 주석이 없으므로 새로 만든다")
+            # 응답이 없는 주석 파일은 옛 해시를 들고 있다. 그대로 두면 해시 검사에
+            # 걸려 그 사람은 이 사진을 아예 열 수 없다. 지울 내용이 없으므로 치운다.
+            for w in annotators:
+                stale = annotation_path(image_id, w, directory)
+                if stale.exists():
+                    stale.unlink()
+                    print(f"    빈 주석 파일을 치웠다: {stale.name}")
 
     img = work_image(raw_path, labels.shape)
     pairs = build_pairs(labels)
