@@ -53,6 +53,21 @@ def find_raw(image_id: str, raw_dir: Path) -> Path:
     raise FileNotFoundError(f"{raw_dir}/{image_id}.jpg 가 없다")
 
 
+def _has_answers(image_id: str, who: str, directory) -> bool:
+    """응답이 하나라도 든 주석 파일인지. 읽을 수 없으면 있다고 본다 (보수적).
+
+    창을 열었다 그냥 닫아도 빈 주석 파일이 생길 수 있다. 그것까지 "주석이 있다" 로
+    세면, 라벨맵을 다시 만들 때 지워질 주석이 없는데도 멈춘다.
+    """
+    p = annotation_path(image_id, who, directory)
+    if not p.exists():
+        return False
+    try:
+        return bool(json.loads(p.read_text(encoding="utf-8")).get("directions"))
+    except (OSError, ValueError):
+        return True
+
+
 def build_pairs(labels: np.ndarray) -> list[dict[str, int]]:
     from paper_theater.pixel.relation import boundary_lengths
 
@@ -102,11 +117,7 @@ def prepare_one(
     if paths["pairs"].exists():
         old = json.loads(paths["pairs"].read_text(encoding="utf-8"))
         if old["label_map_sha256"] != sha:
-            done = [
-                w
-                for w in annotators
-                if annotation_path(image_id, w, directory).exists()
-            ]
+            done = [w for w in annotators if _has_answers(image_id, w, directory)]
             if done:
                 raise SystemExit(
                     f"{image_id}: 라벨맵이 바뀌었는데 이미 주석이 있다 ({', '.join(done)}). "

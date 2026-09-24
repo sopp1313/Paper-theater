@@ -16,14 +16,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import ANNOTATORS, annotation_path, prepared_ids, set_paths
 
 
-def counts(image_id: str, who: str, directory=None) -> tuple[int, int]:
-    """(응답 수, 「모름」 수)."""
+def counts(image_id: str, who: str, directory=None, expected_sha: str | None = None):
+    """(응답 수, 「모름」 수, 라벨맵이 어긋났는지).
+
+    Drive 로 파일을 주고받으므로, 라벨맵을 다시 만든 뒤에 옛 주석 파일이 들어올 수
+    있다. 그 응답을 진행률에 세면 다 한 것처럼 보이지만 실제로는 무효다.
+    """
     p = annotation_path(image_id, who, directory)
     if not p.exists():
-        return 0, 0
+        return 0, 0, False
     doc = json.loads(p.read_text(encoding="utf-8"))
+    if expected_sha is not None and doc.get("label_map_sha256") != expected_sha:
+        return 0, 0, True
     dirs = doc.get("directions", [])
-    return len(dirs), sum(1 for r in dirs if r["direction"] is None)
+    return len(dirs), sum(1 for r in dirs if r["direction"] is None), False
 
 
 def main() -> int:
@@ -49,9 +55,11 @@ def main() -> int:
         total_pairs += n
         cells = []
         for w in args.who:
-            done, unknown = counts(iid, w, args.annot_dir)
+            done, unknown, stale = counts(
+                iid, w, args.annot_dir, doc["label_map_sha256"]
+            )
             total[w] += done
-            cells.append(f"{done}/{n} (모름 {unknown})")
+            cells.append("라벨맵 다름" if stale else f"{done}/{n} (모름 {unknown})")
         print(f"{iid:<24}{n:>6}" + "".join(f"{c:>16}" for c in cells))
     print("-" * len(head))
     print(

@@ -129,7 +129,13 @@ def summarize(data: dict) -> dict:
     usable = [r for r in complete if r not in unknown_excluded]
 
     responses = {w: [r["by"][w]["direction"] for r in usable] for w in who_list}
-    kappa = fleiss_kappa([[r["by"][w]["direction"] for w in who_list] for r in usable])
+    # 평가자가 한 명이면 일치도라는 것이 없고, 그 한 명의 답을 정답이라 할 수도 없다.
+    solo = len(who_list) < 2
+    kappa = (
+        None
+        if solo
+        else fleiss_kappa([[r["by"][w]["direction"] for w in who_list] for r in usable])
+    )
     pairwise = {
         f"{x}-{y}": cohen_kappa(responses[x], responses[y])
         for x, y in combinations(who_list, 2)
@@ -149,13 +155,15 @@ def summarize(data: dict) -> dict:
     truth = {}
     for mode in ("majority", "unanimous"):
         t = {}
-        for r in usable:
-            v = consensus([r["by"][w]["direction"] for w in who_list], mode)
-            if v is not None:
-                t[(r["pair"]["a"], r["pair"]["b"])] = v
+        if not solo:
+            for r in usable:
+                v = consensus([r["by"][w]["direction"] for w in who_list], mode)
+                if v is not None:
+                    t[(r["pair"]["a"], r["pair"]["b"])] = v
         truth[mode] = t
 
     return {
+        "solo": solo,
         "n_pairs": data["pairs_doc"]["n_pairs"],
         "n_complete": len(complete),
         "n_unknown_excluded": len(unknown_excluded),
@@ -231,6 +239,9 @@ def report(image_id: str, data: dict, s: dict, relation_path: Path | None) -> No
             note = "   ← 2% 미만. 확신 없이 찍고 있는지 confident 비율을 볼 것"
         print(f"    {w:<22}{n_null}/{n_all} ({ratio:.1%}){note}")
 
+    if s["solo"]:
+        print("  주석자가 한 명이라 일치도와 정답을 내지 않았다 (응답 수만 본다)")
+        return
     for mode in ("majority", "unanimous"):
         t = s["truth"][mode]
         line = f"  정답 확정 ({mode:<9}) {len(t)}"

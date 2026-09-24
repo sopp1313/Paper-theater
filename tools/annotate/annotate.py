@@ -34,6 +34,7 @@ from common import (
     pair_order,
     prepared_ids,
     records_by_pair,
+    keep_note_token,
     save_json_atomic,
     set_direction,
     set_paths,
@@ -486,9 +487,14 @@ def main() -> int:
                 )
                 text = sys.stdin.readline().strip()
                 if text:
-                    ses.update_current(note=text)
+                    ses.update_current(
+                        note=keep_note_token(rec["note"], text, "t-junction")
+                    )
     cv2.destroyAllWindows()
-    ses.save()
+    # 한 번도 답하지 않았으면 파일을 만들지 않는다. 빈 주석 파일이 남으면
+    # prepare.py 의 "이미 주석이 있다" 검사가 헛돈다.
+    if ses.answered() or ses.path.exists():
+        ses.save()
     print(f"{ses.answered()}/{len(ses.pairs)} 저장 → {ses.path}")
     return 0
 

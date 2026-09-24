@@ -128,6 +128,7 @@ def test_prepare_writes_three_files(prepared):
 
 def test_prepare_refuses_to_overwrite_annotated_label_map(prepared):
     doc = common.new_annotation(prepared["doc"], "aram")
+    common.set_direction(doc, 0, 1, 1)  # 응답이 하나라도 있어야 "주석이 있다"
     common.save_json_atomic(
         common.annotation_path("p001_landscape_cc0", "aram", prepared["dir"]), doc
     )
@@ -356,3 +357,65 @@ def test_demo_set_opens_in_session(tmp_path):
     ses = ann.Session("demo", "yungyo", tmp_path, ann.load_work_image("demo", tmp_path))
     frame = ses.frame(None)
     assert frame.shape[0] == ann.PANEL + ann.STATUS_H
+
+
+# ---------------------------------------------------------------------------
+# 리뷰 반영 (PR #33)
+# ---------------------------------------------------------------------------
+
+
+def test_prepare_ignores_empty_annotation_file(prepared):
+    """창을 열었다 그냥 닫아 생긴 빈 파일은 주석으로 세지 않는다."""
+    doc = common.new_annotation(prepared["doc"], "aram")
+    common.save_json_atomic(
+        common.annotation_path("p001_landscape_cc0", "aram", prepared["dir"]), doc
+    )
+    changed = prepared["labels"].copy()
+    changed[:, W // 3] = 0
+    out = prepare.prepare_one(
+        "p001_landscape_cc0",
+        changed,
+        prepared["raw"],
+        tau=0.2,
+        source="test",
+        directory=prepared["dir"],
+    )
+    assert out["label_map_sha256"] == common.label_map_sha256(changed.astype(np.int32))
+
+
+def test_summarize_with_one_annotator_has_no_kappa(prepared):
+    """혼자 주석했으면 일치도도 정답도 없다. 예외를 내지 않는다."""
+    _annotate_all(prepared, "yungyo", [1, -1])
+    data = agreement.collect("p001_landscape_cc0", common.ANNOTATORS, prepared["dir"])
+    s = agreement.summarize(data)
+    assert s["solo"] is True
+    assert s["fleiss"] is None
+    assert s["truth"]["majority"] == {} and s["truth"]["unanimous"] == {}
+
+
+def test_progress_rejects_stale_annotation(prepared):
+    """라벨맵이 다른 주석 파일은 진행률에 세지 않는다."""
+    import progress
+
+    _annotate_all(prepared, "yeeun", [1, 1])
+    sha = prepared["doc"]["label_map_sha256"]
+    assert progress.counts("p001_landscape_cc0", "yeeun", prepared["dir"], sha) == (
+        2,
+        0,
+        False,
+    )
+    assert progress.counts(
+        "p001_landscape_cc0", "yeeun", prepared["dir"], "0" * 64
+    ) == (0, 0, True)
+
+
+def test_note_keeps_t_junction_token():
+    """메모를 새로 써도 t-junction 근거는 남는다."""
+    assert common.keep_note_token("t-junction", "그림자 때문", "t-junction") == (
+        "t-junction; 그림자 때문"
+    )
+    assert common.keep_note_token("", "그림자 때문", "t-junction") == "그림자 때문"
+    assert (
+        common.keep_note_token("t-junction", "t-junction; 다시 봄", "t-junction")
+        == "t-junction; 다시 봄"
+    )

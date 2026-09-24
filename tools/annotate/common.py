@@ -255,3 +255,17 @@ def toggle_note_token(note: str, token: str) -> str:
     else:
         parts.insert(0, token)
     return "; ".join(parts)
+
+
+def keep_note_token(old: str, new: str, token: str) -> str:
+    """메모를 새로 쓸 때 기존 token 표시를 잃지 않는다.
+
+    가이드는 "t-junction" 근거를 note 에 남기라고 한다 (L3-3 실패 사례 분류에서
+    "T-junction 이 있었으면 맞혔을 사례" 를 센다). 메모만 새로 입력했다고 그
+    근거가 지워지면 안 된다.
+    """
+    parts_old = [x.strip() for x in old.split(";") if x.strip()]
+    parts_new = [x.strip() for x in new.split(";") if x.strip()]
+    if token in parts_old and token not in parts_new:
+        parts_new.insert(0, token)
+    return "; ".join(parts_new)
