@@ -230,7 +230,7 @@ class PixelSpec:
     """joint bilateral 공간 표준편차 [px]."""
 
     naive_downscale: int = 4
-    """ablation (L1-10) — 기존 프로토타입의 1/4 다운·업샘플 블러."""
+    """ablation (L1-10) — 경계 보존 없이 1/4 다운·업샘플 하는 대조군의 배율."""
 
     sam_points_per_side: int = 32
     """SamAutomaticMaskGenerator. L1-8에서 3조합 실험 후 확정."""

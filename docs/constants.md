@@ -122,7 +122,7 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 | `depth_normalization` | **log** | -log(시차) 후 [0,1]. 선형은 p001 에서 화소 85% 가 0.7 이상에 몰려 τ 병합이 무너졌다 |
 | `depth_clip_percentile` | 1 ~ 99 | 로그에서 하늘 쪽이 발산하지 않게 자른다 |
 | `jbu_diameter` / `jbu_sigma_color` / `jbu_sigma_space` | 9 / 0.1 / 8 | joint bilateral 비교군 (L1-11) |
-| `naive_downscale` | 4 | ablation 1/4 다운·업샘플 (L1-10). 기존 프로토타입과 같은지 확인할 것 |
+| `naive_downscale` | 4 | ablation 1/4 다운·업샘플 (L1-10). 경계 보존 없는 대조군. 옛 프로토타입이 남아 있지 않아 현 구현으로 확정 |
 | `min_region_area_px` | 400 px | 이보다 작은 성분은 이웃에 흡수 (L1-6) |
 | `min_region_width_px` | 4 px | 이보다 가는 성분도 흡수. 면적으로 못 잡는 가장자리 띠용 |
 | `region_connectivity` | 4 | 한 라벨 = 4-연결 단일 성분. 예은과 합의 |
