@@ -27,13 +27,45 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 
+def merge_doc(base: dict, r, regs: list[dict]) -> dict:
+    """τ 폴더에 쓸 regions.json 문서.
+
+    ``stats`` 는 병합 전 분할 단계의 값이지만 ``n_regions`` 만은 이 폴더의
+    라벨맵(병합 후)과 맞춘다. 통째로 복사하면 읽는 쪽이 병합 전 영역 수를 보고
+    "병합이 안 됐다" 고 잘못 읽는다.
+    """
+    stats = {
+        **base.get("stats", {}),
+        "n_regions": r.n_after,
+        "n_regions_before_merge": r.n_before,
+    }
+    return {
+        **{k: v for k, v in base.items() if k not in ("regions", "stats")},
+        "stats": stats,
+        "merge": {
+            "tau": r.tau,
+            "n_before": r.n_before,
+            "n_after": r.n_after,
+            "n_merges": r.n_merges,
+        },
+        "depth_attached": True,
+        "regions": regs,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("folder", help="data/out 아래 폴더 이름 (예: p001_landscape_own__loose)")
     ap.add_argument(
-        "--tau", type=float, nargs="+", default=None, help="기본은 config.merge_tau_sweep"
+        "folder", help="data/out 아래 폴더 이름 (예: p001_landscape_own__loose)"
+    )
+    ap.add_argument(
+        "--tau",
+        type=float,
+        nargs="+",
+        default=None,
+        help="기본은 config.merge_tau_sweep",
     )
     args = ap.parse_args()
 
@@ -55,7 +87,9 @@ def main() -> int:
     fmt_counts = Counter(f"{t:.2f}" for t in taus)
     dup = sorted(k for k, c in fmt_counts.items() if c > 1)
     if dup:
-        ap.error(f"tau 값이 소수 둘째 자리에서 겹친다 (결과 폴더가 덮인다): {', '.join(dup)}")
+        ap.error(
+            f"tau 값이 소수 둘째 자리에서 겹친다 (결과 폴더가 덮인다): {', '.join(dup)}"
+        )
 
     base = (
         json.loads((src / "regions.json").read_text(encoding="utf-8"))
@@ -73,19 +107,11 @@ def main() -> int:
         regs = region_meta(r.labels, depth=depth)
         for reg in regs:
             reg["merged_from"] = r.merged_from[reg["id"]]
-        doc = {
-            **{k: v for k, v in base.items() if k != "regions"},
-            "merge": {
-                "tau": r.tau,
-                "n_before": r.n_before,
-                "n_after": r.n_after,
-                "n_merges": r.n_merges,
-            },
-            "depth_attached": True,
-            "regions": regs,
-        }
+        doc = merge_doc(base, r, regs)
         (out / "regions.json").write_text(
-            json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+            json.dumps(doc, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
         )
         edge = np.zeros(r.labels.shape, bool)
         edge[:, :-1] |= r.labels[:, :-1] != r.labels[:, 1:]
@@ -93,8 +119,12 @@ def main() -> int:
         g = (depth * 255).astype(np.uint8)
         g[edge] = 255
         Image.fromarray(g).save(out / "merge_preview.png")
-        print(f"{r.tau:>6.2f}{r.n_after:>6}{r.n_merges:>6}   → {out.relative_to(ROOT).as_posix()}/")
-    print("\n'순환 수' 열은 예은 cycles.py 로 채운다 (L2-4). τ별 폴더를 그대로 전달할 것 (L2-5).")
+        print(
+            f"{r.tau:>6.2f}{r.n_after:>6}{r.n_merges:>6}   → {out.relative_to(ROOT).as_posix()}/"
+        )
+    print(
+        "\n'순환 수' 열은 예은 cycles.py 로 채운다 (L2-4). τ별 폴더를 그대로 전달할 것 (L2-5)."
+    )
     return 0
 
 
