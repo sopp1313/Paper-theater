@@ -13,7 +13,9 @@
 - 2026-09-24 · 사진 40장 (`data/raw` 전체) · 커밋 `c004d7d`
 - `python scripts/run_segment.py --all`
 - 숫자는 각 `data/out/<image_id>/regions.json` 의 `stats` 에서 읽었다
-  (`n_regions`, `unassigned_ratio`). 표는 `python scripts/run_segment.py --hist` 로도 볼 수 있다.
+  (`n_regions`, `unassigned_ratio`). `python scripts/run_segment.py --hist` 는 **영역 수만**
+  보여준다 (사진별 정점 수와 `points_per_side`). 미배정 비율은 그 표에 없으므로
+  `regions.json` 을 직접 읽어야 한다.
 
 | 유형 | 영역 중앙값 | 최소~최대 | 30 미만 | 80 초과 | 미배정 중앙값 |
 | --- | --- | --- | --- | --- | --- |
