@@ -134,7 +134,8 @@ def test_prepare_refuses_to_overwrite_annotated_label_map(prepared):
     )
     changed = prepared["labels"].copy()
     changed[:, W // 3] = 0  # 경계를 한 칸 옮긴다 (계약은 그대로)
-    with pytest.raises(SystemExit):
+    # 라이브러리 함수는 SystemExit 이 아니라 도메인 예외를 올린다. 종료는 main() 의 몫이다
+    with pytest.raises(common.LabelMapMismatch):
         prepare.prepare_one(
             "p001_landscape_cc0",
             changed,
@@ -322,7 +323,67 @@ def test_accuracy_against_relation(prepared, tmp_path):
         encoding="utf-8",
     )
     got = agreement.accuracy({(0, 1): 1, (1, 2): 1, (0, 2): -1}, rel)
+    # (1,2) 는 알고리즘이 방향 미정이라 분모에 남되 miss 다. (0,2) 는 비인접이라 pred 에 없다
     assert (got["hit"], got["total"], got["not_in_relation"]) == (1, 2, 1)
+    assert got["undecided"] == 1
+    assert got["no_occlusion"] == 0
+
+
+def _relation(tmp_path, edges):
+    rel = tmp_path / "relation.json"
+    rel.write_text(json.dumps({"edges": edges}), encoding="utf-8")
+    return rel
+
+
+def test_accuracy_does_not_count_no_occlusion_as_hit(tmp_path):
+    """주석의 0 은 「가림 없음」, relation 의 0 은 「방향 미정」 이라 뜻이 다르다.
+
+    둘을 == 로 비교하면 알고리즘이 판정하지 못한 쌍이 정답으로 잡혀 G2 가
+    부풀려진다. 사람이 0 을 고른 쌍은 relation.json 이 표현할 수 없으므로
+    분모에서 빠져야 한다.
+    """
+    rel = _relation(tmp_path, [{"a": 0, "b": 1, "direction": 0, "kind": "adjacent"}])
+    got = agreement.accuracy({(0, 1): 0}, rel)
+    assert got["hit"] == 0
+    assert got["total"] == 0  # 분모에서 빠진다
+    assert got["no_occlusion"] == 1
+    assert got["acc"] is None
+
+
+def test_accuracy_no_occlusion_excluded_whatever_the_prediction(tmp_path):
+    """사람이 「가림 없음」 이면 알고리즘이 뭐라 했든 비교 대상이 아니다."""
+    rel = _relation(
+        tmp_path,
+        [
+            {"a": 0, "b": 1, "direction": 1, "kind": "adjacent"},
+            {"a": 1, "b": 2, "direction": -1, "kind": "adjacent"},
+        ],
+    )
+    got = agreement.accuracy({(0, 1): 0, (1, 2): 0}, rel)
+    assert (got["hit"], got["miss"], got["total"]) == (0, 0, 0)
+    assert got["no_occlusion"] == 2
+
+
+def test_accuracy_counts_undecided_prediction_as_miss(tmp_path):
+    """알고리즘이 방향 미정이면 gates.md 의 유효 분모 정의상 분모에 남는다."""
+    rel = _relation(
+        tmp_path,
+        [
+            {"a": 0, "b": 1, "direction": 0, "kind": "adjacent"},
+            {"a": 1, "b": 2, "direction": 1, "kind": "adjacent"},
+        ],
+    )
+    got = agreement.accuracy({(0, 1): 1, (1, 2): 1}, rel)
+    assert (got["hit"], got["miss"], got["total"]) == (1, 1, 2)
+    assert got["undecided"] == 1
+    assert got["acc"] == 0.5
+
+
+def test_accuracy_wrong_direction_is_a_plain_miss(tmp_path):
+    """방향을 반대로 찍은 것은 미정과 달리 undecided 가 아니다."""
+    rel = _relation(tmp_path, [{"a": 0, "b": 1, "direction": -1, "kind": "adjacent"}])
+    got = agreement.accuracy({(0, 1): 1}, rel)
+    assert (got["hit"], got["miss"], got["undecided"]) == (0, 1, 0)
 
 
 # ---------------------------------------------------------------------------

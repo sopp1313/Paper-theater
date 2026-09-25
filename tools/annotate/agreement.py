@@ -177,17 +177,35 @@ def summarize(data: dict) -> dict:
 
 
 def accuracy(truth: dict, relation_path: Path) -> dict:
-    """relation.json 의 인접 간선과 사람 정답을 비교한다."""
+    """relation.json 의 인접 간선과 사람 정답을 비교한다.
+
+    **두 `0` 은 뜻이 다르다.** 주석의 `0` 은 "가림 없음"(docs/annotation-guide.md),
+    relation.json 의 `0` 은 "방향 미정"(run_relation.py 의 direction_convention)
+    이다. 둘을 같다고 세면 알고리즘이 판정하지 못한 쌍이 정답으로 잡혀 G2 가
+    실제보다 높게 나온다. 그래서 나눠서 센다.
+
+    - **사람이 `0`** (가림 없음): relation.json 에는 이 관계를 표현할 값이 없다.
+      비교할 대상이 없으므로 분모에서 빼고 ``no_occlusion`` 으로 수만 센다.
+      이 수가 크면 알고리즘이 표현하지 못하는 관계가 많다는 뜻이다.
+    - **알고리즘이 `0`** (방향 미정): docs/gates.md 의 유효 분모는 "주석 쌍 −
+      모름 제외 − 3인 불일치 제외" 라 알고리즘 사정으로 빼지 않는다. 분모에
+      남기고 맞히지 못했으므로 miss 로 세되, ``undecided`` 로 따로 센다.
+    """
     doc = json.loads(Path(relation_path).read_text(encoding="utf-8"))
     pred = {
         (int(e["a"]), int(e["b"])): e["direction"]
         for e in doc["edges"]
         if e.get("kind", "adjacent") == "adjacent"
     }
-    hit = miss = missing = 0
+    hit = miss = undecided = missing = no_occlusion = 0
     for key, want in truth.items():
         if key not in pred:
             missing += 1
+        elif want == 0:
+            no_occlusion += 1
+        elif pred[key] == 0:
+            undecided += 1
+            miss += 1
         elif pred[key] == want:
             hit += 1
         else:
@@ -195,9 +213,12 @@ def accuracy(truth: dict, relation_path: Path) -> dict:
     total = hit + miss
     return {
         "hit": hit,
+        "miss": miss,
+        "undecided": undecided,
         "total": total,
         "acc": hit / total if total else None,
         "not_in_relation": missing,
+        "no_occlusion": no_occlusion,
     }
 
 
@@ -248,6 +269,10 @@ def report(image_id: str, data: dict, s: dict, relation_path: Path | None) -> No
         if relation_path is not None:
             a = accuracy(t, relation_path)
             line += f" · 맞힌 수 {a['hit']}/{a['total']} · 정확도 {fmt(a['acc'], 4)}"
+            if a["undecided"]:
+                line += f" · 알고리즘 방향 미정 {a['undecided']} (분모에 포함, miss)"
+            if a["no_occlusion"]:
+                line += f" · 사람이 「가림 없음」 {a['no_occlusion']} (분모에서 제외)"
             if a["not_in_relation"]:
                 line += f" · relation 에 없는 쌍 {a['not_in_relation']}"
         print(line)

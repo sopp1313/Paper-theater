@@ -35,6 +35,7 @@ from common import (
     GUIDE_VERSION,
     ROOT,
     TOOL_VERSION,
+    LabelMapMismatch,
     annotation_path,
     label_map_sha256,
     now_iso,
@@ -119,7 +120,7 @@ def prepare_one(
         if old["label_map_sha256"] != sha:
             done = [w for w in annotators if _has_answers(image_id, w, directory)]
             if done:
-                raise SystemExit(
+                raise LabelMapMismatch(
                     f"{image_id}: 라벨맵이 바뀌었는데 이미 주석이 있다 ({', '.join(done)}). "
                     "덮으면 그 주석이 전부 무효가 된다. 멈춘다."
                 )
@@ -176,14 +177,18 @@ def main() -> int:
             raise SystemExit(
                 f"{lab_p} 가 없다. run_merge.py --tau {args.tau} 를 먼저 돌릴 것"
             )
-        doc = prepare_one(
-            iid,
-            np.load(lab_p),
-            find_raw(iid, CFG.data_raw_dir),
-            tau=args.tau,
-            source=lab_p.relative_to(ROOT).as_posix(),
-            directory=directory,
-        )
+        try:
+            doc = prepare_one(
+                iid,
+                np.load(lab_p),
+                find_raw(iid, CFG.data_raw_dir),
+                tau=args.tau,
+                source=lab_p.relative_to(ROOT).as_posix(),
+                directory=directory,
+            )
+        except LabelMapMismatch as e:
+            # 라이브러리 함수는 예외를 올리고, 진입점인 여기서 종료로 바꾼다.
+            raise SystemExit(str(e)) from e
         short = sum(p["boundary_len_px"] < 10 for p in doc["pairs"])
         print(
             f"[{iid}] 영역 {doc['n_regions']} · 인접 쌍 {doc['n_pairs']} "
