@@ -22,8 +22,9 @@ transformers 의 depth-estimation pipeline 은 결과를 내부에서 bicubic �
 -------------
 guided_filter     본선. 원본 컬러를 guide 로 경계 보존
 joint_bilateral   비교군 (L1-11). 같은 입력 인터페이스
-naive_blur        ablation (L1-10). 1/4 다운·업샘플 블러. **기존 프로토타입을
-                  옮겨오기 전까지의 대용**이다. 프로토타입과 같은지 확인할 것
+naive_blur        ablation (L1-10). 1/4 다운·업샘플 블러. 경계 보존을 하지 않으면
+                  깊이 경계가 얼마나 뭉개지는지 보이는 대조군이다. 옛 프로토타입은
+                  남아 있지 않아 이 구현을 대조군 정의로 확정했다 (2주차)
 """
 
 from __future__ import annotations
