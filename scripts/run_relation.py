@@ -44,6 +44,7 @@ def main() -> int:
     from paper_theater.pixel.relation import (
         BoundaryLengthsMissing,
         adjacent_edges,
+        boundary_lengths,
         load_boundary,
         load_boundary_lengths,
         nonadjacent_edges,
@@ -71,6 +72,18 @@ def main() -> int:
             lengths = load_boundary_lengths(args.boundary)
         except BoundaryLengthsMissing:
             lengths = None
+        else:
+            # 형식이 맞다고 같은 라벨맵에서 나온 값이라는 보장은 없다. 옛 산출물을
+            # 그대로 두고 라벨맵만 다시 만든 경우가 그렇다. 멈추지는 않는다 —
+            # 어느 쪽이 맞는지는 사람이 정한다. 다만 조용히 넘어가지는 않는다.
+            mine = boundary_lengths(labels)
+            off = [k for k, v in lengths.items() if mine.get(k) != v]
+            if off:
+                print(
+                    f"경고: boundary_len 이 라벨맵에서 센 값과 다른 쌍 {len(off)}/{len(lengths)}개. "
+                    f"예: {off[:5]} — 같은 라벨맵으로 만든 파일인지 확인할 것",
+                    file=sys.stderr,
+                )
 
     n = int(labels.max()) + 1
     bad = [k for k in boundary if max(int(x) for x in k.split("-")) >= n]

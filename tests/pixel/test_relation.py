@@ -338,6 +338,25 @@ def test_missing_lengths_and_broken_lengths_are_different_errors(tmp_path):
     assert not isinstance(got.value, BoundaryLengthsMissing), "깨진 파일을 없는 파일로 삼켰다"
 
 
+def test_csr_rejects_nonpositive_boundary_len(tmp_path):
+    """경계 길이는 양수여야 한다.
+
+    쌍이 파일에 있다는 것은 경계 화소가 있다는 뜻이다. 모양만 보고 통과시키면
+    음수가 그대로 features["boundary_len_px"] 로 나가고, confidence 가 문서화된
+    0..1 밖으로 나간다.
+    """
+    common = dict(
+        pairs=np.array([[0, 1]], np.int32),
+        bnd_ptr=np.array([0, 2], np.int64),
+        bnd_yx=np.array([[0, 0], [0, 1]], np.int32),
+    )
+    for bad in (-3.0, 0.0):
+        p = tmp_path / f"b{bad}.npz"
+        np.savez_compressed(p, **common, boundary_len=np.array([bad], np.float32))
+        with pytest.raises(ValueError, match="양수"):
+            load_boundary_lengths(p)
+
+
 def test_csr_accepts_label_zero(tmp_path):
     """라벨 0 은 배경이 아니라 진짜 영역이다 (L1-6 출력 계약)."""
     labels = np.zeros((8, 8), np.int32)

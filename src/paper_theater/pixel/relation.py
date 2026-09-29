@@ -190,7 +190,13 @@ def load_boundary_lengths(path) -> dict[str, int]:
     bl = z["boundary_len"]
     if bl.shape != (len(pairs),):
         raise ValueError(f"boundary_len 의 길이가 pairs 와 다르다: {bl.shape}")
-    return {f"{int(a)}-{int(b)}": int(round(float(bl[i]))) for i, (a, b) in enumerate(pairs)}
+    out = {f"{int(a)}-{int(b)}": round(float(bl[i])) for i, (a, b) in enumerate(pairs)}
+    # 인접 쌍이 파일에 있다는 것은 경계 화소가 있다는 뜻이다. 길이가 0 이하일 수
+    # 없다. 음수가 그대로 나가면 confidence 가 문서화된 0..1 밖으로 나간다.
+    bad = {k: v for k, v in out.items() if v <= 0}
+    if bad:
+        raise ValueError(f"boundary_len 은 양수여야 한다: {dict(list(bad.items())[:5])}")
+    return out
 
 
 def boundary_lengths(labels: np.ndarray) -> dict[str, int]:
