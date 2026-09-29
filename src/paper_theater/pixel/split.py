@@ -55,6 +55,7 @@ from paper_theater.pixel.segment import components4
 
 __all__ = [
     "depth_range",
+    "gain_is_enough",
     "needs_split",
     "split_labels",
     "split_region",
@@ -243,6 +244,19 @@ def split_region(
     return near, far
 
 
+def gain_is_enough(before: float, after: float, min_gain: float) -> bool:
+    """깊이 범위가 충분히 줄었는가. ``split_labels`` 의 이득 판정 그 자체다.
+
+    **엄격히 작아야** 한다. ``after == min_gain * before`` 는 라벨을 하나 더
+    만들면서 아무것도 못 줄인 것이라 받지 않는다. 경계값이 조건문 안에
+    묻혀 있으면 부등호가 뒤집혀도 테스트가 못 잡으므로 따로 뺐다.
+
+    ``before`` 가 0 이면 줄일 것이 없으므로 항상 받는다 (쪼갤 이유는
+    :func:`needs_split` 이 따로 본다).
+    """
+    return before <= 0 or after < min_gain * before
+
+
 def split_labels(
     labels: np.ndarray,
     depth: np.ndarray,
@@ -296,7 +310,7 @@ def split_labels(
             after = max(
                 depth_range(depth[sl], piece) for part in (near, far) for sl, piece in _pieces(part)
             )
-            if before > 0 and after >= min_gain * before:
+            if not gain_is_enough(before, after, min_gain):
                 continue  # 자를 이유가 없다 — 딱 걸친 것도 안 줄어든 것으로 본다
             cur[far] = nxt
             origin[nxt] = origin[int(r)]

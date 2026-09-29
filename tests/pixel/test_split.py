@@ -195,6 +195,21 @@ def test_pieces_are_cropped_to_their_bounding_box():
     assert sorted(int(p.sum()) for _, p in got) == [16, 24]
 
 
+def test_gain_boundary_is_strict():
+    """``after == min_gain * before`` 는 **받지 않는다.**
+
+    딱 걸친 값은 라벨을 하나 더 만들면서 깊이 범위를 하나도 못 줄인 것이다.
+    이 경계를 조건문 안에 묻어두면 부등호가 뒤집혀도 합성 장면 테스트로는
+    안 잡힌다 — 실수 연산이라 정확히 걸치는 장면을 만들 수 없기 때문이다.
+    그래서 판정만 따로 떼어 직접 검사한다.
+    """
+    assert split_mod.gain_is_enough(1.0, 0.49, 0.5) is True
+    assert split_mod.gain_is_enough(1.0, 0.50, 0.5) is False, "딱 걸친 것은 받지 않는다"
+    assert split_mod.gain_is_enough(1.0, 0.51, 0.5) is False
+    # before 가 0 이면 줄일 것이 없다. 쪼갤 이유는 needs_split 이 따로 본다
+    assert split_mod.gain_is_enough(0.0, 0.0, 0.5) is True
+
+
 # --------------------------------------------------------------------------
 # needs_split — 기준은 τ 다
 # --------------------------------------------------------------------------
