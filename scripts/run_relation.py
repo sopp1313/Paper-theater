@@ -76,6 +76,7 @@ def main() -> int:
             # 형식이 맞다고 같은 라벨맵에서 나온 값이라는 보장은 없다. 옛 산출물을
             # 그대로 두고 라벨맵만 다시 만든 경우가 그렇다. 멈추지는 않는다 —
             # 어느 쪽이 맞는지는 사람이 정한다. 다만 조용히 넘어가지는 않는다.
+            # 쌍이 다 있는지는 아래에서 따로 본다. 여기서는 **값**만 견준다.
             mine = boundary_lengths(labels)
             off = [k for k, v in lengths.items() if mine.get(k) != v]
             if off:
@@ -90,6 +91,18 @@ def main() -> int:
     if bad:
         raise SystemExit(
             f"경계 파일에 라벨맵에 없는 id 가 있다: {bad[:5]}… 같은 라벨맵으로 만든 파일인지 확인할 것"
+        )
+
+    # 쌍이 빠짐없이 들어 있는지 본다. adjacent_edges 는 **경계 파일에 있는 쌍만**
+    # 훑으므로, 빠진 쌍은 relation.json 에서 간선 자체가 사라진다. 없는 간선은
+    # 아무 데도 기록되지 않아 뒤에서 알아챌 방법이 없다. 그래서 여기서 멈춘다.
+    mine_pairs = set(boundary_lengths(labels))
+    missing = sorted(mine_pairs - set(boundary))
+    extra = sorted(set(boundary) - mine_pairs)
+    if missing or extra:
+        raise SystemExit(
+            f"경계 파일의 쌍이 라벨맵과 다르다 — 빠진 쌍 {len(missing)}개 {missing[:5]}, "
+            f"없는 쌍 {len(extra)}개 {extra[:5]}. 같은 라벨맵으로 만든 파일인지 확인할 것"
         )
 
     adj = adjacent_edges(labels, depth, boundary, lengths=lengths)
