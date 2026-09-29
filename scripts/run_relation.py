@@ -42,6 +42,7 @@ def main() -> int:
 
     from paper_theater.config import CFG
     from paper_theater.pixel.relation import (
+        BoundaryLengthsMissing,
         adjacent_edges,
         load_boundary,
         load_boundary_lengths,
@@ -62,9 +63,13 @@ def main() -> int:
     else:
         # CSR 형식은 boundary_len 을 들고 있다. 있으면 그걸 쓴다 —
         # 그래프 쪽과 경계 길이가 갈리지 않게 하는 것이 목적이다 (L2-11 이 이 값을 쓴다).
+        #
+        # 없을 때만 라벨맵에서 센다. 모양이 틀린 boundary_len 은 ValueError 로
+        # 그대로 올라가 여기서 멈춘다 — 깨진 파일을 "없는 파일" 로 삼키면
+        # relation.json 이 조용히 다른 값으로 만들어진다.
         try:
             lengths = load_boundary_lengths(args.boundary)
-        except ValueError:
+        except BoundaryLengthsMissing:
             lengths = None
 
     n = int(labels.max()) + 1

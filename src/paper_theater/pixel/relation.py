@@ -41,6 +41,7 @@ from paper_theater.config import CFG
 from paper_theater.pixel.segment import _adjacency_counts
 
 __all__ = [
+    "BoundaryLengthsMissing",
     "adjacent_edges",
     "boundary_lengths",
     "confidence",
@@ -50,6 +51,16 @@ __all__ = [
     "load_boundary_sides",
     "nonadjacent_edges",
 ]
+
+
+class BoundaryLengthsMissing(ValueError):
+    """파일에 ``boundary_len`` 이 **없다.** 깨진 것과 다르다.
+
+    쌍별 키 형식이거나 CSR 인데 키가 없는 경우다. 부르는 쪽은 이때만 라벨맵에서
+    다시 세도 된다. 모양이 틀린 ``boundary_len`` 은 그냥 ``ValueError`` 로
+    올라가서 멈춰야 한다 — 잘못된 파일을 "없는 파일" 로 삼키면 relation.json 이
+    조용히 다른 값으로 만들어진다.
+    """
 
 
 def _open_boundary(path):
@@ -76,21 +87,39 @@ def _csr_slices(z):
     pairs, ptr, yx = z["pairs"], z["bnd_ptr"], z["bnd_yx"]
     if pairs.ndim != 2 or pairs.shape[1] != 2:
         raise ValueError(f"pairs 의 모양이 [E,2] 가 아니다: {pairs.shape}")
+    if not np.issubdtype(pairs.dtype, np.integer):
+        raise ValueError(f"pairs 는 정수여야 한다: {pairs.dtype}")
     if pairs.size and not bool((pairs[:, 0] < pairs[:, 1]).all()):
         raise ValueError("pairs 는 a < b 여야 한다")
     if pairs.size and int(pairs.min()) < 0:
         raise ValueError("라벨은 음수일 수 없다")
+    # a < b 만으로는 같은 쌍이 두 줄 들어오는 것을 막지 못한다. load_boundary 는
+    # 쌍을 dict 키로 쓰므로 뒤 줄이 앞 줄의 경계 화소를 조용히 덮어쓴다.
+    if pairs.size and len(np.unique(pairs, axis=0)) != len(pairs):
+        raise ValueError("pairs 에 같은 쌍이 두 번 들어 있다")
+    if not np.issubdtype(ptr.dtype, np.integer):
+        raise ValueError(f"bnd_ptr 은 정수여야 한다: {ptr.dtype}")
     if ptr.shape != (len(pairs) + 1,):
         raise ValueError(f"bnd_ptr 의 길이가 E+1 이 아니다: {ptr.shape}")
+    # 부호 없는 dtype 이면 np.diff 의 음수가 큰 양수로 감싸 돌아 [0,2,1,3] 이
+    # 통과한다. 뺄셈 없이 이웃끼리 직접 비교한다.
+    ptr = ptr.astype(np.int64)
     if int(ptr[0]) != 0 or int(ptr[-1]) != len(yx):
         raise ValueError("bnd_ptr 의 처음은 0, 끝은 bnd_yx 의 길이여야 한다")
-    if len(ptr) > 1 and not bool((np.diff(ptr) >= 0).all()):
+    if len(ptr) > 1 and not bool((ptr[1:] >= ptr[:-1]).all()):
         raise ValueError("bnd_ptr 은 감소하면 안 된다")
     if yx.ndim != 2 or yx.shape[1] != 2:
         raise ValueError(f"bnd_yx 의 모양이 [N,2] 가 아니다: {yx.shape}")
     side = z["bnd_side"] if "bnd_side" in z.files else None
-    if side is not None and side.shape != (len(yx),):
-        raise ValueError(f"bnd_side 의 길이가 bnd_yx 와 다르다: {side.shape}")
+    if side is not None:
+        if side.shape != (len(yx),):
+            raise ValueError(f"bnd_side 의 길이가 bnd_yx 와 다르다: {side.shape}")
+        if not np.issubdtype(side.dtype, np.integer):
+            raise ValueError(f"bnd_side 는 정수여야 한다: {side.dtype}")
+        # load_boundary_sides 는 0 과 1 만 골라낸다. 다른 값이 있으면 그 화소는
+        # 양쪽 어디에도 안 들어가고 조용히 사라진다.
+        if side.size and not bool(np.isin(side, (0, 1)).all()):
+            raise ValueError("bnd_side 는 0(a 쪽) 아니면 1(b 쪽) 이어야 한다")
     return pairs, ptr, yx, side
 
 
@@ -156,7 +185,7 @@ def load_boundary_lengths(path) -> dict[str, int]:
     """
     z, is_csr = _open_boundary(path)
     if not is_csr or "boundary_len" not in z.files:
-        raise ValueError("boundary_len 이 없다. CSR 형식을 쓸 것")
+        raise BoundaryLengthsMissing("boundary_len 이 없다. CSR 형식을 쓸 것")
     pairs, *_ = _csr_slices(z)
     bl = z["boundary_len"]
     if bl.shape != (len(pairs),):

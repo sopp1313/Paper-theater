@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from paper_theater.pixel.relation import (
+    BoundaryLengthsMissing,
     adjacent_edges,
     boundary_lengths,
     confidence,
@@ -258,6 +259,83 @@ def test_csr_rejects_broken_ptr(tmp_path):
     )
     with pytest.raises(ValueError, match="bnd_ptr"):
         load_boundary(p)
+
+
+def test_csr_rejects_duplicate_pairs(tmp_path):
+    """같은 쌍이 두 줄이면 거부한다.
+
+    a < b 검사만으로는 통과한다. 그런데 load_boundary 는 쌍을 dict 키로 쓰므로
+    **뒤 줄이 앞 줄의 경계 화소를 조용히 덮어쓴다.** 경계가 반만 남은 채로
+    방향이 정해지고, 어디서도 경고가 나지 않는다.
+    """
+    p = tmp_path / "b.npz"
+    np.savez_compressed(
+        p,
+        pairs=np.array([[0, 1], [0, 1]], np.int32),
+        bnd_ptr=np.array([0, 1, 2], np.int64),
+        bnd_yx=np.array([[0, 0], [1, 1]], np.int32),
+    )
+    with pytest.raises(ValueError, match="두 번"):
+        load_boundary(p)
+
+
+def test_csr_rejects_decreasing_ptr_with_unsigned_dtype(tmp_path):
+    """bnd_ptr 이 부호 없는 dtype 이어도 감소를 잡아낸다.
+
+    ``np.diff`` 로 재면 uint 의 음수 차가 큰 양수로 감싸 돌아 ``[0, 2, 1, 3]``
+    이 통과한다. 그러면 가운데 쌍이 빈 경계를 받고 화소가 겹쳐 쓰인다.
+    """
+    p = tmp_path / "b.npz"
+    np.savez_compressed(
+        p,
+        pairs=np.array([[0, 1], [0, 2], [1, 2]], np.int32),
+        bnd_ptr=np.array([0, 2, 1, 3], np.uint64),
+        bnd_yx=np.array([[0, 0], [0, 1], [1, 0]], np.int32),
+    )
+    with pytest.raises(ValueError, match="감소"):
+        load_boundary(p)
+
+
+def test_csr_rejects_side_values_other_than_0_and_1(tmp_path):
+    """bnd_side 는 0 아니면 1 이다.
+
+    다른 값이 있으면 load_boundary_sides 가 a 쪽에도 b 쪽에도 넣지 않아 그
+    화소가 조용히 사라진다. 길이만 맞으면 통과하던 검사를 값까지 본다.
+    """
+    p = tmp_path / "b.npz"
+    np.savez_compressed(
+        p,
+        pairs=np.array([[0, 1]], np.int32),
+        bnd_ptr=np.array([0, 2], np.int64),
+        bnd_yx=np.array([[0, 0], [0, 1]], np.int32),
+        bnd_side=np.array([0, 2], np.int8),
+    )
+    with pytest.raises(ValueError, match="0"):
+        load_boundary_sides(p)
+
+
+def test_missing_lengths_and_broken_lengths_are_different_errors(tmp_path):
+    """**없는 것과 깨진 것을 구분한다.**
+
+    run_relation.py 는 boundary_len 이 없을 때만 라벨맵에서 다시 센다. 모양이
+    틀린 boundary_len 까지 "없음" 으로 삼키면 깨진 파일로 relation.json 이
+    조용히 만들어진다. 없음은 BoundaryLengthsMissing, 깨짐은 그냥 ValueError 다.
+    """
+    common = dict(
+        pairs=np.array([[0, 1]], np.int32),
+        bnd_ptr=np.array([0, 2], np.int64),
+        bnd_yx=np.array([[0, 0], [0, 1]], np.int32),
+    )
+    absent = tmp_path / "absent.npz"
+    np.savez_compressed(absent, **common)
+    with pytest.raises(BoundaryLengthsMissing):
+        load_boundary_lengths(absent)
+
+    broken = tmp_path / "broken.npz"
+    np.savez_compressed(broken, **common, boundary_len=np.array([2.0, 3.0], np.float32))
+    with pytest.raises(ValueError) as got:
+        load_boundary_lengths(broken)
+    assert not isinstance(got.value, BoundaryLengthsMissing), "깨진 파일을 없는 파일로 삼켰다"
 
 
 def test_csr_accepts_label_zero(tmp_path):
