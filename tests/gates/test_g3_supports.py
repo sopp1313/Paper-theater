@@ -74,7 +74,7 @@ def test_one_piece_needs_no_support():
     mask[5:15, 5:15] = True
     pieces = g3._pieces(mask)
     assert len(pieces) == 1
-    assert g3.support_length(pieces, np.random.default_rng(0)) == 0.0
+    assert g3.support_length(pieces) == 0.0
 
 
 def test_diagonal_touch_is_two_pieces():
@@ -95,7 +95,7 @@ def test_support_length_is_the_gap_between_pieces():
     mask[4:6, 12:17] = True  # x = 12..16  → 틈은 12 - 4 = 8
     pieces = g3._pieces(mask)
     assert len(pieces) == 2
-    assert g3.support_length(pieces, np.random.default_rng(0)) == pytest.approx(8.0)
+    assert g3.support_length(pieces) == pytest.approx(8.0)
 
 
 def test_three_pieces_are_joined_by_two_supports():
@@ -109,7 +109,33 @@ def test_three_pieces_are_joined_by_two_supports():
         mask[4:6, x0 : x0 + 5] = True
     pieces = g3._pieces(mask)
     assert len(pieces) == 3
-    assert g3.support_length(pieces, np.random.default_rng(0)) == pytest.approx(16.0)
+    assert g3.support_length(pieces) == pytest.approx(16.0)
+
+
+def test_min_gap_is_exact_on_large_pieces():
+    """**큰 조각에서도 정확해야 한다.**
+
+    전에는 조각에서 화소 3000 개를 뽑아 거리를 쟀다. 여기서는 두 덩어리가
+    각각 3600 px 이고, 가장 가까운 짝은 **가시 하나의 끝**뿐이다. 표본을
+    뽑으면 그 한 화소가 빠져 거리가 4 대신 20 으로 나온다. 지지대가 길어지면
+    가시성이 부풀고, 기준 5 % 근처에서 판정이 뒤집힌다.
+    """
+    mask = np.zeros((70, 150), bool)
+    mask[5:65, 5:65] = True  # 3600 px
+    mask[5:65, 85:145] = True  # 3600 px  → 덩어리끼리는 20 px 떨어져 있다
+    mask[34:35, 65:82] = True  # 가시. 끝이 81, 오른쪽 덩어리가 85 → 틈 4
+    pieces = g3._pieces(mask)
+    assert len(pieces) == 2
+    assert min(len(p) for p in pieces) > 200, "가장자리만 남겨도 표본보다 크게 잡았다"
+    assert g3.support_length(pieces) == pytest.approx(4.0)
+
+
+def test_pieces_returns_rim_pixels_only():
+    """조각은 가장자리 화소만 돌려준다. 최단거리 짝은 반드시 가장자리에 있다."""
+    mask = np.zeros((20, 20), bool)
+    mask[5:15, 5:15] = True  # 100 px, 테두리 36 px
+    (rim,) = g3._pieces(mask)
+    assert len(rim) == 36
 
 
 # ---------------------------------------------------------------------------

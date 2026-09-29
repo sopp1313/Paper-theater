@@ -76,7 +76,7 @@ from paper_theater.pixel.relation import adjacent_edges
 
 MIN_ISOLATED = 3.0  # 이미지당 고립 성분 평균 기준 (docs/gates.md)
 MAX_VISIBILITY = 0.05  # 절단 가시성 기준
-SAMPLE_CAP = 3000  # 조각 하나에서 거리 계산에 쓰는 화소 수 상한
+_CROSS = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], np.uint8)  # 4-연결
 
 
 # ---------------------------------------------------------------------------
@@ -152,25 +152,38 @@ def layer_of(edges: list[dict], regions: list[int]) -> dict[int, int]:
 
 
 def _pieces(mask: np.ndarray) -> list[np.ndarray]:
-    """마스크의 4-연결 성분 좌표 목록. 각 원소는 (N,2) int64."""
+    """마스크의 4-연결 성분. 각 원소는 그 성분의 **가장자리** 화소 (N,2) int64.
+
+    가장자리만 남기는 이유는, 두 조각 사이 가장 가까운 화소 짝은 반드시 양쪽
+    가장자리에 있기 때문이다. 속을 빼면 큰 조각에서도 표본을 뽑지 않고
+    **정확한** 거리를 낼 수 있다. 조각 수는 그대로이므로 고립 성분 세기에는
+    영향이 없다.
+    """
+    from scipy.ndimage import binary_erosion
     from scipy.ndimage import label as nd_label
 
-    comp, n = nd_label(mask, structure=np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]]))
-    return [np.argwhere(comp == i + 1) for i in range(n)]
+    comp, n = nd_label(mask, structure=_CROSS)
+    out = []
+    for i in range(n):
+        piece = comp == i + 1
+        rim = piece & ~binary_erosion(piece, structure=_CROSS, border_value=0)
+        out.append(np.argwhere(rim))
+    return out
 
 
-def _min_gap(p: np.ndarray, q: np.ndarray, rng: np.random.Generator) -> float:
-    """두 화소 집합 사이 최단 직선거리 [px]."""
+def _min_gap(p: np.ndarray, q: np.ndarray) -> float:
+    """두 화소 집합 사이 **정확한** 최단 직선거리 [px].
+
+    표본을 뽑아 재면 가장 가까운 짝이 빠질 수 있고, 그러면 거리가 실제보다
+    크게 나온다. 지지대가 길어지면 가시성이 부풀어 기준 근처에서 판정이
+    뒤집힌다. 가장자리 화소만 넘어오므로 전부 봐도 비싸지 않다.
+    """
     from scipy.spatial import cKDTree
 
-    if len(p) > SAMPLE_CAP:
-        p = p[rng.choice(len(p), SAMPLE_CAP, replace=False)]
-    if len(q) > SAMPLE_CAP:
-        q = q[rng.choice(len(q), SAMPLE_CAP, replace=False)]
     return float(cKDTree(q).query(p, k=1)[0].min())
 
 
-def support_length(pieces: list[np.ndarray], rng: np.random.Generator) -> float:
+def support_length(pieces: list[np.ndarray]) -> float:
     """조각들을 잇는 최소 신장 트리의 길이 합 [px]. 조각이 하나면 0."""
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import minimum_spanning_tree
@@ -181,7 +194,7 @@ def support_length(pieces: list[np.ndarray], rng: np.random.Generator) -> float:
     d = np.zeros((c, c))
     for i in range(c):
         for j in range(i + 1, c):
-            d[i, j] = d[j, i] = _min_gap(pieces[i], pieces[j], rng)
+            d[i, j] = d[j, i] = _min_gap(pieces[i], pieces[j])
     # 거리 0 은 csr 에서 "간선 없음" 이 되므로 아주 작은 값으로 올린다
     d[d == 0] = 1e-9
     np.fill_diagonal(d, 0.0)
@@ -194,7 +207,6 @@ def support_length(pieces: list[np.ndarray], rng: np.random.Generator) -> float:
 
 
 def measure(labels: np.ndarray, depth: np.ndarray, boundary: dict[str, np.ndarray]) -> dict:
-    rng = np.random.default_rng(0)
     edges = adjacent_edges(labels, depth, boundary)
     regions = sorted(int(r) for r in np.unique(labels))
     lv = layer_of(edges, regions)
@@ -214,7 +226,7 @@ def measure(labels: np.ndarray, depth: np.ndarray, boundary: dict[str, np.ndarra
         pieces = _pieces(mask)
         isolated += max(len(pieces) - 1, 0)
         total_pieces += len(pieces)
-        sup = support_length(pieces, rng)
+        sup = support_length(pieces)
         support_px += sup
         per_layer.append(
             {"layer": layer, "regions": len(members), "pieces": len(pieces), "support_px": sup}
@@ -257,6 +269,11 @@ def main() -> int:
     ap.add_argument("--all", action="store_true", help="data/out 아래 전부")
     ap.add_argument("--tau", default="raw", help="병합 τ. 'raw' 면 병합 전 (기본)")
     ap.add_argument("--json", default=None, help="판정 기록에 붙일 형태로 저장")
+    ap.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="산출물이 없는 사진을 건너뛰고도 판정을 낸다. 표본이 달라진다",
+    )
     args = ap.parse_args()
 
     ids = _ids(args)
@@ -264,6 +281,7 @@ def main() -> int:
         ap.error("사진을 지정하거나 --all 을 줄 것")
 
     rows = []
+    skipped = []
     print(
         f"{'사진':26s} {'영역':>5s} {'무관계':>6s} {'층':>4s} "
         f"{'조각':>5s} {'고립':>5s} {'지지px':>8s} {'가시성':>7s}"
@@ -274,6 +292,7 @@ def main() -> int:
             labels, depth = _load(iid, args.tau)
         except FileNotFoundError as e:
             print(f"{iid:26s} 건너뜀 — {e}")
+            skipped.append(iid)
             continue
         r = measure(labels, depth, _boundary_dict(labels))
         r["image_id"] = iid
@@ -310,7 +329,20 @@ def main() -> int:
     print(f"  (참고) 이미지당 무관계 영역 {un:6.2f}  ← 전부 0 층에 몰린다")
     print()
     both = mean_iso >= MIN_ISOLATED and vis > MAX_VISIBILITY
-    print(f"G3 → {'통과' if both else '미달'} (둘 다 충족해야 한다)")
+
+    # 요청한 사진 중 일부가 빠졌는데 판정을 내면, 기록된 표본과 실제로 잰
+    # 표본이 어긋난다. 게이트 판정은 표본이 곧 근거다. 그래서 막는다.
+    if skipped and not args.allow_partial:
+        more = " …" if len(skipped) > 5 else ""
+        print(f"요청 {len(ids)}장 중 {len(skipped)}장이 빠졌다: {skipped[:5]}{more}")
+        print("**판정을 내지 않는다.** run_merge.py 로 빠진 사진을 채우거나,")
+        print("표본이 줄어도 된다면 --allow-partial 을 줄 것.")
+        return 2
+
+    label = "통과" if both else "미달"
+    if skipped:
+        label += f" (부분 표본 — 요청 {len(ids)}장 중 {n}장만 쟀다)"
+    print(f"G3 → {label} (둘 다 충족해야 한다)")
     print()
     print("이 숫자를 docs/gates.md 에 적기 전에 위 정의를 팀이 확인할 것.")
     print("판정 근거가 된 산출물의 커밋 해시도 함께 적을 것.")
@@ -318,7 +350,9 @@ def main() -> int:
     if args.json:
         doc = {
             "tau": args.tau,
+            "n_requested": len(ids),
             "n_images": n,
+            "skipped": skipped,
             "mean_isolated": mean_iso,
             "visibility": vis,
             "visibility_all": vis_all,
