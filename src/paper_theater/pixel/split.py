@@ -261,7 +261,8 @@ def split_labels(
     ``smooth_weight`` — 기본값이 없다. 위 :func:`split_region` 설명을 보라.
 
     ``min_gain`` — 자른 뒤 **각 4-연결 성분의 깊이 범위 중 가장 큰 것**이 원래 범위의 이
-    비율보다 작아야 자른 것을 받아들인다. 기본 0.5 는 "범위가 절반 이하로
+    비율보다 **엄격히 작아야** 자른 것을 받아들인다. 딱 걸친 값은 받지 않는다 —
+    라벨을 하나 더 만들면서 아무것도 못 줄인 것이기 때문이다. 기본 0.5 는 "범위가 절반 이하로
     줄어야 한다" 는 뜻이다. 줄지 않으면 되돌린다. 깊이가 고르게 변하는 영역
     (기울어진 벽 같은 것)을 헛되이 자르지 않기 위한 장치다.
 
@@ -295,8 +296,8 @@ def split_labels(
             after = max(
                 depth_range(depth[sl], piece) for part in (near, far) for sl, piece in _pieces(part)
             )
-            if before > 0 and after > min_gain * before:
-                continue  # 자를 이유가 없다
+            if before > 0 and after >= min_gain * before:
+                continue  # 자를 이유가 없다 — 딱 걸친 것도 안 줄어든 것으로 본다
             cur[far] = nxt
             origin[nxt] = origin[int(r)]
             nxt += 1
