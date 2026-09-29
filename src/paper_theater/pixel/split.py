@@ -104,6 +104,23 @@ def _two_levels(values: np.ndarray, rounds: int = 12) -> tuple[float, float]:
     return (lo, hi) if lo <= hi else (hi, lo)
 
 
+def _pieces(mask: np.ndarray) -> list[np.ndarray]:
+    """마스크의 4-연결 성분들. **이것이 최종 라벨이 될 단위다.**
+
+    ``split_region`` 이 돌려주는 반쪽은 여러 조각으로 끊어져 있을 수 있고,
+    ``split_labels`` 가 끝에서 :func:`components4` 로 그것을 나눈다. 그러므로
+    면적·폭·이득 검사를 반쪽 통째로 하면 계약이 출력에서 깨진다 — 반쪽은
+    400 px 를 넘는데 그 안의 한 조각은 20 px 일 수 있다.
+    """
+    n, comp = components4(mask.astype(np.int32))
+    out = []
+    for c in range(n):
+        piece = comp == c
+        if bool(mask[piece][0]):
+            out.append(piece)
+    return out
+
+
 def _inscribed_radius(mask: np.ndarray) -> float:
     """마스크의 최대 내접 반지름 [px]. 가는 띠를 걸러내는 데 쓴다."""
     import cv2
@@ -124,8 +141,9 @@ def split_region(
     """영역 하나를 최소 절단으로 둘로 나눈다. 나눌 수 없으면 ``None``.
 
     돌려주는 두 마스크는 **가까운 쪽, 먼 쪽** 순이고 서로소이며 합이 원래
-    마스크다. 각 조각은 4-연결 단일 성분이 아닐 수 있다 — 성분 분리는
-    :func:`split_labels` 가 한다.
+    마스크다. 각 마스크는 4-연결 단일 성분이 아닐 수 있다 — 성분 분리는
+    :func:`split_labels` 가 한다. 다만 면적·폭 검사는 **성분마다** 한다.
+    그래야 성분으로 갈린 뒤에도 계약이 지켜진다.
 
     ``smooth_weight`` 는 기본값이 없다. 평활항과 자료항의 균형이라 사진마다
     적정값이 달라, 아직 근거 있는 한 값을 고를 수 없다. 부르는 쪽이 정한다.
@@ -198,11 +216,14 @@ def split_region(
     near[mask] = ~seg
     far[mask] = seg
 
+    # 반쪽 통째가 아니라 **4-연결 성분마다** 잰다. 끊어진 반쪽이 성분으로
+    # 갈린 뒤에야 최소 면적·폭을 어기는 경우가 있다.
     for part in (near, far):
-        if int(part.sum()) < min_area:
-            return None
-        if min_width > 1 and _inscribed_radius(part) < min_width / 2:
-            return None
+        for piece in _pieces(part):
+            if int(piece.sum()) < min_area:
+                return None
+            if min_width > 1 and _inscribed_radius(piece) < min_width / 2:
+                return None
     return near, far
 
 
@@ -223,7 +244,7 @@ def split_labels(
 
     ``smooth_weight`` — 기본값이 없다. 위 :func:`split_region` 설명을 보라.
 
-    ``min_gain`` — 자른 뒤 **두 조각의 깊이 범위 중 큰 쪽**이 원래 범위의 이
+    ``min_gain`` — 자른 뒤 **각 4-연결 성분의 깊이 범위 중 가장 큰 것**이 원래 범위의 이
     비율보다 작아야 자른 것을 받아들인다. 기본 0.5 는 "범위가 절반 이하로
     줄어야 한다" 는 뜻이다. 줄지 않으면 되돌린다. 깊이가 고르게 변하는 영역
     (기울어진 벽 같은 것)을 헛되이 자르지 않기 위한 장치다.
@@ -234,6 +255,10 @@ def split_labels(
     labels = np.asarray(labels, dtype=np.int32)
     if labels.shape != depth.shape:
         raise ValueError(f"라벨맵 {labels.shape} 과 깊이맵 {depth.shape} 크기가 다르다")
+    if smooth_weight <= 0:
+        # split_region 이 같은 검사를 하지만 거기까지 못 갈 수 있다. 쪼갤 영역이
+        # 하나도 없는 사진이면 잘못된 값이 조용히 통과한다.
+        raise ValueError(f"평활항 무게는 양수여야 한다: {smooth_weight}")
 
     cur = labels.copy()
     origin = {int(r): int(r) for r in np.unique(labels)}
@@ -250,7 +275,10 @@ def split_labels(
                 continue
             near, far = got
             before = depth_range(depth, m)
-            after = max(depth_range(depth, near), depth_range(depth, far))
+            # 반쪽이 아니라 성분마다 잰다. 최종 라벨이 되는 것이 성분이기 때문이다.
+            after = max(
+                depth_range(depth, piece) for part in (near, far) for piece in _pieces(part)
+            )
             if before > 0 and after > min_gain * before:
                 continue  # 자를 이유가 없다
             cur[far] = nxt

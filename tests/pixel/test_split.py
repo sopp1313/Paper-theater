@@ -127,6 +127,37 @@ def test_smooth_weight_is_required_and_must_be_positive():
         split_region(depth, np.ones((H, W), bool), smooth_weight=0.0)
 
 
+def test_reject_is_measured_on_4connected_pieces_not_on_the_half():
+    """거부 검사는 **반쪽이 아니라 4-연결 성분마다** 한다.
+
+    먼 쪽이 서로 떨어진 두 덩어리로 끊어지는 장면이다. 두 덩어리를 합치면
+    최소 면적을 넘지만, 작은 쪽 하나는 못 넘는다. :func:`split_labels` 가
+    끝에서 성분을 나누므로 반쪽 통째로 재면 그 작은 조각이 그대로 라벨이
+    되어 계약이 출력에서 깨진다.
+    """
+    depth = np.full((H, W), 0.20, np.float32)
+    depth[:30, 40:] = 0.80  # 24 x 30 = 720 px
+    depth[60:, :6] = 0.80  # 6 x 4  =  24 px  ← 이 조각이 최소 면적 미만
+    mask = np.ones((H, W), bool)
+    assert split_region(depth, mask, smooth_weight=1.0, min_area=100, min_width=1) is None
+    # 작은 덩어리를 빼면 같은 장면이 잘린다 — 거부 이유가 그 조각이었다는 뜻이다
+    depth[60:, :6] = 0.20
+    assert split_region(depth, mask, smooth_weight=1.0, min_area=100, min_width=1) is not None
+
+
+def test_split_labels_rejects_nonpositive_smooth_weight_even_when_nothing_splits():
+    """쪼갤 영역이 하나도 없어도 잘못된 무게는 거부한다.
+
+    ``split_region`` 까지 가지 않는 사진이면 검사를 통과해버린다. 그러면 같은
+    호출이 사진에 따라 되기도 하고 안 되기도 한다.
+    """
+    flat = np.full((H, W), 0.5, np.float32)
+    labels = np.zeros((H, W), np.int32)
+    assert needs_split(flat, labels == 0, max_range=0.05) is False  # 쪼갤 것이 없다
+    with pytest.raises(ValueError):
+        split_labels(labels, flat, smooth_weight=0.0, max_range=0.05)
+
+
 # --------------------------------------------------------------------------
 # needs_split — 기준은 τ 다
 # --------------------------------------------------------------------------
