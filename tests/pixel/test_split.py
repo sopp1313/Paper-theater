@@ -15,7 +15,13 @@ import numpy as np
 import pytest
 
 from paper_theater.config import CFG
-from paper_theater.pixel.split import depth_range, needs_split, split_labels, split_region
+from paper_theater.pixel import split as split_mod
+from paper_theater.pixel.split import (
+    depth_range,
+    needs_split,
+    split_labels,
+    split_region,
+)
 
 H = W = 64
 RNG = np.random.default_rng(0)
@@ -156,6 +162,37 @@ def test_split_labels_rejects_nonpositive_smooth_weight_even_when_nothing_splits
     assert needs_split(flat, labels == 0, max_range=0.05) is False  # 쪼갤 것이 없다
     with pytest.raises(ValueError):
         split_labels(labels, flat, smooth_weight=0.0, max_range=0.05)
+
+
+def test_an_empty_half_is_not_a_split():
+    """최소 절단이 한쪽으로 다 몰면 **자르지 못한 것**이다.
+
+    평활항이 아주 비싸면 절단선을 하나도 긋지 않는 쪽이 싸다. 그러면 반쪽이
+    비는데, 빈 마스크는 4-연결 성분이 0 개라 면적·폭 검사를 그냥 통과한다.
+    자르지 않은 결과를 "잘랐다" 고 돌려주면 부르는 쪽이 라벨을 하나 더 만든다.
+    """
+    # 깊이가 거의 고른 잡음뿐이라 자료항으로 버는 것이 없는데 평활항은 비싸다
+    depth = (0.5 + RNG.normal(0, 0.01, (H, W))).astype(np.float32)
+    mask = np.ones((H, W), bool)
+    assert split_region(depth, mask, smooth_weight=1e7, min_area=1, min_width=1) is None
+
+
+def test_pieces_are_cropped_to_their_bounding_box():
+    """성분마다 화면 크기 배열을 만들지 않는다.
+
+    잘게 갈라진 반쪽에서는 그 비용이 성분 수 x 화면 넓이가 된다. 배경에는
+    번호를 주지 않으므로 전경 성분만 나온다.
+    """
+    mask = np.zeros((H, W), bool)
+    mask[2:6, 2:6] = True
+    mask[20:24, 30:36] = True
+    got = split_mod._pieces(mask)
+    assert len(got) == 2, "배경이 성분으로 섞여 들어오면 안 된다"
+    for sl, piece in got:
+        assert piece.shape != mask.shape, "경계 상자만큼만 잘라야 한다"
+        assert piece.all(), "잘라낸 구간이 조각에 딱 맞아야 한다"
+        assert mask[sl].sum() == piece.sum()
+    assert sorted(int(p.sum()) for _, p in got) == [16, 24]
 
 
 # --------------------------------------------------------------------------

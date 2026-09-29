@@ -104,20 +104,30 @@ def _two_levels(values: np.ndarray, rounds: int = 12) -> tuple[float, float]:
     return (lo, hi) if lo <= hi else (hi, lo)
 
 
-def _pieces(mask: np.ndarray) -> list[np.ndarray]:
-    """마스크의 4-연결 성분들. **이것이 최종 라벨이 될 단위다.**
+_CROSS = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], np.uint8)  # 4-연결
 
-    ``split_region`` 이 돌려주는 반쪽은 여러 조각으로 끊어져 있을 수 있고,
-    ``split_labels`` 가 끝에서 :func:`components4` 로 그것을 나눈다. 그러므로
-    면적·폭·이득 검사를 반쪽 통째로 하면 계약이 출력에서 깨진다 — 반쪽은
-    400 px 를 넘는데 그 안의 한 조각은 20 px 일 수 있다.
+
+def _pieces(mask: np.ndarray) -> list[tuple[tuple[slice, slice], np.ndarray]]:
+    """마스크의 4-연결 성분. ``(자른 구간, 그 안의 bool 마스크)`` 목록.
+
+    **이것이 최종 라벨이 될 단위다.** ``split_region`` 이 돌려주는 반쪽은 여러
+    조각으로 끊어져 있을 수 있고, ``split_labels`` 가 끝에서 :func:`components4`
+    로 그것을 나눈다. 그러므로 면적·폭·이득 검사를 반쪽 통째로 하면 계약이
+    출력에서 깨진다 — 반쪽은 400 px 를 넘는데 그 안의 한 조각은 20 px 일 수 있다.
+
+    성분마다 화면 크기 배열을 새로 만들지 않고 **경계 상자만큼만** 잘라 준다.
+    잘게 갈라진 반쪽에서는 그 비용이 성분 수 × 화면 넓이가 된다.
+    ``scipy`` 의 라벨링은 배경(False)에 번호를 주지 않으므로 전경만 나온다.
     """
-    n, comp = components4(mask.astype(np.int32))
+    from scipy.ndimage import find_objects
+    from scipy.ndimage import label as nd_label
+
+    comp, _n = nd_label(mask, structure=_CROSS)
     out = []
-    for c in range(n):
-        piece = comp == c
-        if bool(mask[piece][0]):
-            out.append(piece)
+    for i, sl in enumerate(find_objects(comp)):
+        if sl is None:
+            continue
+        out.append((sl, comp[sl] == i + 1))
     return out
 
 
@@ -216,10 +226,16 @@ def split_region(
     near[mask] = ~seg
     far[mask] = seg
 
+    # 반쪽이 비면 자르지 못한 것이다. 평활항이 비싸면 최소 절단이 모든 화소를
+    # 한쪽으로 몰 수 있다. 성분이 0 개라 아래 검사를 그냥 통과해버리므로 먼저 본다.
+    for part in (near, far):
+        if not part.any():
+            return None
+
     # 반쪽 통째가 아니라 **4-연결 성분마다** 잰다. 끊어진 반쪽이 성분으로
     # 갈린 뒤에야 최소 면적·폭을 어기는 경우가 있다.
     for part in (near, far):
-        for piece in _pieces(part):
+        for _, piece in _pieces(part):
             if int(piece.sum()) < min_area:
                 return None
             if min_width > 1 and _inscribed_radius(piece) < min_width / 2:
@@ -277,7 +293,7 @@ def split_labels(
             before = depth_range(depth, m)
             # 반쪽이 아니라 성분마다 잰다. 최종 라벨이 되는 것이 성분이기 때문이다.
             after = max(
-                depth_range(depth, piece) for part in (near, far) for piece in _pieces(part)
+                depth_range(depth[sl], piece) for part in (near, far) for sl, piece in _pieces(part)
             )
             if before > 0 and after > min_gain * before:
                 continue  # 자를 이유가 없다
