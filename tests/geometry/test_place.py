@@ -6,12 +6,12 @@ import pytest
 
 pytest.importorskip("cvxpy")
 
-from paper_theater.geometry.place import (  # noqa: E402
+from paper_theater.geometry.place import (
     PlacementInfeasible,
     place_sheets,
     sheet_pairs,
 )
-from paper_theater.graph.synth import random_dag  # noqa: E402
+from paper_theater.graph.synth import random_dag
 
 TOL = 1e-4
 
@@ -128,6 +128,13 @@ def test_gstar_below_min_span_is_infeasible():
 def test_gstar_exactly_min_span_pins_gaps():
     p = place_sheets(4, {(0, 2): 6.0}, g_min=3.0, T_mm=50.0)
     assert p.gaps_mm[:2] == pytest.approx([3.0, 3.0], abs=TOL)
+
+
+@pytest.mark.parametrize("gstar", [0.0, -1.0])
+def test_nonpositive_gstar_with_zero_gmin_is_infeasible(gstar):
+    # g_min = 0 이면 (b-a)·g_min > g* 검사가 g* = 0 을 놓친다. 솔버까지 가지 않고 거른다
+    with pytest.raises(PlacementInfeasible, match="must be > 0"):
+        place_sheets(3, {(0, 1): gstar}, g_min=0.0, T_mm=50.0)
 
 
 def test_zero_gmin_does_not_collapse():

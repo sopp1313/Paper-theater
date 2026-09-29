@@ -26,8 +26,9 @@ allowed_exposure_mm2``, 3주차 TBD). 지금은 호출하는 쪽이 임의 상�
 
 - ``(K-1)·g_min > T_mm``          — 시트가 상자에 안 들어간다
 - ``(b-a)·g_min > g*_ab``         — 그 쌍은 최소 간격만으로도 상한을 넘는다
+- ``g*_ab ≤ 0``                   — g_min = 0 일 때 위 식이 놓치는 경우. 간격 0 을 강제한다
 
-위 둘을 통과하면 모든 g_k = g_min 이 실현 가능해이므로, 남은 실패는 수치 문제다.
+위를 통과하면 양수 간격의 실현 가능해가 있으므로, 남은 실패는 수치 문제다.
 """
 
 from __future__ import annotations
@@ -114,6 +115,10 @@ def _check_feasible(
             f"{K} sheets do not fit"
         )
     for (a, b), g in pairs.items():
+        # g_min = 0 이면 아래 식이 g* = 0 을 통과시킨다. 그 쌍은 간격 0 을
+        # 강제해 log 목적이 -inf 가 되므로 여기서 거른다
+        if g <= 0:
+            raise PlacementInfeasible(f"sheets {a}->{b}: g* = {g:g} must be > 0")
         if (b - a) * g_min > g:
             raise PlacementInfeasible(
                 f"sheets {a}->{b}: (b-a)*g_min = {(b - a) * g_min:g} > g* = {g:g}"
@@ -167,5 +172,15 @@ def place_sheets(
             f"solver returned gap {gaps.min():g} < g_min {g_min:g}"
         )
     gaps = np.maximum(gaps, g_min)
+    # 클램프가 간격을 키웠으니 상한 쪽 제약을 다시 본다
+    if gaps.sum() > T_mm + _TOL_MM:
+        raise PlacementInfeasible(
+            f"after clamping, sum of gaps {gaps.sum():g} > T_mm {T_mm:g}"
+        )
+    for (a, b), gs in pairs.items():
+        if gaps[a:b].sum() > gs + _TOL_MM:
+            raise PlacementInfeasible(
+                f"after clamping, sheets {a}->{b} span {gaps[a:b].sum():g} > g* {gs:g}"
+            )
     z = np.concatenate([[0.0], np.cumsum(gaps)])
     return Placement(z, gaps, float(prob.value), prob.status)
