@@ -46,25 +46,122 @@ __all__ = [
     "confidence",
     "direction_from_medians",
     "load_boundary",
+    "load_boundary_lengths",
+    "load_boundary_sides",
     "nonadjacent_edges",
 ]
 
 
+def _open_boundary(path):
+    """boundary.npz 를 열고 형식을 판별한다. (z, is_csr)
+
+    두 형식을 받는다.
+
+    **CSR** (Y1-12 현행) — 키 ``pairs`` ``bnd_ptr`` ``bnd_yx`` ``bnd_side``
+    ``boundary_len`` ``labels`` ``meta``. 쌍이 수백 개가 되면 키가 수백 개인
+    dict 보다 빠르고, ``bnd_side`` 가 a 쪽·b 쪽을 구분해 준다.
+
+    **쌍별 키** (초기 형식) — 키 ``"{a}-{b}"`` (a<b), 값 int32 [N,2].
+    ``tests/fixtures/toy_boundary.npz`` 가 이 형식이라 계속 읽을 수 있어야 한다.
+    """
+    z = np.load(path, allow_pickle=False)
+    return z, "bnd_ptr" in z.files
+
+
+def _csr_slices(z):
+    """CSR 계약을 검사하고 (pairs, ptr, yx, side) 를 돌려준다."""
+    for k in ("pairs", "bnd_ptr", "bnd_yx"):
+        if k not in z.files:
+            raise ValueError(f"CSR boundary.npz 에 '{k}' 가 없다")
+    pairs, ptr, yx = z["pairs"], z["bnd_ptr"], z["bnd_yx"]
+    if pairs.ndim != 2 or pairs.shape[1] != 2:
+        raise ValueError(f"pairs 의 모양이 [E,2] 가 아니다: {pairs.shape}")
+    if pairs.size and not bool((pairs[:, 0] < pairs[:, 1]).all()):
+        raise ValueError("pairs 는 a < b 여야 한다")
+    if pairs.size and int(pairs.min()) < 0:
+        raise ValueError("라벨은 음수일 수 없다")
+    if ptr.shape != (len(pairs) + 1,):
+        raise ValueError(f"bnd_ptr 의 길이가 E+1 이 아니다: {ptr.shape}")
+    if int(ptr[0]) != 0 or int(ptr[-1]) != len(yx):
+        raise ValueError("bnd_ptr 의 처음은 0, 끝은 bnd_yx 의 길이여야 한다")
+    if len(ptr) > 1 and not bool((np.diff(ptr) >= 0).all()):
+        raise ValueError("bnd_ptr 은 감소하면 안 된다")
+    if yx.ndim != 2 or yx.shape[1] != 2:
+        raise ValueError(f"bnd_yx 의 모양이 [N,2] 가 아니다: {yx.shape}")
+    side = z["bnd_side"] if "bnd_side" in z.files else None
+    if side is not None and side.shape != (len(yx),):
+        raise ValueError(f"bnd_side 의 길이가 bnd_yx 와 다르다: {side.shape}")
+    return pairs, ptr, yx, side
+
+
 def load_boundary(path) -> dict[str, np.ndarray]:
-    """예은 쪽 boundary.npz 를 읽고 계약을 검사한다."""
-    z = np.load(path)
+    """boundary.npz 를 읽어 쌍별 경계 화소를 돌려준다.
+
+    키 ``"{a}-{b}"`` (a<b), 값 int64 [N,2] (row, col). a 쪽과 b 쪽을 합친
+    **고유 화소**다. 두 형식을 모두 읽는다 (:func:`_open_boundary`).
+
+    라벨 0 도 영역이다. 우리 라벨맵에는 배경 라벨이 없다 (L1-6 출력 계약).
+    """
+    z, is_csr = _open_boundary(path)
+    if not is_csr:
+        out = {}
+        for k in z.files:
+            a, b = (int(x) for x in k.split("-"))
+            if a >= b:
+                raise ValueError(f"경계 키는 a < b 여야 한다: '{k}'")
+            arr = z[k]
+            if arr.dtype != np.int32:
+                raise ValueError(f"'{k}' 의 dtype 이 int32 가 아니다: {arr.dtype}")
+            if arr.ndim != 2 or arr.shape[1] != 2:
+                raise ValueError(f"'{k}' 의 모양이 [N,2] 가 아니다: {arr.shape}")
+            out[k] = arr.astype(np.int64)
+        return out
+
+    pairs, ptr, yx, _ = _csr_slices(z)
     out = {}
-    for k in z.files:
-        a, b = (int(x) for x in k.split("-"))
-        if a >= b:
-            raise ValueError(f"경계 키는 a < b 여야 한다: '{k}'")
-        arr = z[k]
-        if arr.dtype != np.int32:
-            raise ValueError(f"'{k}' 의 dtype 이 int32 가 아니다: {arr.dtype}")
-        if arr.ndim != 2 or arr.shape[1] != 2:
-            raise ValueError(f"'{k}' 의 모양이 [N,2] 가 아니다: {arr.shape}")
-        out[k] = arr.astype(np.int64)
+    for i, (a, b) in enumerate(pairs):
+        seg = yx[int(ptr[i]) : int(ptr[i + 1])]
+        out[f"{int(a)}-{int(b)}"] = np.unique(seg, axis=0).astype(np.int64)
     return out
+
+
+def load_boundary_sides(path) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """쌍별 (a 쪽 화소, b 쪽 화소). CSR 형식에만 있다.
+
+    ``band.boundary_side_pixels`` 와 같은 값이다. 파일이 들고 있으면 다시
+    계산하지 않는다.
+    """
+    z, is_csr = _open_boundary(path)
+    if not is_csr:
+        raise ValueError("쌍별 키 형식에는 side 정보가 없다. CSR 형식을 쓸 것")
+    pairs, ptr, yx, side = _csr_slices(z)
+    if side is None:
+        raise ValueError("bnd_side 가 없다")
+    out = {}
+    for i, (a, b) in enumerate(pairs):
+        lo, hi = int(ptr[i]), int(ptr[i + 1])
+        seg, sd = yx[lo:hi], side[lo:hi]
+        out[f"{int(a)}-{int(b)}"] = (
+            np.unique(seg[sd == 0], axis=0).astype(np.int64),
+            np.unique(seg[sd == 1], axis=0).astype(np.int64),
+        )
+    return out
+
+
+def load_boundary_lengths(path) -> dict[str, int]:
+    """쌍별 공유 경계 길이. CSR 형식의 ``boundary_len`` 을 그대로 읽는다.
+
+    이 값은 **4-인접 화소 쌍의 개수**다. ``boundary_lengths(labels)`` 와 같은
+    정의라 둘 중 아무거나 써도 된다 (tests/fixtures/README.md "두 숫자가 다르다").
+    """
+    z, is_csr = _open_boundary(path)
+    if not is_csr or "boundary_len" not in z.files:
+        raise ValueError("boundary_len 이 없다. CSR 형식을 쓸 것")
+    pairs, *_ = _csr_slices(z)
+    bl = z["boundary_len"]
+    if bl.shape != (len(pairs),):
+        raise ValueError(f"boundary_len 의 길이가 pairs 와 다르다: {bl.shape}")
+    return {f"{int(a)}-{int(b)}": int(round(float(bl[i]))) for i, (a, b) in enumerate(pairs)}
 
 
 def boundary_lengths(labels: np.ndarray) -> dict[str, int]:

@@ -6,9 +6,11 @@
     python scripts/run_relation.py ... --no-nonadjacent
 
 입력: 폴더의 labels.npy, 그리고 깊이 (그 폴더 또는 상위 폴더의 depth.npz).
-      ``--boundary`` 는 **예은 Y1-12 가 만든 경계 화소 파일**이다. 키 "{a}-{b}",
-      값 int32 [N,2] (row, col). ``--lengths`` 로 예은 쪽 shared_boundary_px JSON 을
-      주면 그 값을 쓰고, 없으면 라벨맵에서 같은 정의로 센다.
+      ``--boundary`` 는 **예은 Y1-12 가 만든 경계 화소 파일**이다. 두 형식을
+      받는다 — CSR(``pairs``/``bnd_ptr``/``bnd_yx``/``bnd_side``/``boundary_len``)
+      과 쌍별 키(``"{a}-{b}"`` → int32 [N,2]). CSR 이면 경계 길이도 파일에서
+      읽는다. ``--lengths`` 로 JSON 을 주면 그것이 우선이고, 둘 다 없으면
+      라벨맵에서 같은 정의로 센다.
 산출: 폴더의 ``relation.json`` — 예은이 받아 직렬화한다.
 """
 
@@ -39,7 +41,12 @@ def main() -> int:
     import numpy as np
 
     from paper_theater.config import CFG
-    from paper_theater.pixel.relation import adjacent_edges, load_boundary, nonadjacent_edges
+    from paper_theater.pixel.relation import (
+        adjacent_edges,
+        load_boundary,
+        load_boundary_lengths,
+        nonadjacent_edges,
+    )
 
     folder = CFG.data_out_dir / args.folder
     labels = np.load(folder / "labels.npy")
@@ -50,7 +57,15 @@ def main() -> int:
         raise SystemExit("depth.npz 를 찾지 못했다. run_depth.py 를 먼저 돌릴 것.")
     depth = np.load(dep_p)["depth"]
     boundary = load_boundary(args.boundary)
-    lengths = json.loads(Path(args.lengths).read_text(encoding="utf-8")) if args.lengths else None
+    if args.lengths:
+        lengths = json.loads(Path(args.lengths).read_text(encoding="utf-8"))
+    else:
+        # CSR 형식은 boundary_len 을 들고 있다. 있으면 그걸 쓴다 —
+        # 그래프 쪽과 경계 길이가 갈리지 않게 하는 것이 목적이다 (L2-11 이 이 값을 쓴다).
+        try:
+            lengths = load_boundary_lengths(args.boundary)
+        except ValueError:
+            lengths = None
 
     n = int(labels.max()) + 1
     bad = [k for k in boundary if max(int(x) for x in k.split("-")) >= n]
