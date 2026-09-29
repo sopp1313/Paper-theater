@@ -258,8 +258,17 @@ def measure(labels: np.ndarray, depth: np.ndarray, boundary: dict[str, np.ndarra
 
 
 def _ids(args) -> list[str]:
+    """``--all`` 은 **사진 폴더만** 고른다.
+
+    ``run_segment.py --tag`` 와 sweep 은 ``<image_id>__<tag>`` 로 따로 저장한다
+    (`p041_object_cc0__sweepC` 같은 것). 그것들은 같은 사진의 다른 설정이라
+    표본에 섞이면 한 사진을 여러 번 세게 된다. 게다가 병합을 안 돌린 것이
+    대부분이라 "빠진 사진" 으로 잡혀 판정이 막힌다.
+    """
     if args.all:
-        return sorted(p.name for p in CFG.data_out_dir.iterdir() if p.is_dir())
+        return sorted(
+            p.name for p in CFG.data_out_dir.iterdir() if p.is_dir() and "__" not in p.name
+        )
     return args.images
 
 
@@ -332,37 +341,49 @@ def main() -> int:
 
     # 요청한 사진 중 일부가 빠졌는데 판정을 내면, 기록된 표본과 실제로 잰
     # 표본이 어긋난다. 게이트 판정은 표본이 곧 근거다. 그래서 막는다.
-    if skipped and not args.allow_partial:
+    withheld = bool(skipped) and not args.allow_partial
+    if withheld:
+        verdict = "withheld"
+    elif skipped:
+        verdict = "pass_partial" if both else "fail_partial"
+    else:
+        verdict = "pass" if both else "fail"
+
+    if withheld:
         more = " …" if len(skipped) > 5 else ""
         print(f"요청 {len(ids)}장 중 {len(skipped)}장이 빠졌다: {skipped[:5]}{more}")
         print("**판정을 내지 않는다.** run_merge.py 로 빠진 사진을 채우거나,")
         print("표본이 줄어도 된다면 --allow-partial 을 줄 것.")
-        return 2
+    else:
+        label = "통과" if both else "미달"
+        if skipped:
+            label += f" (부분 표본 — 요청 {len(ids)}장 중 {n}장만 쟀다)"
+        print(f"G3 → {label} (둘 다 충족해야 한다)")
+        print()
+        print("이 숫자를 docs/gates.md 에 적기 전에 위 정의를 팀이 확인할 것.")
+        print("판정 근거가 된 산출물의 커밋 해시도 함께 적을 것.")
 
-    label = "통과" if both else "미달"
-    if skipped:
-        label += f" (부분 표본 — 요청 {len(ids)}장 중 {n}장만 쟀다)"
-    print(f"G3 → {label} (둘 다 충족해야 한다)")
-    print()
-    print("이 숫자를 docs/gates.md 에 적기 전에 위 정의를 팀이 확인할 것.")
-    print("판정 근거가 된 산출물의 커밋 해시도 함께 적을 것.")
-
+    # 판정을 안 내는 경우에도 **반드시 쓴다.** 같은 경로를 다시 쓰는 습관이라,
+    # 안 쓰고 나가면 앞선 실행의 "통과" 가 그대로 남아 그게 근거로 읽힌다.
+    # verdict 는 pass / fail / pass_partial / fail_partial / withheld 다 —
+    # 읽는 쪽이 n_images 와 skipped 를 따로 들여다보지 않아도 알 수 있게 한다.
     if args.json:
         doc = {
             "tau": args.tau,
             "n_requested": len(ids),
             "n_images": n,
             "skipped": skipped,
+            "partial": bool(skipped),
             "mean_isolated": mean_iso,
             "visibility": vis,
             "visibility_all": vis_all,
             "criteria": {"min_isolated": MIN_ISOLATED, "max_visibility": MAX_VISIBILITY},
-            "verdict": "pass" if both else "fail",
+            "verdict": verdict,
             "images": rows,
         }
         Path(args.json).write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"저장: {args.json}")
-    return 0
+        print(f"저장: {args.json}  (verdict: {verdict})")
+    return 2 if withheld else 0
 
 
 if __name__ == "__main__":
