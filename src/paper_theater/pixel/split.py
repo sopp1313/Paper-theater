@@ -28,7 +28,10 @@ L2-6(SLIC 세분)과 다르다. 저쪽은 정점 수가 모자랄 때 **아무 �
   어느 쪽에 가까운지로 source/sink 용량을 준다
 - **평활항** — 4-이웃 사이 용량을 ``exp(-(Δdepth)² / 2σ²)`` 로 준다. 깊이가 급히
   바뀌는 자리는 용량이 작아 **거기서 잘린다**. σ 는 이웃 깊이 차의 표준편차다
-- ``smooth_weight`` 로 두 항의 균형을 잡는다. 크면 절단선이 짧고 매끈해진다
+- ``smooth_weight`` 로 두 항의 균형을 잡는다. 크면 절단선이 짧고 매끈해진다.
+  **기본값을 두지 않았다.** 사진마다 적정값이 크게 달라 어떤 수를 골라도
+  그것은 근거 없는 정본이 된다. 주석(L2-16)이 정답을 주기 전까지는 부르는
+  쪽이 매번 정해서 넘긴다
 
 자른 뒤에 검사한다. 조각이 ``min_region_area_px`` 보다 작거나
 ``min_region_width_px`` 보다 가늘면 **자르지 않는다** — 제조 제약이라 사후
@@ -114,7 +117,7 @@ def split_region(
     depth: np.ndarray,
     mask: np.ndarray,
     *,
-    smooth_weight: float | None = None,
+    smooth_weight: float,
     min_area: int | None = None,
     min_width: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray] | None:
@@ -124,6 +127,9 @@ def split_region(
     마스크다. 각 조각은 4-연결 단일 성분이 아닐 수 있다 — 성분 분리는
     :func:`split_labels` 가 한다.
 
+    ``smooth_weight`` 는 기본값이 없다. 평활항과 자료항의 균형이라 사진마다
+    적정값이 달라, 아직 근거 있는 한 값을 고를 수 없다. 부르는 쪽이 정한다.
+
     ``None`` 을 주는 경우
       - 영역이 너무 작다
       - 깊이가 사실상 한 값이다 (두 무리가 갈리지 않는다)
@@ -132,7 +138,8 @@ def split_region(
     import maxflow
 
     p = CFG.pixel
-    smooth_weight = p.split_smooth_weight if smooth_weight is None else smooth_weight
+    if smooth_weight <= 0:
+        raise ValueError(f"평활항 무게는 양수여야 한다: {smooth_weight}")
     min_area = p.min_region_area_px if min_area is None else min_area
     min_width = p.min_region_width_px if min_width is None else min_width
 
@@ -203,16 +210,18 @@ def split_labels(
     labels: np.ndarray,
     depth: np.ndarray,
     *,
+    smooth_weight: float,
     max_range: float | None = None,
     min_gain: float = 0.5,
     max_rounds: int = 3,
-    smooth_weight: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """깊이가 한 값으로 정해지지 않는 영역을 쪼갠 새 라벨맵.
 
     ``(labels, new_ids, orig_ids)`` 를 돌려준다 (0-8b 저장 규약). ``new_ids[i]``
     가 ``orig_ids[i]`` 에서 갈라져 나왔다는 뜻이다. 쪼개지지 않은 영역도 번호가
     바뀔 수 있으므로 표에 모두 들어간다.
+
+    ``smooth_weight`` — 기본값이 없다. 위 :func:`split_region` 설명을 보라.
 
     ``min_gain`` — 자른 뒤 **두 조각의 깊이 범위 중 큰 쪽**이 원래 범위의 이
     비율보다 작아야 자른 것을 받아들인다. 기본 0.5 는 "범위가 절반 이하로
