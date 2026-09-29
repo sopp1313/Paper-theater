@@ -24,7 +24,7 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 판정일 | 2026-09-30 |
+| 판정일 | 2026-09-30 (KST) |
 | 측정 표본 | 10장 (초기 주석 표본) |
 | 크기 3 이상 SCC 포함 이미지 수 | **8** |
 | 비율 | **80.0 %** |
@@ -54,7 +54,7 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 판정일 | 2026-09-30 |
+| 판정일 | 2026-09-30 (KST) |
 | 측정 표본 | 10장 |
 | 주석된 인접 쌍 수 | 1264 |
 | 「모름」 제외 쌍 수 / 비율 | 0 / 0.0 % |
@@ -83,10 +83,12 @@
 | 경계 부정확 | 9 | 틀린 쌍 8 + 예측 「미정」 1 (경계 10 px 미만) |
 | 주석 모호 | 0 | `confident=False` 가 한 건도 없다 |
 | T-junction이 있었으면 맞혔을 사례 | **못 셈** | `features.t_junction` 이 아직 `None` (L2-9, 4주차) |
-| (위 분류에 안 들어가는 것) 예측 「미정」 | 127 | `depth_diff < δ` 라 방향을 안 낸 것 |
+| (위 분류에 안 들어가는 것) 예측 「미정」 (경계 10 px 이상) | 127 | `depth_diff < δ` 라 방향을 안 낸 것 |
 
-**틀린 232건 중 127건이 "틀렸다" 기보다 "안 냈다" 이다.** 예측 「미정」은
-판정 규칙상 오답으로 세지만 원인이 다르다. δ 스윕은 아래에 적었다.
+**틀린 232건 중 128건이 "틀렸다" 기보다 "안 냈다" 이다.** 예측 「미정」은
+판정 규칙상 오답으로 세지만 원인이 다르다. 128건 중 1건은 공유 경계가 10 px
+미만이라 위 표에서 「경계 부정확」으로 따로 셌고, 나머지 127건이 마지막 줄이다
+(96 + 9 + 127 = 232).  δ 스윕은 아래에 적었다.
 
 **T-junction 칸을 못 채운 것이 이 표에서 가장 중요하다.** 그 칸이 L2-9 를
 4주차에 넣을지 판단하는 근거인데, 그것을 세려면 L2-9 가 먼저 있어야 한다.
@@ -96,7 +98,7 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 판정일 | 2026-09-30 |
+| 판정일 | 2026-09-30 (KST) |
 | 측정 표본 | **54장** (수집 완료분 전부, τ=0.05) |
 | 이미지당 고립 성분 평균 | **35.22** |
 | 직선 지지의 절단 가시성 (전체 가림 경계 길이 대비) | **22.83 %** |
@@ -146,14 +148,42 @@
 문턱값」). 그 두 상수를 정본에 넣는 것은 아직 3인 확인 전이다. **기본값으로
 돌리면 아래 숫자가 재현되지 않는다.**
 
+**측정 표본 10장** (G1·G2 공통. `data/annot/<id>.yungyo.json` 이 있는 사진 전부다)
+
 ```
-python scripts/run_segment.py <사진> --pps 48 --pred-iou 0.80 --stability 0.88 --min-area 1000
-python scripts/run_merge.py <image_id> --tau 0.05
-python scripts/gates/g1_cycles.py <10장> --tau 0.05            # G1 판정값
-python scripts/gates/g1_cycles.py <10장> --tau 0.05 --nonadjacent   # G1 참고값
-python tools/annotate/agreement.py --who yungyo --relation …   # G2
-python scripts/gates/g3_supports.py --all --tau 0.05           # G3
+p021_indoor_cc0  p023_indoor_cc0  p025_indoor_cc0  p029_indoor_cc0  p035_object_cc0
+p039_object_cc0  p041_object_cc0  p046_object_cc0  p049_object_cc0  p054_portrait_cc0
 ```
+
+G3 표본은 `data/out` 아래 사진 폴더 54개 전부다 (`__` 가 붙은 sweep·tag 폴더는 뺀다).
+
+```
+# 1) 분할 — config.py 기본값이 아니라 아래 인자로 돌린 것이다
+python scripts/run_segment.py data/raw/<id>.jpg --pps 48 --pred-iou 0.80 \
+       --stability 0.88 --min-area 1000
+# 2) 병합
+python scripts/run_merge.py <id> --tau 0.05
+
+# 3) G1 — 위 10장을 나열한다
+python scripts/gates/g1_cycles.py p021_indoor_cc0 p023_indoor_cc0 p025_indoor_cc0 \
+       p029_indoor_cc0 p035_object_cc0 p039_object_cc0 p041_object_cc0 \
+       p046_object_cc0 p049_object_cc0 p054_portrait_cc0 --tau 0.05
+#    참고값은 같은 명령에 --nonadjacent 를 붙인다
+
+# 4) G3 — 54장 전부
+python scripts/gates/g3_supports.py --all --tau 0.05 --json g3.json
+```
+
+**G2 는 아직 레포의 스크립트로 재현되지 않는다.** `tools/annotate/agreement.py`
+는 3인 주석을 전제해서 주석자가 한 명이면 정확도를 내지 않고 멈춘다. 위 숫자는
+그 경로가 없어 일회용 스크립트로 쟀다. 주석 파일(`data/annot/*.yungyo.json`)과
+라벨맵은 그대로 있으므로 값 자체는 남아 있지만, **명령 한 줄로 다시 뽑을 수
+없다.** `agreement.py` 에 1인 주석 경로(판정용·참고용·허위 가림률·δ 스윕)를
+더하는 것이 남은 일이다. 그 전까지 이 G2 줄은 재현 요건을 못 갖춘 기록이다.
+
+`relation.json` 은 쓰지 않았다. 방향은 라벨맵과 깊이맵에서 직접 계산했다 —
+`run_relation.py` 가 예은 쪽 `boundary.npz` 를 필수로 받는데 아직 실제
+산출물이 없기 때문이다 (#53).
 
 ### G1 — 순환은 많은데 "상호 가림" 이라는 근거가 없다
 
