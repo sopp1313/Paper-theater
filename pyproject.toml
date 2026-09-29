@@ -14,6 +14,10 @@ dependencies = [
     "mip==2.0.0",        # lazy constraint 동작이 버전에 민감해 정확히 고정
     "PyMaxflow>=1.3.0",  # import 이름은 maxflow
     "jsonschema>=4.20",
+    # contrib 판만 쓴다. opencv-python 과 같은 cv2/ 에 설치되어 둘이 섞이면
+    # cv2.ximgproc 이 사라진다 (0-12, requirements.txt 머리말). 여기에
+    # opencv-python 을 적으면 패키지로 설치할 때 그 충돌이 되살아난다.
+    "opencv-contrib-python>=4.9",
 ]
 
 [project.optional-dependencies]
