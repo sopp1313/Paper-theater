@@ -257,6 +257,11 @@ def measure(labels: np.ndarray, depth: np.ndarray, boundary: dict[str, np.ndarra
 # ---------------------------------------------------------------------------
 
 
+def _write_json(path, doc) -> None:
+    Path(path).write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"저장: {path}  (verdict: {doc['verdict']})")
+
+
 def _ids(args) -> list[str]:
     """``--all`` 은 **사진 폴더만** 고른다.
 
@@ -314,6 +319,29 @@ def main() -> int:
 
     if not rows:
         print("잰 것이 없다.")
+        # **한 장도 못 쟀을 때도 쓴다.** 안 쓰고 나가면 같은 경로에 있던 앞선
+        # 실행의 "통과" 가 그대로 남아 게이트 근거로 읽힌다. 아래 판정 보류와
+        # 같은 이유다 — 없는 결과보다 낡은 결과가 위험하다.
+        if args.json:
+            _write_json(
+                args.json,
+                {
+                    "tau": args.tau,
+                    "n_requested": len(ids),
+                    "n_images": 0,
+                    "skipped": skipped,
+                    "partial": True,
+                    "mean_isolated": None,
+                    "visibility": None,
+                    "visibility_all": None,
+                    "criteria": {
+                        "min_isolated": MIN_ISOLATED,
+                        "max_visibility": MAX_VISIBILITY,
+                    },
+                    "verdict": "no_data",
+                    "images": [],
+                },
+            )
         return 1
 
     n = len(rows)
@@ -365,24 +393,25 @@ def main() -> int:
 
     # 판정을 안 내는 경우에도 **반드시 쓴다.** 같은 경로를 다시 쓰는 습관이라,
     # 안 쓰고 나가면 앞선 실행의 "통과" 가 그대로 남아 그게 근거로 읽힌다.
-    # verdict 는 pass / fail / pass_partial / fail_partial / withheld 다 —
+    # verdict 는 pass / fail / pass_partial / fail_partial / withheld / no_data 다 —
     # 읽는 쪽이 n_images 와 skipped 를 따로 들여다보지 않아도 알 수 있게 한다.
     if args.json:
-        doc = {
-            "tau": args.tau,
-            "n_requested": len(ids),
-            "n_images": n,
-            "skipped": skipped,
-            "partial": bool(skipped),
-            "mean_isolated": mean_iso,
-            "visibility": vis,
-            "visibility_all": vis_all,
-            "criteria": {"min_isolated": MIN_ISOLATED, "max_visibility": MAX_VISIBILITY},
-            "verdict": verdict,
-            "images": rows,
-        }
-        Path(args.json).write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"저장: {args.json}  (verdict: {verdict})")
+        _write_json(
+            args.json,
+            {
+                "tau": args.tau,
+                "n_requested": len(ids),
+                "n_images": n,
+                "skipped": skipped,
+                "partial": bool(skipped),
+                "mean_isolated": mean_iso,
+                "visibility": vis,
+                "visibility_all": vis_all,
+                "criteria": {"min_isolated": MIN_ISOLATED, "max_visibility": MAX_VISIBILITY},
+                "verdict": verdict,
+                "images": rows,
+            },
+        )
     return 2 if withheld else 0
 
 
