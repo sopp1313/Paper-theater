@@ -190,7 +190,20 @@ def load_boundary_lengths(path) -> dict[str, int]:
     bl = z["boundary_len"]
     if bl.shape != (len(pairs),):
         raise ValueError(f"boundary_len 의 길이가 pairs 와 다르다: {bl.shape}")
-    out = {f"{int(a)}-{int(b)}": round(float(bl[i])) for i, (a, b) in enumerate(pairs)}
+    # 소수가 들어오면 **반올림하지 않고 거부한다.** 이 값은 개수다. 3.7 이
+    # 왔다는 것은 만든 쪽이 다른 정의(예: 실수 길이)로 잰 것이고, 4 로
+    # 반올림해 받으면 그 어긋남이 조용히 묻힌다.
+    frac = {
+        f"{int(a)}-{int(b)}": float(bl[i])
+        for i, (a, b) in enumerate(pairs)
+        if float(bl[i]) != int(float(bl[i]))
+    }
+    if frac:
+        raise ValueError(
+            f"boundary_len 은 4-인접 화소 쌍의 **개수**다. 소수가 있다: "
+            f"{dict(list(frac.items())[:5])}"
+        )
+    out = {f"{int(a)}-{int(b)}": int(float(bl[i])) for i, (a, b) in enumerate(pairs)}
     # 인접 쌍이 파일에 있다는 것은 경계 화소가 있다는 뜻이다. 길이가 0 이하일 수
     # 없다. 음수가 그대로 나가면 confidence 가 문서화된 0..1 밖으로 나간다.
     bad = {k: v for k, v in out.items() if v <= 0}

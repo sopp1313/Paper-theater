@@ -357,6 +357,28 @@ def test_csr_rejects_nonpositive_boundary_len(tmp_path):
             load_boundary_lengths(p)
 
 
+def test_csr_rejects_fractional_boundary_len(tmp_path):
+    """소수인 경계 길이는 **반올림하지 않고 거부한다.**
+
+    이 값은 4-인접 화소 쌍의 개수다. 3.7 이 왔다는 것은 만든 쪽이 다른
+    정의로 쟀다는 뜻이고, 4 로 받아버리면 그 어긋남이 조용히 묻힌다.
+    정수값이 float32 로 저장된 것(2.0)은 받는다 — 규약이 float32 다.
+    """
+    common = dict(
+        pairs=np.array([[0, 1]], np.int32),
+        bnd_ptr=np.array([0, 2], np.int64),
+        bnd_yx=np.array([[0, 0], [0, 1]], np.int32),
+    )
+    ok = tmp_path / "ok.npz"
+    np.savez_compressed(ok, **common, boundary_len=np.array([2.0], np.float32))
+    assert load_boundary_lengths(ok) == {"0-1": 2}
+
+    bad = tmp_path / "bad.npz"
+    np.savez_compressed(bad, **common, boundary_len=np.array([3.7], np.float32))
+    with pytest.raises(ValueError, match="개수"):
+        load_boundary_lengths(bad)
+
+
 def test_csr_accepts_label_zero(tmp_path):
     """라벨 0 은 배경이 아니라 진짜 영역이다 (L1-6 출력 계약)."""
     labels = np.zeros((8, 8), np.int32)
