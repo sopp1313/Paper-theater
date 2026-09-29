@@ -2,7 +2,261 @@
 
 담당: 이윤교 · 작업 항목: L3-9
 
-골격만 있는 상태다 (0-8). 구현은 담당자가 채운다.
-상수는 paper_theater.config 에서 가져온다. 코드에 숫자를 직접 쓰지 않는다.
-입출력 형식은 paper_theater.io 가 확정된 뒤에 맞춘다 (0-8b, 담당 이예은).
+무엇을 고치는가
+---------------
+한 영역 안에서 깊이가 넓게 퍼지는 경우가 있다. 분할이 앞쪽 물체와 뒤쪽 배경을
+한 라벨로 묶어버린 것이다. 그런 영역에는 **하나의 깊이가 없다.**
+
+이것이 왜 문제인가 — ``relation.py`` 는 방향을 **공유 경계 근처 밴드의 깊이
+중앙값**으로 정한다. 영역 전체의 대표 깊이가 아니다. 그래서 깊이가 퍼진 영역은
+이웃마다 다른 깊이로 비교되고, 그래프에서는 노드 하나라서 모순이 생긴다.
+``docs/experiments.md`` 의 p041 영역 5 가 그 예다 — 화면의 52 % 를 차지하면서
+맨 앞 탁자부터 뒤쪽 벽까지 걸쳐 있었고, 크기 18 짜리 가짜 순환을 만들었다.
+
+병합(``merge.py``)은 이것을 고치지 못한다. τ 는 **합치는 것만** 막는다. 이미
+하나로 뭉친 영역은 쪼개야 한다. 이 모듈이 그 일을 한다.
+
+L2-6(SLIC 세분)과 다르다. 저쪽은 정점 수가 모자랄 때 **아무 영역이나** 잘게
+나누는 것이고, 여기는 **깊이가 한 값으로 정해지지 않는 영역만** 골라 **깊이가
+바뀌는 자리에서** 자른다.
+
+어떻게 자르는가
+---------------
+영역 안의 화소를 노드로 두고 최소 절단을 푼다 (Boykov–Jolly 꼴).
+
+- **자료항** — 영역 깊이를 두 무리로 나눈 대표값 ``lo`` / ``hi`` 를 잡고, 화소가
+  어느 쪽에 가까운지로 source/sink 용량을 준다
+- **평활항** — 4-이웃 사이 용량을 ``exp(-(Δdepth)² / 2σ²)`` 로 준다. 깊이가 급히
+  바뀌는 자리는 용량이 작아 **거기서 잘린다**. σ 는 이웃 깊이 차의 표준편차다
+- ``smooth_weight`` 로 두 항의 균형을 잡는다. 크면 절단선이 짧고 매끈해진다
+
+자른 뒤에 검사한다. 조각이 ``min_region_area_px`` 보다 작거나
+``min_region_width_px`` 보다 가늘면 **자르지 않는다** — 제조 제약이라 사후
+처리로 미루지 않는다 (제안서 3.2). 깊이 범위가 충분히 줄지 않아도 되돌린다.
+
+입출력
+------
+``split_region`` 은 영역 하나를 bool 마스크 두 장으로 나눈다.
+``split_labels`` 는 라벨맵 전체를 훑어 **계약을 지킨 새 라벨맵**을 만든다 —
+0..N-1 연속, 한 라벨 = 4-연결 단일 성분, 빈틈 없음 (L1-6 출력 계약).
+저장 형식은 ``paper_theater.io`` 가 확정한 ``labels`` / ``new_ids`` /
+``orig_ids`` 세 배열이다 (0-8b).
 """
+
+from __future__ import annotations
+
+import numpy as np
+
+from paper_theater.config import CFG
+from paper_theater.pixel.segment import components4
+
+__all__ = [
+    "depth_range",
+    "needs_split",
+    "split_labels",
+    "split_region",
+]
+
+
+def depth_range(depth: np.ndarray, mask: np.ndarray) -> float:
+    """마스크 안 깊이의 p90 − p10. 영역이 비면 0.0."""
+    d = depth[mask]
+    if d.size == 0:
+        return 0.0
+    lo, hi = np.percentile(d, [10, 90])
+    return float(hi - lo)
+
+
+def needs_split(depth: np.ndarray, mask: np.ndarray, *, max_range: float | None = None) -> bool:
+    """이 영역에 하나의 깊이가 없는가.
+
+    기준은 ``merge_depth_range_tau`` 다. 병합이 허용하지 않는 깊이 범위라면
+    분할도 허용하지 않아야 앞뒤가 맞는다.
+    """
+    tau = CFG.pixel.merge_depth_range_tau if max_range is None else max_range
+    return depth_range(depth, mask) > tau
+
+
+def _two_levels(values: np.ndarray, rounds: int = 12) -> tuple[float, float]:
+    """1차원 2-means. 깊이를 가까운 무리와 먼 무리로 나눈 대표값.
+
+    시작값은 **최솟값과 최댓값**이다. 백분위(p10/p90)로 잡으면 한쪽 무리가 전체의
+    10 % 미만일 때 두 시작값이 같아져 아무것도 못 나눈다. 앞에 작은 물체가 하나
+    있고 나머지가 배경인 경우가 정확히 그렇다 — 쪼개야 할 대표적인 경우인데
+    거기서 실패하면 안 된다. 극단값에 끌리는 단점은 반복이 흡수한다.
+    """
+    lo, hi = float(values.min()), float(values.max())
+    if hi - lo <= 0:
+        return lo, hi
+    for _ in range(rounds):
+        near = values[np.abs(values - lo) <= np.abs(values - hi)]
+        far = values[np.abs(values - lo) > np.abs(values - hi)]
+        if near.size == 0 or far.size == 0:
+            break
+        nlo, nhi = float(near.mean()), float(far.mean())
+        if abs(nlo - lo) < 1e-6 and abs(nhi - hi) < 1e-6:
+            lo, hi = nlo, nhi
+            break
+        lo, hi = nlo, nhi
+    return (lo, hi) if lo <= hi else (hi, lo)
+
+
+def _inscribed_radius(mask: np.ndarray) -> float:
+    """마스크의 최대 내접 반지름 [px]. 가는 띠를 걸러내는 데 쓴다."""
+    import cv2
+
+    pad = np.pad(mask.astype(np.uint8), 1)
+    dist = cv2.distanceTransform(pad, cv2.DIST_L2, 3)
+    return float(dist.max())
+
+
+def split_region(
+    depth: np.ndarray,
+    mask: np.ndarray,
+    *,
+    smooth_weight: float | None = None,
+    min_area: int | None = None,
+    min_width: int | None = None,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """영역 하나를 최소 절단으로 둘로 나눈다. 나눌 수 없으면 ``None``.
+
+    돌려주는 두 마스크는 **가까운 쪽, 먼 쪽** 순이고 서로소이며 합이 원래
+    마스크다. 각 조각은 4-연결 단일 성분이 아닐 수 있다 — 성분 분리는
+    :func:`split_labels` 가 한다.
+
+    ``None`` 을 주는 경우
+      - 영역이 너무 작다
+      - 깊이가 사실상 한 값이다 (두 무리가 갈리지 않는다)
+      - 조각 하나가 ``min_area`` 미만이거나 ``min_width`` 보다 가늘다
+    """
+    import maxflow
+
+    p = CFG.pixel
+    smooth_weight = p.split_smooth_weight if smooth_weight is None else smooth_weight
+    min_area = p.min_region_area_px if min_area is None else min_area
+    min_width = p.min_region_width_px if min_width is None else min_width
+
+    mask = np.asarray(mask, dtype=bool)
+    if mask.shape != depth.shape:
+        raise ValueError(f"마스크 {mask.shape} 와 깊이맵 {depth.shape} 크기가 다르다")
+    if int(mask.sum()) < 2 * min_area:
+        return None  # 잘라도 한쪽이 최소 면적을 못 넘는다
+
+    lo, hi = _two_levels(depth[mask])
+    if hi - lo <= 0:
+        return None
+
+    idx = np.full(mask.shape, -1, np.int64)
+    idx[mask] = np.arange(int(mask.sum()))
+    g = maxflow.Graph[float]()
+    nodes = g.add_nodes(int(mask.sum()))
+
+    # 자료항 — 대표값에서 먼 쪽에 비용을 준다. [0,1] 로 정규화한다
+    d = depth[mask]
+    span = max(hi - lo, 1e-6)
+    cost_near = np.abs(d - lo) / span
+    cost_far = np.abs(d - hi) / span
+    for i in range(len(nodes)):
+        g.add_tedge(nodes[i], float(cost_far[i]), float(cost_near[i]))
+
+    # 평활항 — 깊이가 급히 바뀌는 자리는 용량이 작다 = 거기서 잘린다
+    diffs = []
+    for sl_a, sl_b in (
+        ((slice(None), slice(0, -1)), (slice(None), slice(1, None))),
+        ((slice(0, -1), slice(None)), (slice(1, None), slice(None))),
+    ):
+        both = mask[sl_a] & mask[sl_b]
+        if both.any():
+            diffs.append(np.abs(depth[sl_a][both] - depth[sl_b][both]))
+    if not diffs:
+        return None
+    sigma = float(np.concatenate(diffs).std()) or 1e-6
+
+    for sl_a, sl_b in (
+        ((slice(None), slice(0, -1)), (slice(None), slice(1, None))),
+        ((slice(0, -1), slice(None)), (slice(1, None), slice(None))),
+    ):
+        both = mask[sl_a] & mask[sl_b]
+        if not both.any():
+            continue
+        ia, ib = idx[sl_a][both], idx[sl_b][both]
+        w = smooth_weight * np.exp(-((depth[sl_a][both] - depth[sl_b][both]) ** 2) / (2 * sigma**2))
+        for u, v, c in zip(ia.tolist(), ib.tolist(), w.tolist(), strict=True):
+            g.add_edge(nodes[u], nodes[v], c, c)
+
+    g.maxflow()
+    seg = g.get_grid_segments(nodes)  # False = source 쪽 = 가까운 쪽
+    near = np.zeros_like(mask)
+    far = np.zeros_like(mask)
+    near[mask] = ~seg
+    far[mask] = seg
+
+    for part in (near, far):
+        if int(part.sum()) < min_area:
+            return None
+        if min_width > 1 and _inscribed_radius(part) < min_width / 2:
+            return None
+    return near, far
+
+
+def split_labels(
+    labels: np.ndarray,
+    depth: np.ndarray,
+    *,
+    max_range: float | None = None,
+    min_gain: float = 0.5,
+    max_rounds: int = 3,
+    smooth_weight: float | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """깊이가 한 값으로 정해지지 않는 영역을 쪼갠 새 라벨맵.
+
+    ``(labels, new_ids, orig_ids)`` 를 돌려준다 (0-8b 저장 규약). ``new_ids[i]``
+    가 ``orig_ids[i]`` 에서 갈라져 나왔다는 뜻이다. 쪼개지지 않은 영역도 번호가
+    바뀔 수 있으므로 표에 모두 들어간다.
+
+    ``min_gain`` — 자른 뒤 **두 조각의 깊이 범위 중 큰 쪽**이 원래 범위의 이
+    비율보다 작아야 자른 것을 받아들인다. 기본 0.5 는 "범위가 절반 이하로
+    줄어야 한다" 는 뜻이다. 줄지 않으면 되돌린다. 깊이가 고르게 변하는 영역
+    (기울어진 벽 같은 것)을 헛되이 자르지 않기 위한 장치다.
+
+    ``max_rounds`` — 자른 조각이 여전히 범위를 넘으면 다시 자른다. 세 번이면
+    한 영역이 최대 8 조각이 된다.
+    """
+    labels = np.asarray(labels, dtype=np.int32)
+    if labels.shape != depth.shape:
+        raise ValueError(f"라벨맵 {labels.shape} 과 깊이맵 {depth.shape} 크기가 다르다")
+
+    cur = labels.copy()
+    origin = {int(r): int(r) for r in np.unique(labels)}
+
+    for _ in range(max_rounds):
+        changed = False
+        nxt = int(cur.max()) + 1
+        for r in np.unique(cur):
+            m = cur == r
+            if not needs_split(depth, m, max_range=max_range):
+                continue
+            got = split_region(depth, m, smooth_weight=smooth_weight)
+            if got is None:
+                continue
+            near, far = got
+            before = depth_range(depth, m)
+            after = max(depth_range(depth, near), depth_range(depth, far))
+            if before > 0 and after > min_gain * before:
+                continue  # 자를 이유가 없다
+            cur[far] = nxt
+            origin[nxt] = origin[int(r)]
+            nxt += 1
+            changed = True
+        if not changed:
+            break
+
+    # 한 라벨 = 4-연결 단일 성분 · 0..N-1 연속 (L1-6 출력 계약)
+    n, comp = components4(cur)
+    out = comp.astype(np.int32)
+    new_ids, orig_ids = [], []
+    for c in range(n):
+        old = int(cur[out == c][0])
+        new_ids.append(c)
+        orig_ids.append(origin[old])
+    return out, np.asarray(new_ids, np.int32), np.asarray(orig_ids, np.int32)
