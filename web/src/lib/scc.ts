@@ -113,15 +113,17 @@ export interface Mismatch {
 
 /**
  * JSON 에 적힌 scc_id_* / in_cycle_* 를 뷰 계산과 비교한다.
- * JSON 에 필드가 없으면(1.0) null.
+ * 정점·간선 필드가 둘 다 없으면(1.0) null. 한쪽만 있으면 있는 쪽만 대조한다.
  */
 export function crossCheck(g: GraphFile, scope: EdgeScope, info: CycleInfo): Mismatch[] | null {
   const vKey = scope === 'adj' ? 'scc_id_adj' : 'scc_id_all'
   const eKey = scope === 'adj' ? 'in_cycle_adj' : 'in_cycle_all'
-  if (g.vertices.every((v) => v[vKey] === undefined)) return null
+  const hasVertexIds = g.vertices.some((v) => v[vKey] !== undefined)
+  const hasEdgeFlags = g.edges.some((e) => e[eKey] !== undefined)
+  if (!hasVertexIds && !hasEdgeFlags) return null
 
   const out: Mismatch[] = []
-  for (const v of g.vertices) {
+  for (const v of hasVertexIds ? g.vertices : []) {
     const json = v[vKey] ?? null
     const view = info.sccId.get(v.region_id) ?? null
     if (json !== view) {

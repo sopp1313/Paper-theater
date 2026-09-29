@@ -59,7 +59,10 @@ function isGraphEdge(x: unknown): boolean {
   )
 }
 
-/** 스키마 1.0 / 1.1 그래프. 간선 끝점이 정점 목록에 있는지도 본다 (d3 가 없는 노드에서 죽는다). */
+/**
+ * 스키마 1.0 / 1.1 그래프. 간선 끝점이 정점 목록에 있는지도 본다 (d3 가 없는 노드에서 죽는다).
+ * region_id 중복과 self-loop 는 Python 쪽 RegionGraph 와 같게 거부한다.
+ */
 export function isGraphFile(data: unknown): data is GraphFile {
   if (
     !isRecord(data) ||
@@ -74,7 +77,10 @@ export function isGraphFile(data: unknown): data is GraphFile {
     return false
   }
   const ids = new Set((data.vertices as GraphFile['vertices']).map((v) => v.region_id))
-  return (data.edges as GraphFile['edges']).every((e) => ids.has(e.u) && ids.has(e.v))
+  if (ids.size !== data.vertices.length) return false
+  return (data.edges as GraphFile['edges']).every(
+    (e) => e.u !== e.v && ids.has(e.u) && ids.has(e.v),
+  )
 }
 
 export function isAssignFile(data: unknown): data is AssignFile {
