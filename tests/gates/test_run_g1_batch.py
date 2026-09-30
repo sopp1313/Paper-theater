@@ -80,3 +80,16 @@ def test_batch_reuses_existing_stats(tmp_path):
     # τ 목록이 달라지면 다시 만든다
     _run(raw, out, "0.1")
     assert stats.stat().st_mtime_ns != before
+
+
+def test_category_column_comes_from_sources_csv(tmp_path):
+    """참고값을 유형별로 나눠 보려고 SOURCES.csv 의 type 을 끝 열에 붙인다."""
+    raw, out = _prepare(tmp_path)
+    (raw / "SOURCES.csv").write_text("image_id,type\ntoy,object\n", encoding="utf-8")
+    _run(raw, out)
+    with (out / "cycle_stats.csv").open(encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        cycle = list(reader)
+    assert reader.fieldnames[-1] == "category"
+    assert {r["category"] for r in cycle} == {"object"}
+    assert "adj · object: 1/1장" in (out / "g1_batch.log").read_text(encoding="utf-8")

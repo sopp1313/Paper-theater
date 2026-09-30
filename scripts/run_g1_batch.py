@@ -14,6 +14,7 @@
 그리고 모든 이미지를 모아 ``data/out/`` 에
 
     cycle_stats.csv    handoff-week2.md ② (G1 판정은 adj 줄의 has_scc_ge3)
+                       + 끝에 category 열 (폴더의 SOURCES.csv ``type``, 없으면 빈 칸)
     merge_sweep.csv    Y2-7 / Y2-8 참고 표
     g1_batch.log       진행 기록과 실패한 이미지의 traceback
 
@@ -158,6 +159,7 @@ def main() -> int:
         g1_summary,
         scc_size_hist,
     )
+    from paper_theater.io.sources import load_categories
 
     folder = Path(args.folder) if args.folder else CFG.data_raw_dir
     if not folder.is_dir():
@@ -168,6 +170,7 @@ def main() -> int:
     dup = sorted(s for s, c in Counter(p.stem for p in images).items() if c > 1)
     if dup:
         ap.error(f"같은 이름의 사진이 두 번 있다 (결과 폴더가 덮인다): {', '.join(dup)}")
+    categories = load_categories(folder)
     taus = [float(t) for t in (args.tau if args.tau is not None else CFG.pixel.merge_tau_sweep)]
 
     out_root = Path(args.out) if args.out else CFG.data_out_dir
@@ -204,11 +207,11 @@ def main() -> int:
             f" · 통계 {sum(doc['timing_s'].values()):.1f}s"
             + (f" · {took}" if took else " · 분할/깊이 재사용")
         )
-        cycle += doc["cycle_rows"]
+        cycle += [{**r, "category": categories.get(image_id, "")} for r in doc["cycle_rows"]]
         sweep += doc["merge_sweep_rows"]
 
     if cycle:
-        _write_csv(out_root / "cycle_stats.csv", CSV_COLUMNS, cycle)
+        _write_csv(out_root / "cycle_stats.csv", (*CSV_COLUMNS, "category"), cycle)
         _write_csv(out_root / "merge_sweep.csv", MERGE_SWEEP_COLUMNS, sweep)
         for scope in ("adj", "all"):
             s = g1_summary(cycle, scope)
@@ -217,6 +220,10 @@ def main() -> int:
                 f"G1 {scope}: {s['num_scc_ge3']}/{s['num_images']}장"
                 f" = {s['pct_scc_ge3']:.1f}% ({verdict}) · SCC 크기 {scc_size_hist(cycle, scope)}"
             )
+        # 유형별 참고값. 표본이 한 유형에 쏠리면 전체 비율만으로는 편향을 못 본다
+        for cat in sorted({r["category"] for r in cycle if r["category"]}):
+            s = g1_summary([r for r in cycle if r["category"] == cat], "adj")
+            log.info(f"  adj · {cat}: {s['num_scc_ge3']}/{s['num_images']}장 = {s['pct_scc_ge3']:.1f}%")
         log.info(f"-> {(out_root / 'cycle_stats.csv').as_posix()}, merge_sweep.csv")
     if failed:
         log.error(f"실패 {len(failed)}장:")

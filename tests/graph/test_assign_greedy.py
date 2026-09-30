@@ -87,3 +87,17 @@ def test_toy_after_merge_has_no_violation(toy_maps):
     assert res.violated == ()
     assert res.n_sheets == 2
     assert t >= 0.0
+
+
+def test_dag_is_exposed_without_dropped_edges():
+    """자유도는 그리디 DAG 위에서 계산한다 (docs/gates.md, 자유도 A)."""
+    import networkx as nx
+
+    from paper_theater.graph.bounds import freedom, min_sheets
+
+    g = graph(3, [(0, 1, 0.9, "adj"), (1, 2, 0.8, "adj"), (2, 0, 0.3, "adj")])
+    res = greedy_assign(g)
+    assert set(res.dag.edges) == {(0, 1), (1, 2)}
+    assert nx.is_directed_acyclic_graph(res.dag)
+    assert min_sheets(res.dag) == res.n_sheets
+    assert freedom(res.dag, 3) == {0: 1, 1: 1, 2: 1}
