@@ -57,6 +57,25 @@ MIN_ISOLATED = 3.0
 MAX_VISIBILITY = 0.05
 """docs/gates.md G3 — 절단 가시성 기준 (초과). 분모는 D_all."""
 
+G3_TAUS = ("raw", "0.05")
+"""docs/gates.md G3 — 병합 전(raw) 과 τ = 0.05 두 그래프 모두 기준을 넘어야 통과."""
+
+G3_COLUMNS = (
+    "image_id",
+    "tau",
+    "num_regions",
+    "num_undecided",
+    "num_unanchored",
+    "num_layers",
+    "num_pieces",
+    *(f"isolated_{rule}" for rule in FRAME_RULES),
+    *(f"support_px_{rule}" for rule in FRAME_RULES),
+    "d_all_px",
+    "d_occ_px",
+    "w_f_px",
+)
+"""g3_stats.csv 열. 층별 값(per_layer)은 이미지별 JSON 에만 남긴다."""
+
 _CROSS = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], np.uint8)  # 4-연결
 
 
@@ -211,6 +230,27 @@ def support_stats(labels: np.ndarray, g: RegionGraph, w_f_px: float | None = Non
         "w_f_px": float(w_f_px),
         "per_layer": per_layer,
     }
+
+
+def g3_rows(
+    labels: np.ndarray, depth: np.ndarray, *, image_id: str, raw_graph: RegionGraph | None = None
+) -> list[dict[str, Any]]:
+    """한 장의 G3 값을 :data:`G3_TAUS` 마다 (``tau`` 열 포함, per_layer 포함).
+
+    ``raw_graph`` 를 주면 병합 전 그래프를 다시 만들지 않는다. τ = 0.05 는 여기서
+    ``merge_regions`` 로 병합한다.
+    """
+    from paper_theater.graph.from_relation import graph_from_labels
+    from paper_theater.pixel.merge import merge_regions
+
+    if raw_graph is None:
+        raw_graph = graph_from_labels(labels, depth, image_id=image_id, nonadjacent=False)
+    rows = [{"tau": "raw", **support_stats(labels, raw_graph)}]
+    for tau in G3_TAUS[1:]:
+        merged = merge_regions(labels, depth, float(tau)).labels
+        g = graph_from_labels(merged, depth, image_id=image_id, nonadjacent=False)
+        rows.append({"tau": tau, **support_stats(merged, g)})
+    return rows
 
 
 # ---------------------------------------------------------------------------

@@ -70,6 +70,9 @@ def is_tbd(value: Any) -> bool:
 
 TBD = Tbd  # 편의 별칭
 
+SAM_PRESETS = ("default", "week3")
+"""이름 붙은 SAM 설정 (``PixelSpec.sam_preset``). 게이트 판정은 둘 다 통과해야 한다."""
+
 
 # ---------------------------------------------------------------------------
 # 출력 사양 — 제안서 1.1. 물리 단위는 장면 깊이가 아니라 여기서 정의된다.
@@ -275,6 +278,34 @@ class PixelSpec:
     min_region_area_px). A 는 기본값, B 는 p001 에서 61영역이 나온 조합, C 는 점을
     늘리고 흡수 기준을 키운 조합이다.
     """
+
+    sam_preset_week3: tuple[int, float, float, int] = (48, 0.80, 0.88, 1000)
+    """week3 프리셋 — (points_per_side, pred_iou_thresh, stability_score_thresh,
+    min_region_area_px). 3주차 G1·G3 잠정 판정(origin/docs/gates-week3 「재현 방법」)에
+    쓴 명령줄 값이다. **기본값이 아니다.** 게이트 판정은 default 와 week3 두 프리셋
+    모두로 낸다 (docs/gates.md).
+    """
+
+    def sam_preset(self, name: str) -> dict[str, Any]:
+        """프리셋 이름 → ``segment_image`` 인자. ``default`` 는 위 기본값 그대로."""
+        if name == "default":
+            values = (
+                self.sam_points_per_side,
+                self.sam_pred_iou_thresh,
+                self.sam_stability_score_thresh,
+                self.min_region_area_px,
+            )
+        elif name == "week3":
+            values = self.sam_preset_week3
+        else:
+            raise ValueError(f"SAM 프리셋은 {SAM_PRESETS} 중 하나다, got {name!r}")
+        pps, iou, stability, min_area = values
+        return {
+            "points_per_side": pps,
+            "pred_iou_thresh": iou,
+            "stability_score_thresh": stability,
+            "min_area": min_area,
+        }
 
     target_vertices_min: int = 30
     """정점 수 목표 하한. 미달이 많으면 L2-6(SLIC 세분) 착수."""

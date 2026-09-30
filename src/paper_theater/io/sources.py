@@ -33,3 +33,22 @@ def load_categories(raw_dir: Path) -> dict[str, str]:
                 raise ValueError(f"{path}: {image_id} 가 두 번 있다")
             out[image_id] = row["type"]
     return out
+
+
+JUDGED_SAMPLE = (
+    "p021_indoor_cc0",
+    "p023_indoor_cc0",
+    "p025_indoor_cc0",
+    "p029_indoor_cc0",
+    "p035_object_cc0",
+    "p039_object_cc0",
+    "p041_object_cc0",
+    "p046_object_cc0",
+    "p049_object_cc0",
+    "p054_portrait_cc0",
+)
+"""게이트 판정 표본 10장 — 초기 주석 표본 (docs/dataset.md, docs/gates.md).
+
+3주차 G1·G2 판정에 쓴 목록 그대로다 (``data/annot/<id>.yungyo.json`` 이 있는 사진
+전부, origin/docs/gates-week3 「재현 방법」). 나머지 수집분은 참고값이다.
+"""

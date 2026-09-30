@@ -271,3 +271,13 @@ def test_verdict_needs_every_tau():
     assert sp.g3_verdict({"raw": ok, "0.05": bad}) is False
     assert sp.g3_verdict({"raw": ok, "0.05": {"passed": None}}) is None
     assert sp.g3_verdict({}) is None
+
+
+def test_g3_rows_cover_both_judged_taus():
+    labels = np.load(FIX / "toy_labels.npy")
+    depth = np.load(FIX / "toy_depth.npy")
+    rows = sp.g3_rows(labels, depth, image_id="toy")
+    assert [r["tau"] for r in rows] == list(sp.G3_TAUS) == ["raw", "0.05"]
+    assert rows[0]["d_all_px"] == 246
+    assert rows[1]["num_regions"] <= rows[0]["num_regions"]
+    assert set(sp.G3_COLUMNS) <= set(rows[0])

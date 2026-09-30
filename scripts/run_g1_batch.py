@@ -1,30 +1,39 @@
 #!/usr/bin/env python
-"""G1 배치 — 사진 폴더 하나를 분할 → 깊이 → 순환 통계 + τ 스윕까지 돌린다.
+"""게이트 배치 — 사진 폴더 하나를 분할 → 깊이 → G1 순환 통계 · τ 스윕 · G3 · Y3-1 자유도까지.
 
-    python scripts/run_g1_batch.py                     data/raw 전체
+    python scripts/run_g1_batch.py --sample judged     판정 (10장, SAM 두 프리셋)
+    python scripts/run_g1_batch.py                     data/raw 전체, 참고값
     python scripts/run_g1_batch.py data/raw/g1_sample  폴더 지정
+    python scripts/run_g1_batch.py --sam-preset week3  한 프리셋만 (참고값)
     python scripts/run_g1_batch.py --force-stats       통계만 다시 (분할·깊이는 재사용)
 
-이미지마다 ``data/out/<image_id>/`` 에
+**판정 조건** (docs/gates.md) — ``--sample judged`` 이고 ``--sam-preset both`` 이며
+빠진 사진·실패가 없을 때만 통과/미달을 적는다. 그 밖에는 전부 참고값이다.
+각 게이트는 **두 SAM 프리셋(default, week3) 모두에서** 통과해야 통과다.
+
+SAM 프리셋마다 ``data/out/<preset>/<image_id>/`` 에 따로 저장한다 (캐시가 섞이지 않게)
 
     labels.npy, regions.json, segment_preview.png   run_segment.py 와 같다
     depth.npz, depth.json, depth_preview.png        run_depth.py 와 같다
-    g1_stats.json                                   순환 통계 줄 + τ 스윕 줄 + 단계별 시간
+    g1_stats.json                                   G1 · τ 스윕 · G3 · 자유도 줄 + 단계별 시간
 
-그리고 모든 이미지를 모아 ``data/out/`` 에
+그리고 모든 이미지를 모아 ``data/out/`` 에 (모든 CSV 끝에 sam_preset 열, 이미지 단위
+CSV 는 category 열 — 폴더의 SOURCES.csv ``type``, 없으면 빈 칸)
 
     cycle_stats.csv    handoff-week2.md ② (G1 판정은 adj 줄의 has_scc_ge3)
-                       + 끝에 category 열 (폴더의 SOURCES.csv ``type``, 없으면 빈 칸)
     merge_sweep.csv    Y2-7 / Y2-8 참고 표
+    g3_stats.csv       G3 — 이미지 × τ(raw, 0.05) 줄 (graph/supports.py)
+    freedom.csv        Y3-1 — 이미지 × 방법(A_adj 판정, B_all 참고) 줄 (graph/freedom_stats.py)
+    freedom_curve.csv  Y3-1 곡선 — K = 최소 시트 수 .. CFG.max_sheets_by_thickness
+    gate_summary.json  프리셋별 요약과 판정
     g1_batch.log       진행 기록과 실패한 이미지의 traceback
 
 **건너뛰기.** 단계마다 산출물이 이미 있으면 다시 돌리지 않는다 (labels.npy →
-분할, depth.npz → 깊이, 같은 τ 목록의 g1_stats.json → 통계). 한 이미지가 실패해도
-로그에 남기고 다음 이미지로 넘어간다. 실패가 하나라도 있으면 종료 코드 1.
+분할, depth.npz → 깊이, 같은 버전·τ 목록·프리셋의 g1_stats.json → 통계). 한 이미지가
+실패해도 로그에 남기고 다음 이미지로 넘어간다. 실패가 하나라도 있으면 종료 코드 1.
 
-G1 판정값은 병합 전 그래프(τ 없음, adj)다 (docs/gates.md). τ 스윕은 참고 표다.
-분할·깊이는 기본 파라미터만 쓴다. 파라미터를 바꿔 볼 때는 run_segment.py /
-run_depth.py 를 직접 돌린다.
+G1 · 자유도는 병합 전 그래프(τ 없음)다. G3 는 병합 전과 τ = 0.05 둘 다다. τ 스윕은
+참고 표다. 깊이는 프리셋과 무관하지만 폴더를 섞지 않으려고 프리셋마다 따로 돌린다.
 """
 
 from __future__ import annotations
@@ -38,12 +47,15 @@ import time
 import traceback
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png"}
 STATS_FILE = "g1_stats.json"
+STATS_VERSION = 2
+"""g1_stats.json 형식. 올리면 기존 캐시를 다시 만든다 (2: G3 · 자유도 · sam_preset 추가)."""
 
 log = logging.getLogger("g1_batch")
 
@@ -59,17 +71,18 @@ def _setup_log(path: Path) -> None:
     log.addHandler(sh)
 
 
-def run_segment(img: Path, out: Path, *, preview: bool) -> float | None:
+def run_segment(img: Path, out: Path, preset: str, *, preview: bool) -> float | None:
     """labels.npy 가 없을 때만 분할한다. 돌렸으면 걸린 시간 [s]."""
     if (out / "labels.npy").exists():
         return None
     import numpy as np
     from PIL import Image
 
+    from paper_theater.config import CFG
     from paper_theater.pixel.segment import save_result, segment_image
 
     t = time.perf_counter()
-    res = segment_image(img)
+    res = segment_image(img, **CFG.pixel.sam_preset(preset))
     src = np.asarray(Image.open(img).convert("RGB")) if preview else None
     save_result(res, out, preview_src=src)
     log.info(f"  분할 영역 {res.stats.n_regions}개 (SAM {res.meta['timing_s']['sam']}s)")
@@ -99,32 +112,51 @@ def run_depth(img: Path, out: Path, *, preview: bool) -> float | None:
     return time.perf_counter() - t
 
 
-def run_stats(image_id: str, out: Path, taus: list[float], *, force: bool) -> dict:
-    """순환 통계 + τ 스윕. 같은 τ 목록의 g1_stats.json 이 있으면 그것을 읽는다."""
+def run_stats(image_id: str, out: Path, taus: list[float], preset: str, *, force: bool) -> dict:
+    """G1 · τ 스윕 · G3 · 자유도. 같은 버전·τ 목록·프리셋의 g1_stats.json 이 있으면 읽는다."""
     path = out / STATS_FILE
     if path.exists() and not force:
         doc = json.loads(path.read_text(encoding="utf-8"))
-        if doc.get("taus") == taus:
+        if (doc.get("version"), doc.get("taus"), doc.get("sam_preset")) == (
+            STATS_VERSION,
+            taus,
+            preset,
+        ):
             return doc
     import numpy as np
 
     from paper_theater.graph.cycle_stats import cycle_rows, merge_sweep_rows
+    from paper_theater.graph.freedom_stats import freedom_rows
     from paper_theater.graph.from_relation import graph_from_labels
+    from paper_theater.graph.supports import g3_rows
 
     labels, depth = np.load(out / "labels.npy"), np.load(out / "depth.npz")["depth"]
+    timing = {}
     t = time.perf_counter()
     g = graph_from_labels(labels, depth, image_id=image_id)
     rows = cycle_rows(g)
-    t_cycle = time.perf_counter() - t
+    timing["cycle_stats"] = time.perf_counter() - t
     t = time.perf_counter()
     sweep = merge_sweep_rows(labels, depth, image_id=image_id, taus=taus)
-    t_sweep = time.perf_counter() - t
+    timing["merge_sweep"] = time.perf_counter() - t
+    t = time.perf_counter()
+    # G3 는 인접 간선만 쓰므로 비인접이 든 g 를 그대로 넘겨도 값이 같다
+    g3 = g3_rows(labels, depth, image_id=image_id, raw_graph=g)
+    timing["g3"] = time.perf_counter() - t
+    t = time.perf_counter()
+    free, curve = freedom_rows(g)
+    timing["freedom"] = time.perf_counter() - t
     doc = {
+        "version": STATS_VERSION,
         "image_id": image_id,
+        "sam_preset": preset,
         "taus": taus,
         "cycle_rows": rows,
         "merge_sweep_rows": sweep,
-        "timing_s": {"cycle_stats": round(t_cycle, 3), "merge_sweep": round(t_sweep, 3)},
+        "g3_rows": g3,
+        "freedom_rows": free,
+        "freedom_curve": curve,
+        "timing_s": {k: round(v, 3) for k, v in timing.items()},
     }
     path.write_text(
         json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
@@ -134,9 +166,59 @@ def run_stats(image_id: str, out: Path, taus: list[float], *, force: bool) -> di
 
 def _write_csv(path: Path, columns, rows) -> None:
     with path.open("w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=columns, lineterminator="\n")
+        w = csv.DictWriter(f, fieldnames=columns, lineterminator="\n", extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
+
+
+def _select_images(folder: Path, sample: str) -> tuple[list[Path], list[str]]:
+    """(돌릴 사진, 판정 표본 중 폴더에 없는 image_id)."""
+    from paper_theater.io.sources import JUDGED_SAMPLE
+
+    images = sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGE_EXT)
+    if sample == "all":
+        return images, []
+    picked = [p for p in images if p.stem in JUDGED_SAMPLE]
+    missing = sorted(set(JUDGED_SAMPLE) - {p.stem for p in picked})
+    return picked, missing
+
+
+def summarize(
+    per_preset: dict[str, dict[str, list[dict]]], categories: dict[str, str]
+) -> dict[str, Any]:
+    """프리셋마다 G1 · G3 · Y3-1 요약, 그리고 게이트마다 **모든 프리셋 통과** 여부."""
+    from paper_theater.graph.cycle_stats import g1_summary
+    from paper_theater.graph.freedom_stats import freedom_summary
+    from paper_theater.graph.supports import G3_TAUS, g3_summary, g3_verdict
+
+    out: dict[str, Any] = {"presets": {}}
+    for preset, rows in per_preset.items():
+        g3 = {tau: g3_summary(r for r in rows["g3"] if r["tau"] == tau) for tau in G3_TAUS}
+        cats = sorted({categories.get(r["image_id"], "") for r in rows["cycle"]} - {""})
+        out["presets"][preset] = {
+            "g1": g1_summary(rows["cycle"], "adj"),
+            "g1_all": g1_summary(rows["cycle"], "all"),
+            "g1_by_category": {
+                c: g1_summary([r for r in rows["cycle"] if r["category"] == c], "adj") for c in cats
+            },
+            "g3": g3,
+            "g3_passed": g3_verdict(g3),
+            "freedom": freedom_summary(rows["freedom"], "A_adj"),
+            "freedom_all": freedom_summary(rows["freedom"], "B_all"),
+        }
+
+    def all_presets(get) -> bool | None:
+        values = [get(s) for s in out["presets"].values()]
+        return None if not values or any(v is None for v in values) else all(values)
+
+    out["g1_passed"] = all_presets(lambda s: s["g1"]["passed"])
+    out["g3_passed"] = all_presets(lambda s: s["g3_passed"])
+    out["freedom_passed"] = all_presets(lambda s: s["freedom"]["passed"])
+    return out
+
+
+def _fmt_pct(x: float | None, scale: float = 1.0) -> str:
+    return "—" if x is None else f"{x * scale:.1f}%"
 
 
 def main() -> int:
@@ -145,92 +227,171 @@ def main() -> int:
     )
     ap.add_argument("folder", nargs="?", default=None, help="사진 폴더 (기본 data/raw)")
     ap.add_argument(
-        "--tau", type=float, nargs="+", default=None, help="기본은 config.merge_tau_sweep"
+        "--tau", type=float, nargs="+", default=None, help="τ 스윕. 기본은 config.merge_tau_sweep"
+    )
+    ap.add_argument(
+        "--sam-preset",
+        choices=("default", "week3", "both"),
+        default="both",
+        help="SAM 설정 (기본 both). 판정은 both 일 때만 낸다",
+    )
+    ap.add_argument(
+        "--sample",
+        choices=("all", "judged"),
+        default="all",
+        help="judged 면 판정 표본 10장만 (io/sources.py JUDGED_SAMPLE). all 은 참고값",
     )
     ap.add_argument("--force-stats", action="store_true", help="g1_stats.json 을 다시 만든다")
     ap.add_argument("--no-preview", action="store_true", help="미리보기 PNG 를 만들지 않는다")
     ap.add_argument("--out", default=None, help="산출 루트 (기본 data/out)")
     args = ap.parse_args()
 
-    from paper_theater.config import CFG
+    from paper_theater.config import CFG, SAM_PRESETS
     from paper_theater.graph.cycle_stats import (
         CSV_COLUMNS,
         MERGE_SWEEP_COLUMNS,
-        g1_summary,
         scc_size_hist,
     )
+    from paper_theater.graph.freedom_stats import CURVE_COLUMNS, FREEDOM_COLUMNS
+    from paper_theater.graph.supports import G3_COLUMNS
     from paper_theater.io.sources import load_categories
 
     folder = Path(args.folder) if args.folder else CFG.data_raw_dir
     if not folder.is_dir():
         ap.error(f"폴더가 없다: {folder}")
-    images = sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGE_EXT)
+    images, missing = _select_images(folder, args.sample)
     if not images:
-        ap.error(f"{folder} 에 사진(.jpg/.jpeg/.png)이 없다")
+        ap.error(f"{folder} 에 돌릴 사진(.jpg/.jpeg/.png)이 없다 (--sample {args.sample})")
     dup = sorted(s for s, c in Counter(p.stem for p in images).items() if c > 1)
     if dup:
         ap.error(f"같은 이름의 사진이 두 번 있다 (결과 폴더가 덮인다): {', '.join(dup)}")
-    categories = load_categories(folder)
     taus = [float(t) for t in (args.tau if args.tau is not None else CFG.pixel.merge_tau_sweep)]
+    presets = list(SAM_PRESETS) if args.sam_preset == "both" else [args.sam_preset]
+    categories = load_categories(folder)
 
     out_root = Path(args.out) if args.out else CFG.data_out_dir
     out_root.mkdir(parents=True, exist_ok=True)
     _setup_log(out_root / "g1_batch.log")
-    log.info(f"=== G1 배치 시작: {folder.as_posix()} ({len(images)}장), τ {taus}")
+    log.info(
+        f"=== 게이트 배치 시작: {folder.as_posix()} ({len(images)}장, 표본 {args.sample}),"
+        f" SAM {presets}, τ {taus}"
+    )
     log.info(f"device {CFG.resolve_device()}")
+    if missing:
+        log.error(f"판정 표본 중 폴더에 없는 사진 {len(missing)}장: {', '.join(missing)}")
 
     preview = not args.no_preview
-    cycle, sweep, failed = [], [], []
-    for i, img in enumerate(images, 1):
-        image_id = img.stem
-        out = out_root / image_id
-        log.info(f"[{i}/{len(images)}] {image_id}")
-        stage = "segment"
-        try:
-            t_seg = run_segment(img, out, preview=preview)
-            stage = "depth"
-            t_dep = run_depth(img, out, preview=preview)
-            stage = "stats"
-            doc = run_stats(image_id, out, taus, force=args.force_stats)
-        except Exception as e:  # 한 장이 실패해도 나머지는 돈다
-            failed.append((image_id, stage, f"{type(e).__name__}: {e}"))
-            log.error(f"  실패 ({stage}) {type(e).__name__}: {e}\n{traceback.format_exc()}")
-            continue
-        adj = next(r for r in doc["cycle_rows"] if r["edge_scope"] == "adj")
-        took = ", ".join(
-            f"{k} {v:.1f}s"
-            for k, v in (("분할", t_seg), ("깊이", t_dep))
-            if v is not None
-        )
-        log.info(
-            f"  정점 {adj['n_vertices']} · 크기 3 이상 SCC {adj['n_scc_ge3']} (adj)"
-            f" · 통계 {sum(doc['timing_s'].values()):.1f}s"
-            + (f" · {took}" if took else " · 분할/깊이 재사용")
-        )
-        cycle += [{**r, "category": categories.get(image_id, "")} for r in doc["cycle_rows"]]
-        sweep += doc["merge_sweep_rows"]
-
-    if cycle:
-        _write_csv(out_root / "cycle_stats.csv", (*CSV_COLUMNS, "category"), cycle)
-        _write_csv(out_root / "merge_sweep.csv", MERGE_SWEEP_COLUMNS, sweep)
-        for scope in ("adj", "all"):
-            s = g1_summary(cycle, scope)
-            verdict = {True: "통과", False: "미달", None: "참고값"}[s["passed"]]
+    per_preset: dict[str, dict[str, list[dict]]] = {}
+    failed = []
+    for preset in presets:
+        rows: dict[str, list[dict]] = {k: [] for k in ("cycle", "sweep", "g3", "freedom", "curve")}
+        per_preset[preset] = rows
+        for i, img in enumerate(images, 1):
+            image_id = img.stem
+            out = out_root / preset / image_id
+            log.info(f"[{preset} {i}/{len(images)}] {image_id}")
+            stage = "segment"
+            try:
+                t_seg = run_segment(img, out, preset, preview=preview)
+                stage = "depth"
+                t_dep = run_depth(img, out, preview=preview)
+                stage = "stats"
+                doc = run_stats(image_id, out, taus, preset, force=args.force_stats)
+            except Exception as e:  # 한 장이 실패해도 나머지는 돈다
+                failed.append((preset, image_id, stage, f"{type(e).__name__}: {e}"))
+                log.error(f"  실패 ({stage}) {type(e).__name__}: {e}\n{traceback.format_exc()}")
+                continue
+            adj = next(r for r in doc["cycle_rows"] if r["edge_scope"] == "adj")
+            took = ", ".join(
+                f"{k} {v:.1f}s" for k, v in (("분할", t_seg), ("깊이", t_dep)) if v is not None
+            )
             log.info(
-                f"G1 {scope}: {s['num_scc_ge3']}/{s['num_images']}장"
-                f" = {s['pct_scc_ge3']:.1f}% ({verdict}) · SCC 크기 {scc_size_hist(cycle, scope)}"
+                f"  정점 {adj['n_vertices']} · 크기 3 이상 SCC {adj['n_scc_ge3']} (adj)"
+                f" · 통계 {sum(doc['timing_s'].values()):.1f}s"
+                + (f" · {took}" if took else " · 분할/깊이 재사용")
+            )
+            tag = {"sam_preset": preset, "category": categories.get(image_id, "")}
+            rows["cycle"] += [{**r, **tag} for r in doc["cycle_rows"]]
+            rows["sweep"] += [{**r, **tag} for r in doc["merge_sweep_rows"]]
+            rows["g3"] += [{**r, **tag} for r in doc["g3_rows"]]
+            rows["freedom"] += [{**r, **tag} for r in doc["freedom_rows"]]
+            rows["curve"] += [{**r, **tag} for r in doc["freedom_curve"]]
+
+    def gather(key):
+        return [r for rows in per_preset.values() for r in rows[key]]
+
+    image_tags = ("sam_preset", "category")
+    if gather("cycle"):
+        _write_csv(out_root / "cycle_stats.csv", (*CSV_COLUMNS, *image_tags), gather("cycle"))
+        _write_csv(out_root / "merge_sweep.csv", (*MERGE_SWEEP_COLUMNS, "sam_preset"), gather("sweep"))
+        _write_csv(out_root / "g3_stats.csv", (*G3_COLUMNS, *image_tags), gather("g3"))
+        _write_csv(out_root / "freedom.csv", (*FREEDOM_COLUMNS, *image_tags), gather("freedom"))
+        _write_csv(out_root / "freedom_curve.csv", (*CURVE_COLUMNS, "sam_preset"), gather("curve"))
+
+    summary = summarize(per_preset, categories)
+    is_judged = (
+        args.sample == "judged" and set(presets) == set(SAM_PRESETS) and not missing and not failed
+    )
+    summary.update(
+        {
+            "sample": args.sample,
+            "sam_presets": presets,
+            "taus": taus,
+            "num_requested": len(images),
+            "missing": missing,
+            "failed": [list(f) for f in failed],
+            "is_judged": is_judged,
+        }
+    )
+
+    def verdict(passed: bool | None) -> str:
+        if not is_judged:
+            return "참고값"
+        return {True: "통과", False: "미달", None: "판정 불가"}[passed]
+
+    for preset, s in summary["presets"].items():
+        g1, g1a = s["g1"], s["g1_all"]
+        log.info(f"--- SAM {preset}")
+        if g1["num_images"]:
+            log.info(
+                f"G1 adj: {g1['num_scc_ge3']}/{g1['num_images']}장 = {g1['pct_scc_ge3']:.1f}%"
+                f" · SCC 크기 {scc_size_hist(per_preset[preset]['cycle'], 'adj')}"
+                f"   (참고 all {_fmt_pct(g1a['pct_scc_ge3'])})"
             )
         # 유형별 참고값. 표본이 한 유형에 쏠리면 전체 비율만으로는 편향을 못 본다
-        for cat in sorted({r["category"] for r in cycle if r["category"]}):
-            s = g1_summary([r for r in cycle if r["category"] == cat], "adj")
-            log.info(f"  adj · {cat}: {s['num_scc_ge3']}/{s['num_images']}장 = {s['pct_scc_ge3']:.1f}%")
-        log.info(f"-> {(out_root / 'cycle_stats.csv').as_posix()}, merge_sweep.csv")
+        for cat, c in s["g1_by_category"].items():
+            log.info(f"  adj · {cat}: {c['num_scc_ge3']}/{c['num_images']}장 = {c['pct_scc_ge3']:.1f}%")
+        for tau, g3 in s["g3"].items():
+            if not g3["num_images"]:
+                continue
+            log.info(
+                f"G3 τ={tau}: 고립(F2) {g3['mean_isolated']:.2f} · 가시성(D_all) {_fmt_pct(g3['visibility'], 100)}"
+                f"   (참고 고립 F0 {g3['mean_isolated_F0']:.2f} / F1 {g3['mean_isolated_F1']:.2f},"
+                f" 가시성 D_occ {_fmt_pct(g3['visibility_occ_F2'], 100)})"
+            )
+        fr, fb = s["freedom"], s["freedom_all"]
+        if fr["num_images"]:
+            log.info(
+                f"Y3-1 자유도 (A, adj, K=최소 시트): freedom≥2 {fr['n_free']}/{fr['n_vertices']}"
+                f" = {_fmt_pct(fr['pct_free'])}   (참고 B·all {_fmt_pct(fb['pct_free'])})"
+            )
+    log.info(
+        f"=== 판정 ({'판정 표본 · 두 프리셋' if is_judged else '참고값 — 판정 조건 미충족'}):"
+        f" G1 {verdict(summary['g1_passed'])} · G3 {verdict(summary['g3_passed'])}"
+        f" · Y3-1 {verdict(summary['freedom_passed'])}"
+    )
+    (out_root / "gate_summary.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+    log.info(f"-> {out_root.as_posix()}/ cycle_stats.csv, merge_sweep.csv, g3_stats.csv,"
+             " freedom.csv, freedom_curve.csv, gate_summary.json")
     if failed:
-        log.error(f"실패 {len(failed)}장:")
-        for image_id, stage, msg in failed:
-            log.error(f"  {image_id} ({stage}) {msg}")
-    log.info(f"=== 끝: 성공 {len(images) - len(failed)} / 실패 {len(failed)}")
-    return 1 if failed else 0
+        log.error(f"실패 {len(failed)}건:")
+        for preset, image_id, stage, msg in failed:
+            log.error(f"  [{preset}] {image_id} ({stage}) {msg}")
+    n_runs = len(images) * len(presets)
+    log.info(f"=== 끝: 성공 {n_runs - len(failed)} / 실패 {len(failed)} (사진 × 프리셋)")
+    return 1 if failed or missing else 0
 
 
 if __name__ == "__main__":

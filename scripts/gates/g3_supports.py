@@ -35,6 +35,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from paper_theater.config import CFG
 from paper_theater.graph.from_relation import graph_from_labels
 from paper_theater.graph.supports import (
+    G3_TAUS,
     JUDGED_FRAME,
     MAX_VISIBILITY,
     MIN_ISOLATED,
@@ -43,7 +44,7 @@ from paper_theater.graph.supports import (
     support_stats,
 )
 
-JUDGED_TAUS = ("raw", "0.05")
+JUDGED_TAUS = G3_TAUS
 """docs/gates.md G3 — 두 그래프 모두 기준을 넘어야 통과."""
 
 

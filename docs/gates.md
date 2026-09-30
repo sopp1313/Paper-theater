@@ -36,6 +36,12 @@
 - 표본: **판정값은 `docs/dataset.md` 의 초기 주석 10장이다.** 수집 완료분 54장
   (`data/raw/SOURCES.csv`)은 참고값으로 따로 보고하고, 유형별 비율도 함께 적는다
   (54장은 사물 20 / 인물 14 / 풍경 10 / 실내 10 으로 쏠려 있다)
+- SAM 설정: **`default` 와 `week3` 두 프리셋 모두에서 기준을 넘어야 통과다.** 분할 설정을
+  무엇으로 고르느냐가 판정을 바꾸지 않게 하려는 것이다. `week3` 는 3주차 잠정 판정의
+  명령줄 값(pps 48 · pred_iou 0.80 · stability 0.88 · min_area 1000,
+  `config.PixelSpec.sam_preset_week3`)이고 `default` 는 config 기본값이다.
+  `python scripts/run_g1_batch.py --sample judged` (기본 `--sam-preset both`) 가 두 프리셋을
+  `data/out/<preset>/<id>/` 에 따로 돌리고 판정한다. 다른 조합은 참고값으로만 적힌다
 
 > **10장 표본은 1장 = 10 %p 이므로 판정은 잠정이며, 54장 참고값을 함께 보고한다.**
 
@@ -47,8 +53,9 @@
 | --- | --- |
 | 판정일 | |
 | 측정 표본 | 10장 (초기 주석 표본) |
-| 크기 3 이상 SCC 포함 이미지 수 | |
-| 비율 | |
+| 크기 3 이상 SCC 포함 이미지 수 — SAM default / week3 | |
+| 비율 — SAM default / week3 | |
+| 참고: 54장 비율 (유형별) — SAM default / week3 | |
 | 판정 | ☐ 통과 ☐ 미달 |
 | 커밋 | |
 
@@ -104,6 +111,12 @@
   둘 다 충족해야 통과
 - 그래프: **병합 전(τ 없음)과 τ = 0.05 둘 다 잰다. 두 그래프 모두 기준을 넘어야 통과다** (보수적).
   두 값을 모두 적는다
+- SAM 설정 (G1 과 같다): **`default` 와 `week3` 두 프리셋 모두에서 기준을 넘어야 통과다.** 분할 설정을
+  무엇으로 고르느냐가 판정을 바꾸지 않게 하려는 것이다. `week3` 는 3주차 잠정 판정의
+  명령줄 값(pps 48 · pred_iou 0.80 · stability 0.88 · min_area 1000,
+  `config.PixelSpec.sam_preset_week3`)이고 `default` 는 config 기본값이다.
+  `python scripts/run_g1_batch.py --sample judged` (기본 `--sam-preset both`) 가 두 프리셋을
+  `data/out/<preset>/<id>/` 에 따로 돌리고 판정한다. 다른 조합은 참고값으로만 적힌다
 - 간선 범위: **인접 간선(`type = "adj"`)만.** `deleted` 간선과 방향 미정 쌍은 넣지 않는다 (G1 과 같은 규칙)
 - 층(시트 대용): 위 간선으로 만든 그래프를 SCC 로 축약한 뒤의 최장경로 레벨
   (`graph/bounds.py` 의 `condensed_levels`). 0 층이 맨 앞. 3.2(시트 배정 정수계획)가
@@ -145,9 +158,34 @@
 | --- | --- |
 | 판정일 | |
 | 측정 표본 | |
-| 이미지당 고립 성분 평균 (F2) — raw / τ=0.05 | |
-| 직선 지지의 절단 가시성 (D_all 대비) — raw / τ=0.05 | |
+| 이미지당 고립 성분 평균 (F2) — raw / τ=0.05 × SAM default / week3 | |
+| 직선 지지의 절단 가시성 (D_all 대비) — raw / τ=0.05 × SAM default / week3 | |
 | 참고: 고립 성분 평균 F0 / F1, 가시성 D_occ 대비 | |
+| 판정 | ☐ 통과 ☐ 미달 |
+| 커밋 | |
+
+### Y3-1 — 시트 배치 자유도
+
+**판정 기준 확정 (2026-09-30)**
+
+- 측정값: K = 최소 시트 수에서 **freedom ≥ 2 인 정점의 비율**. freedom(v) = latest − earliest + 1
+  (`graph/bounds.py`). 표본 전체를 합산해 나눈다 (Σ freedom≥2 정점 / Σ 정점)
+- 기준: **20 % 이상이면 통과**
+- 그래프: 병합 전 그래프(τ 없음), **인접 간선(adj)만**
+- 순환 처리: **A — adj 그래프로 `greedy_assign(g, "adj")` 을 돌려 얻은 DAG**
+  (`GreedyAssignment.dag`, 버린 간선 제외). K 는 그 DAG 의 최소 시트 수다
+- SAM 설정: G1 과 같다 — default 와 week3 두 프리셋 모두 통과해야 통과
+- 참고값: 비인접 포함(all) 그래프를 SCC 로 축약한 값 (순환 처리 B, `bounds.condensed_freedom`)
+- 곡선(참고): K = 최소 시트 수 .. `CFG.max_sheets_by_thickness` (현재 17) 마다 평균 freedom 과
+  freedom = 1 정점 수 (`freedom_curve.csv`). 최소 시트 수가 17 보다 크면 곡선은 비고 판정값만 낸다
+- 계산: `graph/freedom_stats.py`, 배치는 `scripts/run_g1_batch.py` (`freedom.csv`)
+
+| 항목 | 값 |
+| --- | --- |
+| 판정일 | |
+| 측정 표본 | |
+| freedom ≥ 2 정점 비율 (A, adj) — SAM default / week3 | |
+| 참고: B (all, SCC 축약) | |
 | 판정 | ☐ 통과 ☐ 미달 |
 | 커밋 | |
 
