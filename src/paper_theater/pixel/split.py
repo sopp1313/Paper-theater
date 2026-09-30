@@ -147,6 +147,32 @@ def _compute_inscribed_radius_px(mask: np.ndarray) -> float:
     return float(distance_px.max())
 
 
+def _collect_neighbor_pairs(
+    depth_map: np.ndarray, mask: np.ndarray, node_index: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """마스크 안 4-이웃 쌍의 (앞 노드, 뒤 노드, 깊이 차) 를 가로·세로 순으로 모은다.
+
+    두 화소가 모두 마스크 안일 때만 쌍이 된다. 노드 번호가 -1 (마스크 밖)이면
+    ``nodes[-1]`` 곧 **마지막 노드**로 조용히 연결되므로, 여기서 막는다.
+    """
+    first_parts, second_parts, step_parts = [], [], []
+    for first_view, second_view in _NEIGHBOR_VIEWS:
+        is_pair = mask[first_view] & mask[second_view]
+        if not is_pair.any():
+            continue
+        first_parts.append(node_index[first_view][is_pair])
+        second_parts.append(node_index[second_view][is_pair])
+        step_parts.append(depth_map[first_view][is_pair] - depth_map[second_view][is_pair])
+    if not first_parts:
+        empty = np.zeros(0, np.int64)
+        return empty, empty, np.zeros(0, np.float64)
+    first_nodes = np.concatenate(first_parts)
+    second_nodes = np.concatenate(second_parts)
+    if (first_nodes < 0).any() or (second_nodes < 0).any():
+        raise AssertionError("마스크 밖 화소(-1)가 노드로 들어왔다")
+    return first_nodes, second_nodes, np.concatenate(step_parts).astype(np.float64)
+
+
 def split_region(
     depth_map: np.ndarray,
     mask: np.ndarray,
@@ -202,30 +228,17 @@ def split_region(
     for index in range(len(nodes)):
         graph.add_tedge(nodes[index], float(far_costs[index]), float(near_costs[index]))
 
-    # 평활항 — 깊이가 급히 바뀌는 자리는 용량이 작다 = 거기서 잘린다
-    neighbor_diffs = []
-    for first_view, second_view in _NEIGHBOR_VIEWS:
-        is_pair = mask[first_view] & mask[second_view]
-        if is_pair.any():
-            neighbor_diffs.append(
-                np.abs(depth_map[first_view][is_pair] - depth_map[second_view][is_pair])
-            )
-    if not neighbor_diffs:
+    # 평활항 — 깊이가 급히 바뀌는 자리는 용량이 작다 = 거기서 잘린다.
+    # 4-이웃 쌍을 한 번만 모아 σ 계산과 간선 추가에 같이 쓴다.
+    first_nodes, second_nodes, depth_steps = _collect_neighbor_pairs(depth_map, mask, node_index)
+    if depth_steps.size == 0:
         return None
-    sigma = float(np.concatenate(neighbor_diffs).std()) or 1e-6
-
-    for first_view, second_view in _NEIGHBOR_VIEWS:
-        is_pair = mask[first_view] & mask[second_view]
-        if not is_pair.any():
-            continue
-        first_nodes = node_index[first_view][is_pair]
-        second_nodes = node_index[second_view][is_pair]
-        depth_steps = depth_map[first_view][is_pair] - depth_map[second_view][is_pair]
-        capacities = smooth_weight * np.exp(-(depth_steps**2) / (2 * sigma**2))
-        for u, v, capacity in zip(
-            first_nodes.tolist(), second_nodes.tolist(), capacities.tolist(), strict=True
-        ):
-            graph.add_edge(nodes[u], nodes[v], capacity, capacity)
+    sigma = float(np.abs(depth_steps).std()) or 1e-6
+    capacities = smooth_weight * np.exp(-(depth_steps**2) / (2 * sigma**2))
+    for u, v, capacity in zip(
+        first_nodes.tolist(), second_nodes.tolist(), capacities.tolist(), strict=True
+    ):
+        graph.add_edge(nodes[u], nodes[v], capacity, capacity)
 
     graph.maxflow()
     is_far = graph.get_grid_segments(nodes)  # False = source 쪽 = 가까운 쪽

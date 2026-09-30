@@ -317,3 +317,27 @@ def test_small_minority_region_is_split():
     assert got is not None
     near, _far = got
     assert int(near.sum()) == 3 * H
+
+
+def test_neighbor_pairs_are_collected_once_inside_the_mask():
+    """4-이웃 쌍은 두 화소가 모두 마스크 안일 때만 모인다. 가로 쌍 다음 세로 쌍."""
+    mask = np.zeros((3, 3), bool)
+    mask[0, :2] = True
+    mask[1, 0] = True
+    node_index = np.full(mask.shape, -1, np.int64)
+    node_index[mask] = np.arange(int(mask.sum()))
+    depth_map = np.arange(9, dtype=np.float64).reshape(3, 3)
+    first_nodes, second_nodes, depth_steps = split_mod._collect_neighbor_pairs(
+        depth_map, mask, node_index
+    )
+    assert first_nodes.tolist() == [0, 0]  # (0,0)-(0,1) 가로, (0,0)-(1,0) 세로
+    assert second_nodes.tolist() == [1, 2]
+    assert depth_steps.tolist() == [-1.0, -3.0]
+
+
+def test_neighbor_pairs_refuse_pixels_outside_the_mask():
+    """노드 번호 -1 은 nodes[-1] (마지막 노드)로 조용히 이어진다. 그 전에 멈춘다."""
+    mask = np.ones((2, 2), bool)
+    node_index = np.array([[0, 1], [2, -1]], np.int64)  # 마스크 안인데 번호가 없다
+    with pytest.raises(AssertionError):
+        split_mod._collect_neighbor_pairs(np.zeros((2, 2)), mask, node_index)
