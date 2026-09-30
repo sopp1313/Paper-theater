@@ -6,9 +6,11 @@
     python scripts/run_relation.py ... --no-nonadjacent
 
 입력: 폴더의 labels.npy, 그리고 깊이 (그 폴더 또는 상위 폴더의 depth.npz).
-      ``--boundary`` 는 **예은 Y1-12 가 만든 경계 화소 파일**이다. 키 "{a}-{b}",
-      값 int32 [N,2] (row, col). ``--lengths`` 로 예은 쪽 shared_boundary_px JSON 을
-      주면 그 값을 쓰고, 없으면 라벨맵에서 같은 정의로 센다.
+      ``--boundary`` 는 **예은 Y1-12 가 만든 경계 화소 파일**이다. 두 형식을
+      받는다 — CSR(``pairs``/``bnd_ptr``/``bnd_yx``/``bnd_side``/``boundary_len``)
+      과 쌍별 키(``"{a}-{b}"`` → int32 [N,2]). CSR 이면 경계 길이도 파일에서
+      읽는다. ``--lengths`` 로 JSON 을 주면 그것이 우선이고, 둘 다 없으면
+      라벨맵에서 같은 정의로 센다.
 산출: 폴더의 ``relation.json`` — 예은이 받아 직렬화한다.
 """
 
@@ -39,7 +41,14 @@ def main() -> int:
     import numpy as np
 
     from paper_theater.config import CFG
-    from paper_theater.pixel.relation import adjacent_edges, load_boundary, nonadjacent_edges
+    from paper_theater.pixel.relation import (
+        BoundaryLengthsMissing,
+        adjacent_edges,
+        boundary_lengths,
+        load_boundary,
+        load_boundary_lengths,
+        nonadjacent_edges,
+    )
 
     folder = CFG.data_out_dir / args.folder
     labels = np.load(folder / "labels.npy")
@@ -50,13 +59,51 @@ def main() -> int:
         raise SystemExit("depth.npz 를 찾지 못했다. run_depth.py 를 먼저 돌릴 것.")
     depth = np.load(dep_p)["depth"]
     boundary = load_boundary(args.boundary)
-    lengths = json.loads(Path(args.lengths).read_text(encoding="utf-8")) if args.lengths else None
+    # 라벨맵에서 센 경계 길이. 아래 두 검사(값 대조, 쌍 대조)가 같은 값을 쓴다.
+    label_lengths = boundary_lengths(labels)
+    if args.lengths:
+        lengths = json.loads(Path(args.lengths).read_text(encoding="utf-8"))
+    else:
+        # CSR 형식은 boundary_len 을 들고 있다. 있으면 그걸 쓴다 —
+        # 그래프 쪽과 경계 길이가 갈리지 않게 하는 것이 목적이다 (L2-11 이 이 값을 쓴다).
+        #
+        # 없을 때만 라벨맵에서 센다. 모양이 틀린 boundary_len 은 ValueError 로
+        # 그대로 올라가 여기서 멈춘다 — 깨진 파일을 "없는 파일" 로 삼키면
+        # relation.json 이 조용히 다른 값으로 만들어진다.
+        try:
+            lengths = load_boundary_lengths(args.boundary)
+        except BoundaryLengthsMissing:
+            lengths = None
+        else:
+            # 형식이 맞다고 같은 라벨맵에서 나온 값이라는 보장은 없다. 옛 산출물을
+            # 그대로 두고 라벨맵만 다시 만든 경우가 그렇다. 멈추지는 않는다 —
+            # 어느 쪽이 맞는지는 사람이 정한다. 다만 조용히 넘어가지는 않는다.
+            # 쌍이 다 있는지는 아래에서 따로 본다. 여기서는 **값**만 견준다.
+            mismatched = [key for key, value in lengths.items() if label_lengths.get(key) != value]
+            if mismatched:
+                print(
+                    f"경고: boundary_len 이 라벨맵에서 센 값과 다른 쌍 "
+                    f"{len(mismatched)}/{len(lengths)}개. 예: {mismatched[:5]} — "
+                    f"같은 라벨맵으로 만든 파일인지 확인할 것",
+                    file=sys.stderr,
+                )
 
     n = int(labels.max()) + 1
     bad = [k for k in boundary if max(int(x) for x in k.split("-")) >= n]
     if bad:
         raise SystemExit(
             f"경계 파일에 라벨맵에 없는 id 가 있다: {bad[:5]}… 같은 라벨맵으로 만든 파일인지 확인할 것"
+        )
+
+    # 쌍이 빠짐없이 들어 있는지 본다. adjacent_edges 는 **경계 파일에 있는 쌍만**
+    # 훑으므로, 빠진 쌍은 relation.json 에서 간선 자체가 사라진다. 없는 간선은
+    # 아무 데도 기록되지 않아 뒤에서 알아챌 방법이 없다. 그래서 여기서 멈춘다.
+    missing = sorted(set(label_lengths) - set(boundary))
+    extra = sorted(set(boundary) - set(label_lengths))
+    if missing or extra:
+        raise SystemExit(
+            f"경계 파일의 쌍이 라벨맵과 다르다 — 빠진 쌍 {len(missing)}개 {missing[:5]}, "
+            f"없는 쌍 {len(extra)}개 {extra[:5]}. 같은 라벨맵으로 만든 파일인지 확인할 것"
         )
 
     adj = adjacent_edges(labels, depth, boundary, lengths=lengths)

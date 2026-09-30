@@ -41,30 +41,220 @@ from paper_theater.config import CFG
 from paper_theater.pixel.segment import _adjacency_counts
 
 __all__ = [
+    "BoundaryLengthsMissing",
     "adjacent_edges",
     "boundary_lengths",
     "confidence",
     "direction_from_medians",
     "load_boundary",
+    "load_boundary_lengths",
+    "load_boundary_sides",
     "nonadjacent_edges",
 ]
 
 
+class BoundaryLengthsMissing(ValueError):
+    """파일에 ``boundary_len`` 이 **없다.** 깨진 것과 다르다.
+
+    쌍별 키 형식이거나 CSR 인데 키가 없는 경우다. 부르는 쪽은 이때만 라벨맵에서
+    다시 세도 된다. 모양이 틀린 ``boundary_len`` 은 그냥 ``ValueError`` 로
+    올라가서 멈춰야 한다 — 잘못된 파일을 "없는 파일" 로 삼키면 relation.json 이
+    조용히 다른 값으로 만들어진다.
+    """
+
+
+def _open_boundary(path):
+    """boundary.npz 를 열고 형식을 판별한다. (archive, is_csr)
+
+    두 형식을 받는다.
+
+    **CSR** (Y1-12 현행) — 키 ``pairs`` ``bnd_ptr`` ``bnd_yx`` ``bnd_side``
+    ``boundary_len`` ``labels`` ``meta``. 쌍이 수백 개가 되면 키가 수백 개인
+    dict 보다 빠르고, ``bnd_side`` 가 a 쪽·b 쪽을 구분해 준다.
+
+    **쌍별 키** (초기 형식) — 키 ``"{a}-{b}"`` (a<b), 값 int32 [N,2].
+    ``tests/fixtures/toy_boundary.npz`` 가 이 형식이라 계속 읽을 수 있어야 한다.
+    """
+    archive = np.load(path, allow_pickle=False)
+    return archive, "bnd_ptr" in archive.files
+
+
+def _check_side_owners(archive, pairs, bnd_ptr, bnd_yx, bnd_side) -> None:
+    """``labels`` 가 들어 있으면 경계 화소가 정말 그 쪽 영역 것인지 본다.
+
+    스펙상 ``bnd_side == 0`` 인 화소는 쌍의 a, ``1`` 인 화소는 b 소속이다. 값이
+    0/1 인지만 보면 a 쪽이라 적혔는데 실제 라벨은 c 인 파일도 통과한다.
+    ``bnd_side`` 가 없으면 적어도 a 나 b 중 하나여야 한다.
+    """
+    if "labels" not in archive.files or len(bnd_yx) == 0:
+        return
+    label_map = archive["labels"]
+    if label_map.ndim != 2:
+        raise ValueError(f"labels 는 2차원이어야 한다: {label_map.shape}")
+    height, width = label_map.shape
+    rows, cols = bnd_yx[:, 0].astype(np.int64), bnd_yx[:, 1].astype(np.int64)
+    if rows.min() < 0 or cols.min() < 0 or rows.max() >= height or cols.max() >= width:
+        raise ValueError(f"bnd_yx 가 labels 의 범위({height}×{width}) 밖을 가리킨다")
+    pair_index = np.repeat(np.arange(len(pairs)), np.diff(bnd_ptr))
+    actual = label_map[rows, cols].astype(np.int64)
+    a_ids = pairs[pair_index, 0].astype(np.int64)
+    b_ids = pairs[pair_index, 1].astype(np.int64)
+    if bnd_side is not None:
+        expected = np.where(bnd_side == 0, a_ids, b_ids)
+        wrong = np.flatnonzero(actual != expected)
+        what = "bnd_side 가 가리키는 영역"
+    else:
+        wrong = np.flatnonzero((actual != a_ids) & (actual != b_ids))
+        what = "그 쌍의 두 영역"
+    if wrong.size:
+        examples = [
+            f"{int(a_ids[i])}-{int(b_ids[i])} ({int(rows[i])},{int(cols[i])})={int(actual[i])}"
+            for i in wrong[:5]
+        ]
+        raise ValueError(f"경계 화소 {wrong.size}개가 labels 에서 {what} 소속이 아니다: {examples}")
+
+
+def _load_csr_arrays(archive):
+    """CSR 계약을 검사하고 (pairs, bnd_ptr, bnd_yx, bnd_side) 를 돌려준다."""
+    for key in ("pairs", "bnd_ptr", "bnd_yx"):
+        if key not in archive.files:
+            raise ValueError(f"CSR boundary.npz 에 '{key}' 가 없다")
+    pairs, bnd_ptr, bnd_yx = archive["pairs"], archive["bnd_ptr"], archive["bnd_yx"]
+    if pairs.ndim != 2 or pairs.shape[1] != 2:
+        raise ValueError(f"pairs 의 모양이 [E,2] 가 아니다: {pairs.shape}")
+    if not np.issubdtype(pairs.dtype, np.integer):
+        raise ValueError(f"pairs 는 정수여야 한다: {pairs.dtype}")
+    if pairs.size and not bool((pairs[:, 0] < pairs[:, 1]).all()):
+        raise ValueError("pairs 는 a < b 여야 한다")
+    if pairs.size and int(pairs.min()) < 0:
+        raise ValueError("라벨은 음수일 수 없다")
+    # a < b 만으로는 같은 쌍이 두 줄 들어오는 것을 막지 못한다. load_boundary 는
+    # 쌍을 dict 키로 쓰므로 뒤 줄이 앞 줄의 경계 화소를 조용히 덮어쓴다.
+    if pairs.size and len(np.unique(pairs, axis=0)) != len(pairs):
+        raise ValueError("pairs 에 같은 쌍이 두 번 들어 있다")
+    if not np.issubdtype(bnd_ptr.dtype, np.integer):
+        raise ValueError(f"bnd_ptr 은 정수여야 한다: {bnd_ptr.dtype}")
+    if bnd_ptr.shape != (len(pairs) + 1,):
+        raise ValueError(f"bnd_ptr 의 길이가 E+1 이 아니다: {bnd_ptr.shape}")
+    # 부호 없는 dtype 이면 np.diff 의 음수가 큰 양수로 감싸 돌아 [0,2,1,3] 이
+    # 통과한다. 뺄셈 없이 이웃끼리 직접 비교한다.
+    bnd_ptr = bnd_ptr.astype(np.int64)
+    if int(bnd_ptr[0]) != 0 or int(bnd_ptr[-1]) != len(bnd_yx):
+        raise ValueError("bnd_ptr 의 처음은 0, 끝은 bnd_yx 의 길이여야 한다")
+    if len(bnd_ptr) > 1 and not bool((bnd_ptr[1:] >= bnd_ptr[:-1]).all()):
+        raise ValueError("bnd_ptr 은 감소하면 안 된다")
+    if bnd_yx.ndim != 2 or bnd_yx.shape[1] != 2:
+        raise ValueError(f"bnd_yx 의 모양이 [N,2] 가 아니다: {bnd_yx.shape}")
+    # 좌표는 정수여야 한다. 실수가 오면 아래에서 int 로 잘려 다른 화소를 가리키고,
+    # labels 가 없는 파일에서는 그 어긋남을 잡을 검사가 없다.
+    if not np.issubdtype(bnd_yx.dtype, np.integer):
+        raise ValueError(f"bnd_yx 는 정수여야 한다: {bnd_yx.dtype}")
+    bnd_side = archive["bnd_side"] if "bnd_side" in archive.files else None
+    if bnd_side is not None:
+        if bnd_side.shape != (len(bnd_yx),):
+            raise ValueError(f"bnd_side 의 길이가 bnd_yx 와 다르다: {bnd_side.shape}")
+        if not np.issubdtype(bnd_side.dtype, np.integer):
+            raise ValueError(f"bnd_side 는 정수여야 한다: {bnd_side.dtype}")
+        # load_boundary_sides 는 0 과 1 만 골라낸다. 다른 값이 있으면 그 화소는
+        # 양쪽 어디에도 안 들어가고 조용히 사라진다.
+        if bnd_side.size and not bool(np.isin(bnd_side, (0, 1)).all()):
+            raise ValueError("bnd_side 는 0(a 쪽) 아니면 1(b 쪽) 이어야 한다")
+    _check_side_owners(archive, pairs, bnd_ptr, bnd_yx, bnd_side)
+    return pairs, bnd_ptr, bnd_yx, bnd_side
+
+
 def load_boundary(path) -> dict[str, np.ndarray]:
-    """예은 쪽 boundary.npz 를 읽고 계약을 검사한다."""
-    z = np.load(path)
-    out = {}
-    for k in z.files:
-        a, b = (int(x) for x in k.split("-"))
-        if a >= b:
-            raise ValueError(f"경계 키는 a < b 여야 한다: '{k}'")
-        arr = z[k]
-        if arr.dtype != np.int32:
-            raise ValueError(f"'{k}' 의 dtype 이 int32 가 아니다: {arr.dtype}")
-        if arr.ndim != 2 or arr.shape[1] != 2:
-            raise ValueError(f"'{k}' 의 모양이 [N,2] 가 아니다: {arr.shape}")
-        out[k] = arr.astype(np.int64)
-    return out
+    """boundary.npz 를 읽어 쌍별 경계 화소를 돌려준다.
+
+    키 ``"{a}-{b}"`` (a<b), 값 int64 [N,2] (row, col). a 쪽과 b 쪽을 합친
+    **고유 화소**다. 두 형식을 모두 읽는다 (:func:`_open_boundary`).
+
+    라벨 0 도 영역이다. 우리 라벨맵에는 배경 라벨이 없다 (L1-6 출력 계약).
+    """
+    archive, is_csr = _open_boundary(path)
+    boundary: dict[str, np.ndarray] = {}
+    if not is_csr:
+        for key in archive.files:
+            a_id, b_id = (int(part) for part in key.split("-"))
+            if a_id >= b_id:
+                raise ValueError(f"경계 키는 a < b 여야 한다: '{key}'")
+            pixels = archive[key]
+            if pixels.dtype != np.int32:
+                raise ValueError(f"'{key}' 의 dtype 이 int32 가 아니다: {pixels.dtype}")
+            if pixels.ndim != 2 or pixels.shape[1] != 2:
+                raise ValueError(f"'{key}' 의 모양이 [N,2] 가 아니다: {pixels.shape}")
+            boundary[key] = pixels.astype(np.int64)
+        return boundary
+
+    pairs, bnd_ptr, bnd_yx, _ = _load_csr_arrays(archive)
+    for index, (a_id, b_id) in enumerate(pairs):
+        segment = bnd_yx[int(bnd_ptr[index]) : int(bnd_ptr[index + 1])]
+        boundary[f"{int(a_id)}-{int(b_id)}"] = np.unique(segment, axis=0).astype(np.int64)
+    return boundary
+
+
+def load_boundary_sides(path) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """쌍별 (a 쪽 화소, b 쪽 화소). CSR 형식에만 있다.
+
+    ``band.find_boundary_side_pixels`` 와 같은 값이다. 파일이 들고 있으면 다시
+    계산하지 않는다.
+    """
+    archive, is_csr = _open_boundary(path)
+    if not is_csr:
+        raise ValueError("쌍별 키 형식에는 side 정보가 없다. CSR 형식을 쓸 것")
+    pairs, bnd_ptr, bnd_yx, bnd_side = _load_csr_arrays(archive)
+    if bnd_side is None:
+        raise ValueError("bnd_side 가 없다")
+    sides: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for index, (a_id, b_id) in enumerate(pairs):
+        start, stop = int(bnd_ptr[index]), int(bnd_ptr[index + 1])
+        segment, segment_side = bnd_yx[start:stop], bnd_side[start:stop]
+        sides[f"{int(a_id)}-{int(b_id)}"] = (
+            np.unique(segment[segment_side == 0], axis=0).astype(np.int64),
+            np.unique(segment[segment_side == 1], axis=0).astype(np.int64),
+        )
+    return sides
+
+
+def load_boundary_lengths(path) -> dict[str, int]:
+    """쌍별 공유 경계 길이. CSR 형식의 ``boundary_len`` 을 그대로 읽는다.
+
+    이 값은 **4-인접 화소 쌍의 개수**다. ``boundary_lengths(labels)`` 와 같은
+    정의라 둘 중 아무거나 써도 된다 (tests/fixtures/README.md "두 숫자가 다르다").
+    """
+    archive, is_csr = _open_boundary(path)
+    if not is_csr or "boundary_len" not in archive.files:
+        raise BoundaryLengthsMissing("boundary_len 이 없다. CSR 형식을 쓸 것")
+    pairs, *_ = _load_csr_arrays(archive)
+    boundary_len = archive["boundary_len"]
+    if boundary_len.shape != (len(pairs),):
+        raise ValueError(f"boundary_len 의 길이가 pairs 와 다르다: {boundary_len.shape}")
+    keys = [f"{int(a_id)}-{int(b_id)}" for a_id, b_id in pairs]
+    if np.issubdtype(boundary_len.dtype, np.integer):
+        # 정수 dtype 은 float 을 거치지 않는다. 2**53 을 넘는 값은 float64 로
+        # 바꾸는 순간 옆 정수로 바뀌고, 그러면 아래 소수 검사도 통과해 버린다.
+        values = [int(value) for value in boundary_len.tolist()]
+    else:
+        # 소수가 들어오면 **반올림하지 않고 거부한다.** 이 값은 개수다. 3.7 이
+        # 왔다는 것은 만든 쪽이 다른 정의(예: 실수 길이)로 잰 것이고, 4 로
+        # 반올림해 받으면 그 어긋남이 조용히 묻힌다.
+        floats = [float(value) for value in boundary_len.tolist()]
+        fractional = {
+            key: value for key, value in zip(keys, floats, strict=True) if value != int(value)
+        }
+        if fractional:
+            raise ValueError(
+                f"boundary_len 은 4-인접 화소 쌍의 **개수**다. 소수가 있다: "
+                f"{dict(list(fractional.items())[:5])}"
+            )
+        values = [int(value) for value in floats]
+    lengths = dict(zip(keys, values, strict=True))
+    # 인접 쌍이 파일에 있다는 것은 경계 화소가 있다는 뜻이다. 길이가 0 이하일 수
+    # 없다. 음수가 그대로 나가면 confidence 가 문서화된 0..1 밖으로 나간다.
+    non_positive = {key: value for key, value in lengths.items() if value <= 0}
+    if non_positive:
+        raise ValueError(f"boundary_len 은 양수여야 한다: {dict(list(non_positive.items())[:5])}")
+    return lengths
 
 
 def boundary_lengths(labels: np.ndarray) -> dict[str, int]:
