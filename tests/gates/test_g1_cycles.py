@@ -228,3 +228,19 @@ def test_render_needs_exactly_one_image(argv, monkeypatch, capsys):
         g1.main()
     assert caught.value.code == 2
     assert "--render" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--all", "--boundary", "b.npz"],
+        ["p001", "p002", "--boundary", "b.npz"],
+    ],
+)
+def test_boundary_file_needs_exactly_one_image(argv, monkeypatch, capsys):
+    """boundary.npz 하나를 여러 장에 쓰면 엉뚱한 간선이 붙는다. 인자 오류로 멈춘다."""
+    monkeypatch.setattr("sys.argv", ["g1_cycles.py", *argv])
+    with pytest.raises(SystemExit) as caught:
+        g1.main()
+    assert caught.value.code == 2
+    assert "--boundary" in capsys.readouterr().err

@@ -268,6 +268,10 @@ def main() -> int:
     # 없어 아무것도 안 그리고 넘어가던 것을 여기서 막는다.
     if args.render and (args.all or len(args.images) != 1):
         parser.error("--render 는 사진 하나를 지정할 때만 쓸 수 있다 (--all 과 같이 못 쓴다)")
+    # --boundary 파일 하나는 라벨맵 하나에 속한다. 여러 장에 같은 파일을 쓰면 다른
+    # 라벨맵에 엉뚱한 간선이 붙거나 좌표가 어긋난다.
+    if args.boundary and (args.all or len(args.images) != 1):
+        parser.error("--boundary 는 사진 하나를 지정할 때만 쓸 수 있다 (--all 과 같이 못 쓴다)")
 
     import numpy as np
 
@@ -290,6 +294,9 @@ def main() -> int:
             conditions.append(f"영역 면적 <= {args.max_area_pct} %")
         print("필터: " + ", ".join(conditions) + "\n")
 
+    # 파일은 한 번만 읽는다 (위에서 사진이 하나인 것을 확인했다)
+    given_boundary = load_boundary(args.boundary) if args.boundary else None
+
     rows, skipped = [], []
     for image_id in image_ids:
         labels_path = _find_labels_dir(out_dir, image_id, args.tau) / "labels.npy"
@@ -299,8 +306,8 @@ def main() -> int:
             continue
         label_map = np.load(labels_path)
         depth_map = np.load(depth_path)["depth"]
-        if args.boundary:
-            boundary = load_boundary(args.boundary)
+        if given_boundary is not None:
+            boundary = given_boundary
         else:
             boundary = _build_boundary_from_labels(label_map)
         row = compute_cycle_stats(
