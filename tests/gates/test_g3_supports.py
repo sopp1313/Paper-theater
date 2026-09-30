@@ -206,3 +206,31 @@ def test_criteria_are_the_ones_in_gates_md():
     """기준은 docs/gates.md 에 고정돼 있다. 코드가 마음대로 바꾸면 안 된다."""
     assert g3.MIN_ISOLATED == 3.0
     assert g3.MAX_VISIBILITY == 0.05
+
+
+def _row(support_len_px: float, occlusion_len_px: float, adjacent_len_px: float) -> dict:
+    return {
+        "support_len_px": support_len_px,
+        "occlusion_len_px": occlusion_len_px,
+        "adjacent_len_px": adjacent_len_px,
+    }
+
+
+def test_overall_visibility_is_none_when_no_occlusion_boundary():
+    """여러 장을 합쳐도 가림 경계가 0 이면 0.0 이 아니라 None 이다.
+
+    한 장짜리 값과 같은 규칙이다. 0.0 으로 적으면 "재 보니 0" 과 "잴 수 없음" 이
+    JSON 에서 구분되지 않는다.
+    """
+    visibility, visibility_all = g3.compute_overall_visibility([_row(10.0, 0, 0)])
+    assert visibility is None
+    assert visibility_all is None
+
+
+def test_overall_visibility_sums_before_dividing():
+    """장마다 나눈 뒤 평균하지 않고, 길이를 모두 더한 뒤 나눈다."""
+    visibility, visibility_all = g3.compute_overall_visibility(
+        [_row(10.0, 100, 200), _row(30.0, 300, 400)]
+    )
+    assert visibility == pytest.approx(40 / 400)
+    assert visibility_all == pytest.approx(40 / 600)

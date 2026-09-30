@@ -272,6 +272,24 @@ def compute_support_stats(
     }
 
 
+def compute_overall_visibility(rows: list[dict]) -> tuple[float | None, float | None]:
+    """여러 장을 합친 절단 가시성 (가림 경계 기준, 전체 인접 경계 기준).
+
+    분모가 0 이면 **None** 이다. 한 장짜리 :func:`compute_support_stats` 와 같은
+    규칙이다 — "재 보니 0" 과 "잴 수 없음" 은 다르다.
+    """
+    support_len_px = sum(row["support_len_px"] for row in rows)
+    occlusion_len_px = sum(row["occlusion_len_px"] for row in rows)
+    adjacent_len_px = sum(row["adjacent_len_px"] for row in rows)
+    visibility = support_len_px / occlusion_len_px if occlusion_len_px else None
+    visibility_all = support_len_px / adjacent_len_px if adjacent_len_px else None
+    return visibility, visibility_all
+
+
+def _format_pct(value: float | None) -> str:
+    return "—" if value is None else f"{value * 100:6.2f}%"
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -333,7 +351,7 @@ def main() -> int:
         row = compute_support_stats(label_map, depth_map, _build_boundary_dict(label_map))
         row["image_id"] = image_id
         rows.append(row)
-        visibility_text = "—" if row["visibility"] is None else f"{row['visibility'] * 100:6.2f}%"
+        visibility_text = _format_pct(row["visibility"])
         print(
             f"{image_id:26s} {row['num_regions']:5d} {row['num_unanchored']:6d} "
             f"{row['num_layers']:4d} {row['num_pieces']:5d} {row['num_isolated']:5d} "
@@ -367,11 +385,7 @@ def main() -> int:
 
     num_images = len(rows)
     mean_isolated = sum(row["num_isolated"] for row in rows) / num_images
-    support_len_px = sum(row["support_len_px"] for row in rows)
-    occlusion_len_px = sum(row["occlusion_len_px"] for row in rows)
-    adjacent_len_px = sum(row["adjacent_len_px"] for row in rows)
-    visibility = support_len_px / occlusion_len_px if occlusion_len_px else 0.0
-    visibility_all = support_len_px / adjacent_len_px if adjacent_len_px else 0.0
+    visibility, visibility_all = compute_overall_visibility(rows)
 
     print()
     print(f"표본 {num_images}장 · τ={args.tau}")
@@ -380,17 +394,23 @@ def main() -> int:
         end="",
     )
     print("충족" if mean_isolated >= MIN_ISOLATED else "미달")
-    print(
-        f"  절단 가시성 (가림 경계)   {visibility * 100:6.2f}%  "
-        f"기준 {MAX_VISIBILITY * 100:.0f}% 초과 → ",
-        end="",
-    )
-    print("충족" if visibility > MAX_VISIBILITY else "미달")
-    print(f"  (참고) 전체 인접 경계 기준 {visibility_all * 100:6.2f}%")
+    is_visibility_ok = visibility is not None and visibility > MAX_VISIBILITY
+    if visibility is None:
+        # 판정할 수 없다. 기준을 "넘지 못한" 것으로 세지만 이유를 같이 남긴다.
+        print(
+            f"  절단 가시성 (가림 경계)        —   기준 {MAX_VISIBILITY * 100:.0f}% 초과 → "
+            "판정 불가 (방향이 정해진 가림 경계가 0 이다. 미달로 센다)"
+        )
+    else:
+        print(
+            f"  절단 가시성 (가림 경계)   {_format_pct(visibility)}  "
+            f"기준 {MAX_VISIBILITY * 100:.0f}% 초과 → " + ("충족" if is_visibility_ok else "미달")
+        )
+    print(f"  (참고) 전체 인접 경계 기준 {_format_pct(visibility_all)}")
     mean_unanchored = sum(row["num_unanchored"] for row in rows) / num_images
     print(f"  (참고) 이미지당 무관계 영역 {mean_unanchored:6.2f}  ← 전부 0 층에 몰린다")
     print()
-    is_pass = mean_isolated >= MIN_ISOLATED and visibility > MAX_VISIBILITY
+    is_pass = mean_isolated >= MIN_ISOLATED and is_visibility_ok
 
     # 요청한 사진 중 일부가 빠졌는데 판정을 내면, 기록된 표본과 실제로 잰
     # 표본이 어긋난다. 게이트 판정은 표본이 곧 근거다. 그래서 막는다.
@@ -431,6 +451,10 @@ def main() -> int:
                 "mean_isolated": mean_isolated,
                 "visibility": visibility,
                 "visibility_all": visibility_all,
+                # None 인 이유를 남긴다. 읽는 쪽이 0 과 헷갈리지 않게.
+                "visibility_note": (
+                    "방향이 정해진 가림 경계가 0 이라 낼 수 없다" if visibility is None else None
+                ),
                 "criteria": criteria,
                 "verdict": verdict,
                 "images": rows,
