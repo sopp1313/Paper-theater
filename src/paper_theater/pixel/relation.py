@@ -145,6 +145,10 @@ def _load_csr_arrays(archive):
         raise ValueError("bnd_ptr 은 감소하면 안 된다")
     if bnd_yx.ndim != 2 or bnd_yx.shape[1] != 2:
         raise ValueError(f"bnd_yx 의 모양이 [N,2] 가 아니다: {bnd_yx.shape}")
+    # 좌표는 정수여야 한다. 실수가 오면 아래에서 int 로 잘려 다른 화소를 가리키고,
+    # labels 가 없는 파일에서는 그 어긋남을 잡을 검사가 없다.
+    if not np.issubdtype(bnd_yx.dtype, np.integer):
+        raise ValueError(f"bnd_yx 는 정수여야 한다: {bnd_yx.dtype}")
     bnd_side = archive["bnd_side"] if "bnd_side" in archive.files else None
     if bnd_side is not None:
         if bnd_side.shape != (len(bnd_yx),):

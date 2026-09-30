@@ -432,6 +432,21 @@ def test_csr_rejects_fractional_boundary_len(tmp_path):
         load_boundary_lengths(bad)
 
 
+@pytest.mark.parametrize("loader", [load_boundary, load_boundary_sides])
+def test_csr_rejects_non_integer_coordinates(tmp_path, loader):
+    """bnd_yx 가 실수면 거부한다. 잘려서 다른 화소를 가리키는 것을 막는다."""
+    npz_path = tmp_path / "b.npz"
+    np.savez_compressed(
+        npz_path,
+        pairs=np.array([[0, 1]], np.int32),
+        bnd_ptr=np.array([0, 2], np.int64),
+        bnd_yx=np.array([[0.0, 0.0], [0.0, 1.7]], np.float32),
+        bnd_side=np.array([0, 1], np.int8),
+    )
+    with pytest.raises(ValueError, match="정수"):
+        loader(npz_path)
+
+
 def test_csr_integer_boundary_len_is_not_rounded_through_float(tmp_path):
     """정수 dtype 의 경계 길이는 float 을 거치지 않고 그대로 받는다.
 
