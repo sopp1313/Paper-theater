@@ -174,6 +174,18 @@ def test_v11_validation_rejects(mutate):
         schema.validate(bad)
 
 
+@pytest.mark.parametrize("u, v", [(6, 7), (7, 6)])
+def test_undecided_with_deleted_edge_rejected_on_read(u, v):
+    # (6, 7) 은 cyclic_graph 에서 미정 쌍이다. 같은 쌍에 지운 간선을 넣은 파일
+    data = schema.to_dict(cyclic_graph())
+    data["edges"].append(
+        {"u": u, "v": v, "w": 0.1, "type": "adj", "boundary_len": 33, "deleted": True}
+    )
+    schema.validate(data)  # 스키마로는 잡히지 않고 RegionGraph 가 거부한다
+    with pytest.raises(ValueError, match="deleted"):
+        schema.from_dict(data)
+
+
 def test_unknown_version_rejected():
     data = schema.to_dict(cyclic_graph())
     data["schema_version"] = "2.0"

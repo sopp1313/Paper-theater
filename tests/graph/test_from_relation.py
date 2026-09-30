@@ -58,6 +58,21 @@ def test_zero_goes_to_undecided():
     assert g.nx.number_of_edges() == 0
 
 
+def test_zero_with_a_greater_than_b_is_normalized():
+    g = build([rel(2, 0, 0, conf=0.1, ma=0.3, mb=0.3, length=5)])
+    assert g.undecided == [Undecided(0, 2, "adj", 5, 0.1)]
+
+
+@pytest.mark.parametrize(
+    "direction, ma, mb, expected",
+    [(1, 0.2, 0.6, (2, 0)), (-1, 0.6, 0.2, (0, 2))],
+)
+def test_plus_minus_one_with_a_greater_than_b_keeps_input_order(direction, ma, mb, expected):
+    # a=2, b=0 그대로 해석한다: +1 이면 2 가 앞, -1 이면 0 이 앞
+    g = build([rel(2, 0, direction, ma=ma, mb=mb)])
+    assert [(e.u, e.v) for e in g.edges] == [expected]
+
+
 def test_nonadjacent_maps_to_nonadj_without_boundary_len():
     # relation 의 nonadjacent 는 boundary_len_px = 0, confidence = None 이다
     g = build([rel(0, 2, 1, kind="nonadjacent", conf=None, length=0)])

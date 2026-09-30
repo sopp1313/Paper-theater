@@ -3,7 +3,9 @@
 relation 간선 하나는 ``a, b, direction, kind, confidence, band_median_a/b,
 features.boundary_len_px`` 를 가진다. 이렇게 옮긴다.
 
-- ``direction`` +1 → ``Edge(a, b)``, −1 → ``Edge(b, a)``, 0 → ``Undecided(a, b)``
+- ``direction`` +1 → ``Edge(a, b)``, −1 → ``Edge(b, a)``, 0 → ``Undecided(min, max)``.
+  **±1 은 입력 (a, b) 순서 그대로 해석하고, 0 은 (min(a,b), max(a,b)) 로
+  정규화한다.** relation 출력은 a < b 지만 이 함수는 그것에 기대지 않는다.
 - ``kind`` "adjacent" → "adj", "nonadjacent" → "nonadj"
 - ``boundary_len`` adj 는 ``features.boundary_len_px``, nonadj 는 None
 - ``confidence`` 는 원값 그대로 ``Edge.confidence`` / ``Undecided.confidence``
@@ -102,7 +104,7 @@ def from_relation(
         conf = edge.get("confidence")
 
         if direction == 0:
-            g.add_undecided(Undecided(a, b, kind, length, conf))
+            g.add_undecided(Undecided(min(a, b), max(a, b), kind, length, conf))
             continue
         if direction not in (1, -1):
             raise ValueError(f"edge {a}-{b}: direction must be -1, 0 or 1, got {direction!r}")

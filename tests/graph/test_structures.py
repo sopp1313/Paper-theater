@@ -177,6 +177,22 @@ def test_undecided_conflicts():
         g2.add_undecided(Undecided(0, 1, "adj", 4))
 
 
+@pytest.mark.parametrize("u, v", [(0, 1), (1, 0)])
+def test_undecided_then_deleted_edge_rejected(u, v):
+    g = two_vertex_graph()
+    g.add_undecided(Undecided(0, 1, "adj", 4))
+    with pytest.raises(ValueError, match="undecided"):
+        g.add_edge(Edge(u, v, 0.2, "adj", 4, deleted=True))
+
+
+@pytest.mark.parametrize("u, v", [(0, 1), (1, 0)])
+def test_deleted_edge_then_undecided_rejected(u, v):
+    g = two_vertex_graph()
+    g.add_edge(Edge(u, v, 0.2, "adj", 4, deleted=True))
+    with pytest.raises(ValueError, match="deleted"):
+        g.add_undecided(Undecided(0, 1, "adj", 4))
+
+
 def test_edge_confidence_range():
     Edge(0, 1, 0.5, "adj", 1, confidence=None)
     Edge(0, 1, 0.5, "adj", 1, confidence=1.0)

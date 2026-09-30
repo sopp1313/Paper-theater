@@ -79,6 +79,7 @@ GRAPH_SCHEMA_V10: dict = {
 
 
 def _build_v11() -> dict:
+    # additionalProperties: False 는 V10 에서 상속한다. 새 필드는 properties 에만 추가한다 (선택 필드)
     s = copy.deepcopy(GRAPH_SCHEMA_V10)
     s["required"] = ["schema_version", "image_id", "image", "vertices", "edges"]
     props = s["properties"]
@@ -202,6 +203,7 @@ def to_dict(g: RegionGraph) -> dict:
 
 
 _DERIVED_VERTEX = ("scc_id_adj", "scc_id_all")
+# 저장하지 않고 to_dict 에서 계산하는 파생 필드. deleted / confidence 는 원본값이라 여기 없다
 _DERIVED_EDGE = ("in_cycle_adj", "in_cycle_all")
 
 

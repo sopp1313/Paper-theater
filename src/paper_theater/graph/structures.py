@@ -137,6 +137,10 @@ class RegionGraph:
         self._check_vertices(e.u, e.v)
         if self._g.has_edge(e.u, e.v) or (e.u, e.v) in self._deleted:
             raise ValueError(f"duplicate edge ({e.u}, {e.v})")
+        # 미정 쌍에는 간선이 없어야 한다. 지운 간선도 "방향을 정했다가 지웠다" 는
+        # 기록이라 미정과 함께 있을 수 없다
+        if (min(e.u, e.v), max(e.u, e.v)) in self._undecided:
+            raise ValueError(f"pair ({e.u}, {e.v}) is already undecided")
         if e.deleted:
             # 지운 간선은 순서 제약이 아니라 기록이라 역방향 검사에서 빠진다
             self._deleted[(e.u, e.v)] = e
@@ -146,8 +150,6 @@ class RegionGraph:
                 f"reverse edge ({e.v}, {e.u}) already exists: "
                 "a pair can have only one live direction"
             )
-        if (min(e.u, e.v), max(e.u, e.v)) in self._undecided:
-            raise ValueError(f"pair ({e.u}, {e.v}) is already undecided")
         self._g.add_edge(e.u, e.v, edge=e)
 
     def add_undecided(self, p: Undecided) -> None:
@@ -156,6 +158,8 @@ class RegionGraph:
             raise ValueError(f"duplicate undecided pair ({p.a}, {p.b})")
         if self._g.has_edge(p.a, p.b) or self._g.has_edge(p.b, p.a):
             raise ValueError(f"pair ({p.a}, {p.b}) already has a live edge")
+        if (p.a, p.b) in self._deleted or (p.b, p.a) in self._deleted:
+            raise ValueError(f"pair ({p.a}, {p.b}) already has a deleted edge")
         self._undecided[(p.a, p.b)] = p
 
     @property
