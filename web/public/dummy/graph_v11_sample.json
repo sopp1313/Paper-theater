@@ -1,0 +1,282 @@
+{
+  "schema_version": "1.1",
+  "image": {
+    "width": 1024,
+    "height": 768
+  },
+  "vertices": [
+    {
+      "region_id": 0,
+      "depth_repr": 0.1,
+      "area": 42000,
+      "depth_min": 0.07,
+      "depth_max": 0.13,
+      "touches_frame": true,
+      "split_from": null,
+      "scc_id_adj": null,
+      "scc_id_all": null
+    },
+    {
+      "region_id": 1,
+      "depth_repr": 0.3,
+      "area": 9000,
+      "depth_min": 0.27,
+      "depth_max": 0.33,
+      "touches_frame": false,
+      "split_from": null,
+      "scc_id_adj": 0,
+      "scc_id_all": 0
+    },
+    {
+      "region_id": 2,
+      "depth_repr": 0.35,
+      "area": 6000,
+      "depth_min": 0.32,
+      "depth_max": 0.38,
+      "touches_frame": false,
+      "split_from": null,
+      "scc_id_adj": 0,
+      "scc_id_all": 0
+    },
+    {
+      "region_id": 3,
+      "depth_repr": 0.4,
+      "area": 12000,
+      "depth_min": 0.37,
+      "depth_max": 0.43,
+      "touches_frame": false,
+      "split_from": null,
+      "scc_id_adj": 0,
+      "scc_id_all": 0
+    },
+    {
+      "region_id": 4,
+      "depth_repr": 0.5,
+      "area": 15000,
+      "depth_min": 0.47,
+      "depth_max": 0.53,
+      "touches_frame": true,
+      "split_from": null,
+      "scc_id_adj": null,
+      "scc_id_all": 1
+    },
+    {
+      "region_id": 5,
+      "depth_repr": 0.55,
+      "area": 7000,
+      "depth_min": 0.52,
+      "depth_max": 0.58,
+      "touches_frame": false,
+      "split_from": null,
+      "scc_id_adj": null,
+      "scc_id_all": 1
+    },
+    {
+      "region_id": 6,
+      "depth_repr": 0.6,
+      "area": 5000,
+      "depth_min": 0.57,
+      "depth_max": 0.63,
+      "touches_frame": false,
+      "split_from": null,
+      "scc_id_adj": null,
+      "scc_id_all": 1
+    },
+    {
+      "region_id": 7,
+      "depth_repr": 0.7,
+      "area": 20000,
+      "depth_min": 0.67,
+      "depth_max": 0.73,
+      "touches_frame": true,
+      "split_from": null,
+      "scc_id_adj": 1,
+      "scc_id_all": 2
+    },
+    {
+      "region_id": 8,
+      "depth_repr": 0.72,
+      "area": 18000,
+      "depth_min": 0.69,
+      "depth_max": 0.75,
+      "touches_frame": true,
+      "split_from": null,
+      "scc_id_adj": 1,
+      "scc_id_all": 2
+    },
+    {
+      "region_id": 9,
+      "depth_repr": 0.9,
+      "area": 60000,
+      "depth_min": 0.87,
+      "depth_max": 0.93,
+      "touches_frame": true,
+      "split_from": null,
+      "scc_id_adj": null,
+      "scc_id_all": null
+    },
+    {
+      "region_id": 10,
+      "depth_repr": 0.45,
+      "area": 3000,
+      "depth_min": 0.42,
+      "depth_max": 0.48,
+      "touches_frame": false,
+      "split_from": 3,
+      "scc_id_adj": null,
+      "scc_id_all": null
+    }
+  ],
+  "edges": [
+    {
+      "u": 0,
+      "v": 1,
+      "w": 0.9,
+      "type": "adj",
+      "boundary_len": 120,
+      "deleted": false,
+      "in_cycle_adj": false,
+      "in_cycle_all": false
+    },
+    {
+      "u": 0,
+      "v": 4,
+      "w": 0.8,
+      "type": "adj",
+      "boundary_len": 80,
+      "deleted": false,
+      "in_cycle_adj": false,
+      "in_cycle_all": false
+    },
+    {
+      "u": 1,
+      "v": 2,
+      "w": 0.7,
+      "type": "adj",
+      "boundary_len": 200,
+      "deleted": false,
+      "in_cycle_adj": true,
+      "in_cycle_all": true
+    },
+    {
+      "u": 2,
+      "v": 3,
+      "w": 0.6,
+      "type": "adj",
+      "boundary_len": 150,
+      "deleted": false,
+      "in_cycle_adj": true,
+      "in_cycle_all": true
+    },
+    {
+      "u": 3,
+      "v": 1,
+      "w": 0.4,
+      "type": "adj",
+      "boundary_len": 60,
+      "deleted": false,
+      "in_cycle_adj": true,
+      "in_cycle_all": true
+    },
+    {
+      "u": 3,
+      "v": 10,
+      "w": 0.75,
+      "type": "adj",
+      "boundary_len": 90,
+      "deleted": false,
+      "in_cycle_adj": false,
+      "in_cycle_all": false
+    },
+    {
+      "u": 4,
+      "v": 5,
+      "w": 0.85,
+      "type": "adj",
+      "boundary_len": 110,
+      "deleted": false,
+      "in_cycle_adj": false,
+      "in_cycle_all": true
+    },
+    {
+      "u": 5,
+      "v": 6,
+      "w": 0.65,
+      "type": "adj",
+      "boundary_len": 70,
+      "deleted": false,
+      "in_cycle_adj": false,
+      "in_cycle_all": true
+    },
+    {
+      "u": 6,
+      "v": 4,
+      "w": 0.3,
+      "type": "nonadj",
+      "boundary_len": null,
+      "deleted": false,
+      "in_cycle_adj": false,
+      "in_cycle_all": true
+    },
+    {
+      "u": 2,
+      "v": 7,
+      "w": 0.5,
+      "type": "nonadj",
+      "boundary_len": null,
+      "deleted": false,
+      "in_cycle_adj": false,
+      "in_cycle_all": false
+    },
+    {
+      "u": 7,
+      "v": 8,
+      "w": 0.55,
+      "type": "adj",
+      "boundary_len": 140,
+      "deleted": false,
+      "in_cycle_adj": true,
+      "in_cycle_all": true
+    },
+    {
+      "u": 8,
+      "v": 7,
+      "w": 0.45,
+      "type": "adj",
+      "boundary_len": 140,
+      "deleted": false,
+      "in_cycle_adj": true,
+      "in_cycle_all": true
+    },
+    {
+      "u": 0,
+      "v": 9,
+      "w": 0.9,
+      "type": "adj",
+      "boundary_len": 100,
+      "deleted": false,
+      "in_cycle_adj": false,
+      "in_cycle_all": false
+    },
+    {
+      "u": 9,
+      "v": 0,
+      "w": 0.2,
+      "type": "adj",
+      "boundary_len": 100,
+      "deleted": true,
+      "in_cycle_adj": false,
+      "in_cycle_all": false
+    },
+    {
+      "u": 6,
+      "v": 8,
+      "w": 0.6,
+      "type": "adj",
+      "boundary_len": 50,
+      "deleted": false,
+      "in_cycle_adj": false,
+      "in_cycle_all": false
+    }
+  ]
+}

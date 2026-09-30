@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+import networkx as nx
+import numpy as np
+import pytest
+
+pytest.importorskip("cvxpy")
+
+from paper_theater.geometry.place import (
+    PlacementInfeasible,
+    place_sheets,
+    sheet_pairs,
+)
+from paper_theater.graph.synth import random_dag
+
+TOL = 1e-4
+
+
+def check_constraints(p, pairs, g_min, T_mm):
+    assert p.z_mm[0] == 0.0
+    assert np.allclose(np.diff(p.z_mm), p.gaps_mm)
+    assert (p.gaps_mm >= g_min - TOL).all()
+    assert p.gaps_mm.sum() <= T_mm + TOL
+    for (a, b), gs in pairs.items():
+        assert p.z_mm[b] - p.z_mm[a] <= gs + TOL
+
+
+# ---- J2-5: 제약 없는 최적해는 등간격 ----
+
+
+@pytest.mark.parametrize("K", [2, 3, 5, 10])
+def test_no_pairs_gives_equal_gaps(K):
+    p = place_sheets(K, g_min=3.0, T_mm=50.0)
+    assert np.allclose(p.gaps_mm, 50.0 / (K - 1), atol=TOL)
+    assert p.objective == pytest.approx((K - 1) * np.log(50.0 / (K - 1)), abs=1e-4)
+
+
+def test_single_sheet_is_trivial():
+    p = place_sheets(1, g_min=3.0, T_mm=50.0)
+    assert p.K == 1 and p.gaps_mm.size == 0 and p.status == "trivial"
+
+
+def test_defaults_come_from_config():
+    from paper_theater.config import CFG
+
+    p = place_sheets(4)
+    check_constraints(p, {}, CFG.output.g_min_mm, CFG.output.T_mm)
+    assert p.gaps_mm.sum() == pytest.approx(CFG.output.T_mm, abs=TOL)
+
+
+# ---- J2-6: 세 제약 ----
+
+
+def test_pair_constraint_binds_and_rest_takes_slack():
+    # 0-1 간격을 5 이하로 묶으면 남은 45 를 1-2, 2-3 이 반씩 나눈다
+    pairs = {(0, 1): 5.0}
+    p = place_sheets(4, pairs, g_min=3.0, T_mm=50.0)
+    check_constraints(p, pairs, 3.0, 50.0)
+    assert p.gaps_mm == pytest.approx([5.0, 22.5, 22.5], abs=TOL)
+
+
+def test_span_constraint_covers_all_gaps_between():
+    # z_3 - z_0 ≤ 12 는 세 간격의 합을 묶는다. 대칭이라 4 씩
+    pairs = {(0, 3): 12.0}
+    p = place_sheets(5, pairs, g_min=3.0, T_mm=50.0)
+    check_constraints(p, pairs, 3.0, 50.0)
+    assert p.gaps_mm[:3] == pytest.approx([4.0, 4.0, 4.0], abs=TOL)
+    assert p.gaps_mm[3] == pytest.approx(38.0, abs=TOL)
+
+
+# ---- J2-7: g* 임의 상수로 수치적으로 풀리는지 ----
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("gstar", [6.0, 10.0, 12.0, 25.0])
+def test_random_dag_with_constant_gstar(seed, gstar):
+    n, K = 20, 5
+    g = random_dag(n, 0.2, seed=seed)
+    # 최장 경로 레벨을 K 로 접어 가림 순서를 지키는 배정을 만든다
+    level: dict[int, int] = {}
+    for u in nx.topological_sort(g):
+        level[u] = max((level[p] + 1 for p in g.predecessors(u)), default=0)
+    top = max(level.values()) or 1
+    assign = {u: level[u] * (K - 1) // top for u in g}
+
+    pairs = sheet_pairs(assign, g.edges, gstar)
+    # 여러 시트를 건너뛰는 간선은 (b-a)·g_min 이 필요하다. 상수 g* 가 그보다
+    # 작으면 불가능이 맞는 답이다
+    if any((b - a) * 3.0 > gs for (a, b), gs in pairs.items()):
+        with pytest.raises(PlacementInfeasible):
+            place_sheets(K, pairs, g_min=3.0, T_mm=50.0)
+        return
+    p = place_sheets(K, pairs, g_min=3.0, T_mm=50.0)
+    check_constraints(p, pairs, 3.0, 50.0)
+
+
+def test_sheet_pairs_keeps_smallest_gstar_and_skips_same_sheet():
+    assign = {0: 0, 1: 1, 2: 1, 3: 0}
+    gs = {(0, 1): 9.0, (0, 2): 4.0, (3, 0): 1.0}
+    assert sheet_pairs(assign, gs, gs) == {(0, 1): 4.0}
+
+
+def test_sheet_pairs_rejects_order_violation():
+    with pytest.raises(ValueError, match="violates order"):
+        sheet_pairs({0: 1, 1: 0}, [(0, 1)], 5.0)
+
+
+# ---- J2-8: 경계 조건 ----
+
+
+def test_too_many_sheets_is_infeasible():
+    # 3mm × 17 = 51 > 50
+    with pytest.raises(PlacementInfeasible, match="do not fit"):
+        place_sheets(18, g_min=3.0, T_mm=50.0)
+
+
+def test_exactly_tight_box_gives_all_gmin():
+    p = place_sheets(17, g_min=3.0, T_mm=48.0)
+    assert np.allclose(p.gaps_mm, 3.0, atol=TOL)
+
+
+def test_gstar_below_min_span_is_infeasible():
+    # 0→2 는 최소 6mm 인데 5 로 묶음
+    with pytest.raises(PlacementInfeasible, match=r"sheets 0->2"):
+        place_sheets(4, {(0, 2): 5.0}, g_min=3.0, T_mm=50.0)
+
+
+def test_gstar_exactly_min_span_pins_gaps():
+    p = place_sheets(4, {(0, 2): 6.0}, g_min=3.0, T_mm=50.0)
+    assert p.gaps_mm[:2] == pytest.approx([3.0, 3.0], abs=TOL)
+
+
+@pytest.mark.parametrize("gstar", [0.0, -1.0])
+def test_nonpositive_gstar_with_zero_gmin_is_infeasible(gstar):
+    # g_min = 0 이면 (b-a)·g_min > g* 검사가 g* = 0 을 놓친다. 솔버까지 가지 않고 거른다
+    with pytest.raises(PlacementInfeasible, match="must be > 0"):
+        place_sheets(3, {(0, 1): gstar}, g_min=0.0, T_mm=50.0)
+
+
+def test_zero_gmin_does_not_collapse():
+    # g_min = 0 이어도 log 장벽 때문에 간격이 0 이 되지 않는다
+    pairs = {(0, 1): 0.01, (1, 2): 0.01}
+    p = place_sheets(4, pairs, g_min=0.0, T_mm=50.0)
+    check_constraints(p, pairs, 0.0, 50.0)
+    assert (p.gaps_mm > 1e-3).all()
+
+
+@pytest.mark.parametrize(
+    "K,pairs",
+    [(0, {}), (3, {(1, 1): 5.0}), (3, {(2, 1): 5.0}), (3, {(0, 3): 5.0})],
+)
+def test_bad_input_raises(K, pairs):
+    with pytest.raises(ValueError):
+        place_sheets(K, pairs, g_min=3.0, T_mm=50.0)

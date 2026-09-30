@@ -1,4 +1,5 @@
 import { ControlPanel } from './views/ControlPanel'
+import { GraphView } from './views/GraphView'
 import { SceneView } from './views/SceneView'
 import { useAppStore } from './store/useAppStore'
 
@@ -8,6 +9,7 @@ function App() {
   return (
     <main id="center" className="flex items-start gap-6 p-6">
       <ControlPanel />
+      {viewMode === 'graph' && <GraphView />}
       {viewMode === 'scene' && <SceneView />}
     </main>
   )
