@@ -5,7 +5,7 @@
 그 밖에는 **계약과 거부 조건**만 검사한다.
 
 실제 사진에서의 거동(미정 비율은 내려가고 순환은 덜 줄어든다)은
-`docs/experiments.md` 에 기록으로 남긴다. 파라미터 조정은 주석(L2-16)으로
+단언하지 않는다. 파라미터 조정은 주석(L2-16)으로
 정답이 생긴 뒤에 한다.
 """
 
@@ -17,8 +17,8 @@ import pytest
 from paper_theater.config import CFG
 from paper_theater.pixel import split as split_mod
 from paper_theater.pixel.split import (
-    depth_range,
-    needs_split,
+    compute_depth_range,
+    is_split_needed,
     split_labels,
     split_region,
 )
@@ -43,18 +43,18 @@ def two_slab(cut: int = 28, near: float = 0.20, far: float = 0.80, noise: float 
 def test_cuts_at_the_depth_step():
     """절단선이 깊이가 바뀌는 자리에 그어져야 한다. 이 모듈의 존재 이유다."""
     depth, mask = two_slab(cut=28)
-    near, far = split_region(depth, mask, smooth_weight=1.0)
-    xs = np.array([int(np.argmax(far[r])) for r in range(H)])
-    assert xs.min() == 28 and xs.max() == 28
+    _near, far = split_region(depth, mask, smooth_weight=1.0)
+    cut_cols = np.array([int(np.argmax(far[row])) for row in range(H)])
+    assert cut_cols.min() == 28 and cut_cols.max() == 28
 
 
 def test_split_makes_each_part_depth_coherent():
     """자른 뒤 두 조각 모두 τ 안에 들어와야 한다."""
     depth, mask = two_slab()
-    assert depth_range(depth, mask) > 0.5
+    assert compute_depth_range(depth, mask) > 0.5
     near, far = split_region(depth, mask, smooth_weight=1.0)
-    assert depth_range(depth, near) < 0.05
-    assert depth_range(depth, far) < 0.05
+    assert compute_depth_range(depth, near) < 0.05
+    assert compute_depth_range(depth, far) < 0.05
 
 
 def test_near_part_is_the_closer_one():
@@ -76,9 +76,9 @@ def test_cut_position_follows_the_step():
     """계단 위치를 옮기면 절단선도 따라와야 한다."""
     for cut in (16, 40):
         depth, mask = two_slab(cut=cut)
-        near, far = split_region(depth, mask, smooth_weight=1.0)
-        xs = np.array([int(np.argmax(far[r])) for r in range(H)])
-        assert xs.min() == cut and xs.max() == cut, cut
+        _near, far = split_region(depth, mask, smooth_weight=1.0)
+        cut_cols = np.array([int(np.argmax(far[row])) for row in range(H)])
+        assert cut_cols.min() == cut and cut_cols.max() == cut, cut
 
 
 # --------------------------------------------------------------------------
@@ -104,7 +104,7 @@ def test_thin_part_is_not_split():
     """조각이 min_region_width_px 보다 가늘면 자르지 않는다. 제조 제약이다."""
     depth = np.full((H, W), 0.80, np.float32)
     depth[:, :2] = 0.20  # 폭 2 px 짜리 띠가 생길 자리
-    assert split_region(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area=1) is None
+    assert split_region(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area_px=1) is None
 
 
 def test_min_width_is_a_manufacturing_constraint():
@@ -112,11 +112,11 @@ def test_min_width_is_a_manufacturing_constraint():
     depth = np.full((H, W), 0.80, np.float32)
     depth[:, :3] = 0.20
     assert (
-        split_region(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area=1, min_width=1)
+        split_region(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area_px=1, min_width_px=1)
         is not None
     )
     assert (
-        split_region(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area=1, min_width=8)
+        split_region(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area_px=1, min_width_px=8)
         is None
     )
 
@@ -145,10 +145,10 @@ def test_reject_is_measured_on_4connected_pieces_not_on_the_half():
     depth[:30, 40:] = 0.80  # 24 x 30 = 720 px
     depth[60:, :6] = 0.80  # 6 x 4  =  24 px  ← 이 조각이 최소 면적 미만
     mask = np.ones((H, W), bool)
-    assert split_region(depth, mask, smooth_weight=1.0, min_area=100, min_width=1) is None
+    assert split_region(depth, mask, smooth_weight=1.0, min_area_px=100, min_width_px=1) is None
     # 작은 덩어리를 빼면 같은 장면이 잘린다 — 거부 이유가 그 조각이었다는 뜻이다
     depth[60:, :6] = 0.20
-    assert split_region(depth, mask, smooth_weight=1.0, min_area=100, min_width=1) is not None
+    assert split_region(depth, mask, smooth_weight=1.0, min_area_px=100, min_width_px=1) is not None
 
 
 def test_split_labels_rejects_nonpositive_smooth_weight_even_when_nothing_splits():
@@ -159,7 +159,7 @@ def test_split_labels_rejects_nonpositive_smooth_weight_even_when_nothing_splits
     """
     flat = np.full((H, W), 0.5, np.float32)
     labels = np.zeros((H, W), np.int32)
-    assert needs_split(flat, labels == 0, max_range=0.05) is False  # 쪼갤 것이 없다
+    assert is_split_needed(flat, labels == 0, max_range=0.05) is False  # 쪼갤 것이 없다
     with pytest.raises(ValueError):
         split_labels(labels, flat, smooth_weight=0.0, max_range=0.05)
 
@@ -174,7 +174,7 @@ def test_an_empty_half_is_not_a_split():
     # 깊이가 거의 고른 잡음뿐이라 자료항으로 버는 것이 없는데 평활항은 비싸다
     depth = (0.5 + RNG.normal(0, 0.01, (H, W))).astype(np.float32)
     mask = np.ones((H, W), bool)
-    assert split_region(depth, mask, smooth_weight=1e7, min_area=1, min_width=1) is None
+    assert split_region(depth, mask, smooth_weight=1e7, min_area_px=1, min_width_px=1) is None
 
 
 def test_pieces_are_cropped_to_their_bounding_box():
@@ -186,7 +186,7 @@ def test_pieces_are_cropped_to_their_bounding_box():
     mask = np.zeros((H, W), bool)
     mask[2:6, 2:6] = True
     mask[20:24, 30:36] = True
-    got = split_mod._pieces(mask)
+    got = split_mod._find_pieces(mask)
     assert len(got) == 2, "배경이 성분으로 섞여 들어오면 안 된다"
     for sl, piece in got:
         assert piece.shape != mask.shape, "경계 상자만큼만 잘라야 한다"
@@ -203,23 +203,23 @@ def test_gain_boundary_is_strict():
     안 잡힌다 — 실수 연산이라 정확히 걸치는 장면을 만들 수 없기 때문이다.
     그래서 판정만 따로 떼어 직접 검사한다.
     """
-    assert split_mod.gain_is_enough(1.0, 0.49, 0.5) is True
-    assert split_mod.gain_is_enough(1.0, 0.50, 0.5) is False, "딱 걸친 것은 받지 않는다"
-    assert split_mod.gain_is_enough(1.0, 0.51, 0.5) is False
-    # before 가 0 이면 줄일 것이 없다. 쪼갤 이유는 needs_split 이 따로 본다
-    assert split_mod.gain_is_enough(0.0, 0.0, 0.5) is True
+    assert split_mod.is_gain_enough(1.0, 0.49, 0.5) is True
+    assert split_mod.is_gain_enough(1.0, 0.50, 0.5) is False, "딱 걸친 것은 받지 않는다"
+    assert split_mod.is_gain_enough(1.0, 0.51, 0.5) is False
+    # before 가 0 이면 줄일 것이 없다. 쪼갤 이유는 is_split_needed 이 따로 본다
+    assert split_mod.is_gain_enough(0.0, 0.0, 0.5) is True
 
 
 # --------------------------------------------------------------------------
-# needs_split — 기준은 τ 다
+# is_split_needed — 기준은 τ 다
 # --------------------------------------------------------------------------
 
 
 def test_needs_split_uses_tau():
     """병합이 허용하지 않는 깊이 범위면 분할 대상이다."""
     depth, mask = two_slab()
-    assert needs_split(depth, mask, max_range=0.05)
-    assert not needs_split(depth, mask, max_range=0.9)
+    assert is_split_needed(depth, mask, max_range=0.05)
+    assert not is_split_needed(depth, mask, max_range=0.9)
 
 
 def test_needs_split_reports_tbd_tau():
@@ -230,7 +230,7 @@ def test_needs_split_reports_tbd_tau():
         pytest.skip("τ 가 이미 확정되었다")
     depth, mask = two_slab()
     with pytest.raises(NotImplementedError, match="merge_depth_range_tau"):
-        needs_split(depth, mask)
+        is_split_needed(depth, mask)
 
 
 # --------------------------------------------------------------------------
@@ -245,14 +245,14 @@ def _contract(labels):
     n = int(labels.max()) + 1
     assert list(np.unique(labels)) == list(range(n)), "0..N-1 연속이 아니다"
     assert labels.dtype == np.int32
-    c, comp = components4(labels)
-    assert c == n, "한 라벨이 두 덩어리로 끊겼다"
+    num_components, _component_map = components4(labels)
+    assert num_components == n, "한 라벨이 두 덩어리로 끊겼다"
 
 
 def test_split_labels_keeps_the_contract():
     depth, _ = two_slab()
     labels = np.zeros((H, W), np.int32)
-    out, new_ids, orig_ids = split_labels(labels, depth, smooth_weight=1.0, max_range=0.05)
+    out, _new_ids, _orig_ids = split_labels(labels, depth, smooth_weight=1.0, max_range=0.05)
     _contract(out)
     assert out.max() + 1 == 2
 
@@ -271,7 +271,7 @@ def test_split_labels_leaves_coherent_regions_alone():
     depth = np.full((H, W), 0.5, np.float32)
     labels = np.zeros((H, W), np.int32)
     labels[:, 32:] = 1
-    out, _, orig_ids = split_labels(labels, depth, smooth_weight=1.0, max_range=0.05)
+    out, _, _orig_ids = split_labels(labels, depth, smooth_weight=1.0, max_range=0.05)
     assert out.max() + 1 == 2
     assert np.array_equal(out, labels)
 
@@ -300,7 +300,7 @@ def test_gradient_region_is_split_once_then_stops():
         )
         assert out.max() + 1 == 2, f"rounds={rounds}"
         for r in range(2):
-            assert depth_range(depth, out == r) > 0.05  # 여전히 τ 를 넘는다
+            assert compute_depth_range(depth, out == r) > 0.05  # 여전히 τ 를 넘는다
 
 
 def test_small_minority_region_is_split():
@@ -311,7 +311,9 @@ def test_small_minority_region_is_split():
     """
     depth = np.full((H, W), 0.80, np.float32)
     depth[:, :3] = 0.20  # 전체의 4.7 %
-    got = split_region(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area=1, min_width=1)
+    got = split_region(
+        depth, np.ones((H, W), bool), smooth_weight=1.0, min_area_px=1, min_width_px=1
+    )
     assert got is not None
-    near, far = got
+    near, _far = got
     assert int(near.sum()) == 3 * H
