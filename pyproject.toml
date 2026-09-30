@@ -14,7 +14,25 @@ dependencies = [
     "mip==2.0.0",        # lazy constraint 동작이 버전에 민감해 정확히 고정
     "PyMaxflow>=1.3.0",  # import 이름은 maxflow
     "jsonschema>=4.20",
+    # contrib 판만 쓴다. opencv-python 과 같은 cv2/ 에 설치되어 둘이 섞이면
+    # cv2.ximgproc 이 사라진다 (0-12, requirements.txt 머리말). 여기에
+    # opencv-python 을 적으면 패키지로 설치할 때 그 충돌이 되살아난다.
+    "opencv-contrib-python>=4.9",
+    "scipy>=1.11",  # segment.components4, split, gates 계측기
+    "Pillow>=10.0",
 ]
+
+# 일부러 여기에 적지 않은 것
+# ---------------------------
+# torch · torchvision · transformers · segment-anything
+#   반드시 CPU 인덱스에서 받아야 한다 (0-11, 0-14). 여기에 적으면
+#   pip install -e . 가 기본 인덱스에서 CUDA 빌드를 끌어온다 — requirements.txt
+#   머리말이 "CPU판과 CUDA판을 섞어 깔면 추론 결과가 달라진다" 고 막아둔 바로
+#   그 일이다. 설치 순서를 강제할 수 없는 pyproject 에 적는 것이 위험하다.
+# potrace
+#   백엔드가 아직 정해지지 않았다 (0-11e = J1-9). 정해지면 여기와
+#   requirements.txt 에 함께 적는다. 그때까지 tests/geometry 는
+#   ModuleNotFoundError 로 깨진다 — pytest.importorskip 이 필요하다.
 
 [project.optional-dependencies]
 place = ["cvxpy>=1.4"]   # 깊이 배치 (정아람)
