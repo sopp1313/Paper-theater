@@ -84,24 +84,36 @@ _CROSS = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], np.uint8)  # 4-연결
 # ---------------------------------------------------------------------------
 
 
-def _load(image_id: str, tau: str) -> tuple[np.ndarray, np.ndarray]:
+def _load_outputs(image_id: str, tau: str) -> tuple[np.ndarray, np.ndarray]:
     folder = CFG.data_out_dir / image_id
-    lab = folder / "labels.npy" if tau == "raw" else folder / f"tau_{tau}" / "labels.npy"
-    if not lab.exists():
-        raise FileNotFoundError(f"{lab} 가 없다. run_segment.py / run_merge.py 를 먼저 돌릴 것")
-    dep = next((p / "depth.npz" for p in (lab.parent, folder) if (p / "depth.npz").exists()), None)
-    if dep is None:
+    if tau == "raw":
+        labels_path = folder / "labels.npy"
+    else:
+        labels_path = folder / f"tau_{tau}" / "labels.npy"
+    if not labels_path.exists():
+        raise FileNotFoundError(
+            f"{labels_path} 가 없다. run_segment.py / run_merge.py 를 먼저 돌릴 것"
+        )
+    depth_path = next(
+        (
+            candidate / "depth.npz"
+            for candidate in (labels_path.parent, folder)
+            if (candidate / "depth.npz").exists()
+        ),
+        None,
+    )
+    if depth_path is None:
         raise FileNotFoundError(f"{image_id}: depth.npz 가 없다. run_depth.py 를 먼저 돌릴 것")
-    return np.load(lab), np.load(dep)["depth"]
+    return np.load(labels_path), np.load(depth_path)["depth"]
 
 
-def _boundary_dict(labels: np.ndarray) -> dict[str, np.ndarray]:
+def _build_boundary_dict(label_map: np.ndarray) -> dict[str, np.ndarray]:
     """``relation.adjacent_edges`` 가 받는 꼴로. 양쪽 화소를 합친 고유 좌표다."""
-    out = {}
-    for (a, b), co in boundary_pixels(labels).items():
-        both = np.concatenate([co[:, :2], co[:, 2:]], axis=0).astype(np.int64)
-        out[f"{a}-{b}"] = np.unique(both, axis=0)
-    return out
+    boundary = {}
+    for (u, v), coords in boundary_pixels(label_map).items():
+        both_sides = np.concatenate([coords[:, :2], coords[:, 2:]], axis=0).astype(np.int64)
+        boundary[f"{u}-{v}"] = np.unique(both_sides, axis=0)
+    return boundary
 
 
 # ---------------------------------------------------------------------------
@@ -109,7 +121,7 @@ def _boundary_dict(labels: np.ndarray) -> dict[str, np.ndarray]:
 # ---------------------------------------------------------------------------
 
 
-def layer_of(edges: list[dict], regions: list[int]) -> dict[int, int]:
+def compute_layers(edges: list[dict], regions: list[int]) -> dict[int, int]:
     """영역마다 층 번호. 0 이 가장 앞이다.
 
     방향이 정해진 간선만 쓴다. 순환은 SCC 로 응축해 한 노드로 본다 — 순환
@@ -119,31 +131,31 @@ def layer_of(edges: list[dict], regions: list[int]) -> dict[int, int]:
 
     from paper_theater.graph.cycles import strongly_connected_components
 
-    g = nx.DiGraph()
-    g.add_nodes_from(regions)
-    for e in edges:
-        if e["direction"] == 1:
-            g.add_edge(e["a"], e["b"])  # a 가 앞
-        elif e["direction"] == -1:
-            g.add_edge(e["b"], e["a"])
+    graph = nx.DiGraph()
+    graph.add_nodes_from(regions)
+    for edge in edges:
+        if edge["direction"] == 1:
+            graph.add_edge(edge["a"], edge["b"])  # a 가 앞
+        elif edge["direction"] == -1:
+            graph.add_edge(edge["b"], edge["a"])
 
-    comp_of = {}
-    comps = strongly_connected_components(g)
-    for i, c in enumerate(comps):
-        for r in c:
-            comp_of[r] = i
+    scc_of = {}
+    sccs = strongly_connected_components(graph)
+    for scc_id, scc in enumerate(sccs):
+        for region_id in scc:
+            scc_of[region_id] = scc_id
 
-    cg = nx.DiGraph()
-    cg.add_nodes_from(range(len(comps)))
-    for u, v in g.edges():
-        if comp_of[u] != comp_of[v]:
-            cg.add_edge(comp_of[u], comp_of[v])
+    condensed = nx.DiGraph()
+    condensed.add_nodes_from(range(len(sccs)))
+    for u, v in graph.edges():
+        if scc_of[u] != scc_of[v]:
+            condensed.add_edge(scc_of[u], scc_of[v])
 
-    level = {n: 0 for n in cg.nodes}
-    for n in nx.topological_sort(cg):
-        for m in cg.successors(n):
-            level[m] = max(level[m], level[n] + 1)
-    return {r: level[comp_of[r]] for r in regions}
+    levels = {node: 0 for node in condensed.nodes}
+    for node in nx.topological_sort(condensed):
+        for successor in condensed.successors(node):
+            levels[successor] = max(levels[successor], levels[node] + 1)
+    return {region_id: levels[scc_of[region_id]] for region_id in regions}
 
 
 # ---------------------------------------------------------------------------
@@ -151,7 +163,7 @@ def layer_of(edges: list[dict], regions: list[int]) -> dict[int, int]:
 # ---------------------------------------------------------------------------
 
 
-def _pieces(mask: np.ndarray) -> list[np.ndarray]:
+def _find_piece_rims(mask: np.ndarray) -> list[np.ndarray]:
     """마스크의 4-연결 성분. 각 원소는 그 성분의 **가장자리** 화소 (N,2) int64.
 
     가장자리만 남기는 이유는, 두 조각 사이 가장 가까운 화소 짝은 반드시 양쪽
@@ -160,18 +172,18 @@ def _pieces(mask: np.ndarray) -> list[np.ndarray]:
     영향이 없다.
     """
     from scipy.ndimage import binary_erosion
-    from scipy.ndimage import label as nd_label
+    from scipy.ndimage import label as label_components
 
-    comp, n = nd_label(mask, structure=_CROSS)
-    out = []
-    for i in range(n):
-        piece = comp == i + 1
+    component_map, num_components = label_components(mask, structure=_CROSS)
+    rims = []
+    for index in range(num_components):
+        piece = component_map == index + 1
         rim = piece & ~binary_erosion(piece, structure=_CROSS, border_value=0)
-        out.append(np.argwhere(rim))
-    return out
+        rims.append(np.argwhere(rim))
+    return rims
 
 
-def _min_gap(p: np.ndarray, q: np.ndarray) -> float:
+def _compute_min_gap_px(first_rim: np.ndarray, second_rim: np.ndarray) -> float:
     """두 화소 집합 사이 **정확한** 최단 직선거리 [px].
 
     표본을 뽑아 재면 가장 가까운 짝이 빠질 수 있고, 그러면 거리가 실제보다
@@ -180,25 +192,25 @@ def _min_gap(p: np.ndarray, q: np.ndarray) -> float:
     """
     from scipy.spatial import cKDTree
 
-    return float(cKDTree(q).query(p, k=1)[0].min())
+    return float(cKDTree(second_rim).query(first_rim, k=1)[0].min())
 
 
-def support_length(pieces: list[np.ndarray]) -> float:
+def compute_support_len_px(rims: list[np.ndarray]) -> float:
     """조각들을 잇는 최소 신장 트리의 길이 합 [px]. 조각이 하나면 0."""
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import minimum_spanning_tree
 
-    c = len(pieces)
-    if c < 2:
+    num_pieces = len(rims)
+    if num_pieces < 2:
         return 0.0
-    d = np.zeros((c, c))
-    for i in range(c):
-        for j in range(i + 1, c):
-            d[i, j] = d[j, i] = _min_gap(pieces[i], pieces[j])
+    gaps_px = np.zeros((num_pieces, num_pieces))
+    for i in range(num_pieces):
+        for j in range(i + 1, num_pieces):
+            gaps_px[i, j] = gaps_px[j, i] = _compute_min_gap_px(rims[i], rims[j])
     # 거리 0 은 csr 에서 "간선 없음" 이 되므로 아주 작은 값으로 올린다
-    d[d == 0] = 1e-9
-    np.fill_diagonal(d, 0.0)
-    return float(minimum_spanning_tree(csr_matrix(d)).sum())
+    gaps_px[gaps_px == 0] = 1e-9
+    np.fill_diagonal(gaps_px, 0.0)
+    return float(minimum_spanning_tree(csr_matrix(gaps_px)).sum())
 
 
 # ---------------------------------------------------------------------------
@@ -206,48 +218,56 @@ def support_length(pieces: list[np.ndarray]) -> float:
 # ---------------------------------------------------------------------------
 
 
-def measure(labels: np.ndarray, depth: np.ndarray, boundary: dict[str, np.ndarray]) -> dict:
-    edges = adjacent_edges(labels, depth, boundary)
-    regions = sorted(int(r) for r in np.unique(labels))
-    lv = layer_of(edges, regions)
+def compute_support_stats(
+    label_map: np.ndarray, depth_map: np.ndarray, boundary: dict[str, np.ndarray]
+) -> dict:
+    """한 장의 G3 값. 층마다 고립 성분과 지지대 길이를 센다."""
+    edges = adjacent_edges(label_map, depth_map, boundary)
+    regions = sorted(int(region_id) for region_id in np.unique(label_map))
+    layers = compute_layers(edges, regions)
 
-    anchored = {e["a"] for e in edges if e["direction"] != 0} | {
-        e["b"] for e in edges if e["direction"] != 0
+    anchored = {edge["a"] for edge in edges if edge["direction"] != 0} | {
+        edge["b"] for edge in edges if edge["direction"] != 0
     }
-    unanchored = [r for r in regions if r not in anchored]
+    unanchored = [region_id for region_id in regions if region_id not in anchored]
 
-    isolated = 0
-    total_pieces = 0
-    support_px = 0.0
+    num_isolated = 0
+    num_pieces = 0
+    support_len_px = 0.0
     per_layer = []
-    for layer in sorted(set(lv.values())):
-        members = [r for r in regions if lv[r] == layer]
-        mask = np.isin(labels, members)
-        pieces = _pieces(mask)
-        isolated += max(len(pieces) - 1, 0)
-        total_pieces += len(pieces)
-        sup = support_length(pieces)
-        support_px += sup
+    for layer in sorted(set(layers.values())):
+        members = [region_id for region_id in regions if layers[region_id] == layer]
+        rims = _find_piece_rims(np.isin(label_map, members))
+        num_isolated += max(len(rims) - 1, 0)
+        num_pieces += len(rims)
+        layer_support_px = compute_support_len_px(rims)
+        support_len_px += layer_support_px
         per_layer.append(
-            {"layer": layer, "regions": len(members), "pieces": len(pieces), "support_px": sup}
+            {
+                "layer": layer,
+                "num_regions": len(members),
+                "num_pieces": len(rims),
+                "support_len_px": layer_support_px,
+            }
         )
 
-    occ_len = sum(e["features"]["boundary_len_px"] for e in edges if e["direction"] != 0)
-    all_len = sum(e["features"]["boundary_len_px"] for e in edges)
-    undecided = sum(1 for e in edges if e["direction"] == 0)
+    occlusion_len_px = sum(
+        edge["features"]["boundary_len_px"] for edge in edges if edge["direction"] != 0
+    )
+    adjacent_len_px = sum(edge["features"]["boundary_len_px"] for edge in edges)
     return {
-        "regions": len(regions),
-        "edges": len(edges),
-        "undecided": undecided,
-        "unanchored": len(unanchored),
-        "layers": len(per_layer),
-        "pieces": total_pieces,
-        "isolated": isolated,
-        "support_px": support_px,
-        "occlusion_len_px": occ_len,
-        "adjacent_len_px": all_len,
-        "visibility": support_px / occ_len if occ_len else None,
-        "visibility_all": support_px / all_len if all_len else None,
+        "num_regions": len(regions),
+        "num_edges": len(edges),
+        "num_undecided": sum(1 for edge in edges if edge["direction"] == 0),
+        "num_unanchored": len(unanchored),
+        "num_layers": len(per_layer),
+        "num_pieces": num_pieces,
+        "num_isolated": num_isolated,
+        "support_len_px": support_len_px,
+        "occlusion_len_px": occlusion_len_px,
+        "adjacent_len_px": adjacent_len_px,
+        "visibility": support_len_px / occlusion_len_px if occlusion_len_px else None,
+        "visibility_all": support_len_px / adjacent_len_px if adjacent_len_px else None,
         "per_layer": per_layer,
     }
 
@@ -257,12 +277,12 @@ def measure(labels: np.ndarray, depth: np.ndarray, boundary: dict[str, np.ndarra
 # ---------------------------------------------------------------------------
 
 
-def _write_json(path, doc) -> None:
-    Path(path).write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"저장: {path}  (verdict: {doc['verdict']})")
+def _save_json(path, record) -> None:
+    Path(path).write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"저장: {path}  (verdict: {record['verdict']})")
 
 
-def _ids(args) -> list[str]:
+def _find_image_ids(args) -> list[str]:
     """``--all`` 은 **사진 폴더만** 고른다.
 
     ``run_segment.py --tag`` 와 sweep 은 ``<image_id>__<tag>`` 로 따로 저장한다
@@ -272,27 +292,29 @@ def _ids(args) -> list[str]:
     """
     if args.all:
         return sorted(
-            p.name for p in CFG.data_out_dir.iterdir() if p.is_dir() and "__" not in p.name
+            folder.name
+            for folder in CFG.data_out_dir.iterdir()
+            if folder.is_dir() and "__" not in folder.name
         )
     return args.images
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="G3 계측기 — 고립 성분과 직선 지지 가시성")
-    ap.add_argument("images", nargs="*", help="image_id. --all 이면 비워둔다")
-    ap.add_argument("--all", action="store_true", help="data/out 아래 전부")
-    ap.add_argument("--tau", default="raw", help="병합 τ. 'raw' 면 병합 전 (기본)")
-    ap.add_argument("--json", default=None, help="판정 기록에 붙일 형태로 저장")
-    ap.add_argument(
+    parser = argparse.ArgumentParser(description="G3 계측기 — 고립 성분과 직선 지지 가시성")
+    parser.add_argument("images", nargs="*", help="image_id. --all 이면 비워둔다")
+    parser.add_argument("--all", action="store_true", help="data/out 아래 전부")
+    parser.add_argument("--tau", default="raw", help="병합 τ. 'raw' 면 병합 전 (기본)")
+    parser.add_argument("--json", default=None, help="판정 기록에 붙일 형태로 저장")
+    parser.add_argument(
         "--allow-partial",
         action="store_true",
         help="산출물이 없는 사진을 건너뛰고도 판정을 낸다. 표본이 달라진다",
     )
-    args = ap.parse_args()
+    args = parser.parse_args()
 
-    ids = _ids(args)
-    if not ids:
-        ap.error("사진을 지정하거나 --all 을 줄 것")
+    image_ids = _find_image_ids(args)
+    if not image_ids:
+        parser.error("사진을 지정하거나 --all 을 줄 것")
 
     rows = []
     skipped = []
@@ -301,118 +323,120 @@ def main() -> int:
         f"{'조각':>5s} {'고립':>5s} {'지지px':>8s} {'가시성':>7s}"
     )
     print("-" * 78)
-    for iid in ids:
+    for image_id in image_ids:
         try:
-            labels, depth = _load(iid, args.tau)
-        except FileNotFoundError as e:
-            print(f"{iid:26s} 건너뜀 — {e}")
-            skipped.append(iid)
+            label_map, depth_map = _load_outputs(image_id, args.tau)
+        except FileNotFoundError as error:
+            print(f"{image_id:26s} 건너뜀 — {error}")
+            skipped.append(image_id)
             continue
-        r = measure(labels, depth, _boundary_dict(labels))
-        r["image_id"] = iid
-        rows.append(r)
-        vis = "—" if r["visibility"] is None else f"{r['visibility'] * 100:6.2f}%"
+        row = compute_support_stats(label_map, depth_map, _build_boundary_dict(label_map))
+        row["image_id"] = image_id
+        rows.append(row)
+        visibility_text = "—" if row["visibility"] is None else f"{row['visibility'] * 100:6.2f}%"
         print(
-            f"{iid:26s} {r['regions']:5d} {r['unanchored']:6d} {r['layers']:4d} "
-            f"{r['pieces']:5d} {r['isolated']:5d} {r['support_px']:8.0f} {vis:>7s}"
+            f"{image_id:26s} {row['num_regions']:5d} {row['num_unanchored']:6d} "
+            f"{row['num_layers']:4d} {row['num_pieces']:5d} {row['num_isolated']:5d} "
+            f"{row['support_len_px']:8.0f} {visibility_text:>7s}"
         )
 
+    criteria = {"min_isolated": MIN_ISOLATED, "max_visibility": MAX_VISIBILITY}
     if not rows:
         print("잰 것이 없다.")
         # **한 장도 못 쟀을 때도 쓴다.** 안 쓰고 나가면 같은 경로에 있던 앞선
         # 실행의 "통과" 가 그대로 남아 게이트 근거로 읽힌다. 아래 판정 보류와
         # 같은 이유다 — 없는 결과보다 낡은 결과가 위험하다.
         if args.json:
-            _write_json(
+            _save_json(
                 args.json,
                 {
                     "tau": args.tau,
-                    "n_requested": len(ids),
-                    "n_images": 0,
+                    "num_requested": len(image_ids),
+                    "num_images": 0,
                     "skipped": skipped,
-                    "partial": True,
+                    "is_partial": True,
                     "mean_isolated": None,
                     "visibility": None,
                     "visibility_all": None,
-                    "criteria": {
-                        "min_isolated": MIN_ISOLATED,
-                        "max_visibility": MAX_VISIBILITY,
-                    },
+                    "criteria": criteria,
                     "verdict": "no_data",
                     "images": [],
                 },
             )
         return 1
 
-    n = len(rows)
-    mean_iso = sum(r["isolated"] for r in rows) / n
-    sup = sum(r["support_px"] for r in rows)
-    occ = sum(r["occlusion_len_px"] for r in rows)
-    adj = sum(r["adjacent_len_px"] for r in rows)
-    vis = sup / occ if occ else 0.0
-    vis_all = sup / adj if adj else 0.0
+    num_images = len(rows)
+    mean_isolated = sum(row["num_isolated"] for row in rows) / num_images
+    support_len_px = sum(row["support_len_px"] for row in rows)
+    occlusion_len_px = sum(row["occlusion_len_px"] for row in rows)
+    adjacent_len_px = sum(row["adjacent_len_px"] for row in rows)
+    visibility = support_len_px / occlusion_len_px if occlusion_len_px else 0.0
+    visibility_all = support_len_px / adjacent_len_px if adjacent_len_px else 0.0
 
     print()
-    print(f"표본 {n}장 · τ={args.tau}")
-    print(f"  이미지당 고립 성분 평균   {mean_iso:6.2f}   기준 {MIN_ISOLATED:.0f} 이상 → ", end="")
-    print("충족" if mean_iso >= MIN_ISOLATED else "미달")
+    print(f"표본 {num_images}장 · τ={args.tau}")
     print(
-        f"  절단 가시성 (가림 경계)   {vis * 100:6.2f}%  기준 {MAX_VISIBILITY * 100:.0f}% 초과 → ",
+        f"  이미지당 고립 성분 평균   {mean_isolated:6.2f}   기준 {MIN_ISOLATED:.0f} 이상 → ",
         end="",
     )
-    print("충족" if vis > MAX_VISIBILITY else "미달")
-    print(f"  (참고) 전체 인접 경계 기준 {vis_all * 100:6.2f}%")
-    un = sum(r["unanchored"] for r in rows) / n
-    print(f"  (참고) 이미지당 무관계 영역 {un:6.2f}  ← 전부 0 층에 몰린다")
+    print("충족" if mean_isolated >= MIN_ISOLATED else "미달")
+    print(
+        f"  절단 가시성 (가림 경계)   {visibility * 100:6.2f}%  "
+        f"기준 {MAX_VISIBILITY * 100:.0f}% 초과 → ",
+        end="",
+    )
+    print("충족" if visibility > MAX_VISIBILITY else "미달")
+    print(f"  (참고) 전체 인접 경계 기준 {visibility_all * 100:6.2f}%")
+    mean_unanchored = sum(row["num_unanchored"] for row in rows) / num_images
+    print(f"  (참고) 이미지당 무관계 영역 {mean_unanchored:6.2f}  ← 전부 0 층에 몰린다")
     print()
-    both = mean_iso >= MIN_ISOLATED and vis > MAX_VISIBILITY
+    is_pass = mean_isolated >= MIN_ISOLATED and visibility > MAX_VISIBILITY
 
     # 요청한 사진 중 일부가 빠졌는데 판정을 내면, 기록된 표본과 실제로 잰
     # 표본이 어긋난다. 게이트 판정은 표본이 곧 근거다. 그래서 막는다.
-    withheld = bool(skipped) and not args.allow_partial
-    if withheld:
+    is_withheld = bool(skipped) and not args.allow_partial
+    if is_withheld:
         verdict = "withheld"
     elif skipped:
-        verdict = "pass_partial" if both else "fail_partial"
+        verdict = "pass_partial" if is_pass else "fail_partial"
     else:
-        verdict = "pass" if both else "fail"
+        verdict = "pass" if is_pass else "fail"
 
-    if withheld:
+    if is_withheld:
         more = " …" if len(skipped) > 5 else ""
-        print(f"요청 {len(ids)}장 중 {len(skipped)}장이 빠졌다: {skipped[:5]}{more}")
+        print(f"요청 {len(image_ids)}장 중 {len(skipped)}장이 빠졌다: {skipped[:5]}{more}")
         print("**판정을 내지 않는다.** run_merge.py 로 빠진 사진을 채우거나,")
         print("표본이 줄어도 된다면 --allow-partial 을 줄 것.")
     else:
-        label = "통과" if both else "미달"
+        result_text = "통과" if is_pass else "미달"
         if skipped:
-            label += f" (부분 표본 — 요청 {len(ids)}장 중 {n}장만 쟀다)"
-        print(f"G3 → {label} (둘 다 충족해야 한다)")
+            result_text += f" (부분 표본 — 요청 {len(image_ids)}장 중 {num_images}장만 쟀다)"
+        print(f"G3 → {result_text} (둘 다 충족해야 한다)")
         print()
-        print("이 숫자를 docs/gates.md 에 적기 전에 위 정의를 팀이 확인할 것.")
-        print("판정 근거가 된 산출물의 커밋 해시도 함께 적을 것.")
+        print("위 정의(세는 방법)는 팀 확인 전이다.")
 
     # 판정을 안 내는 경우에도 **반드시 쓴다.** 같은 경로를 다시 쓰는 습관이라,
     # 안 쓰고 나가면 앞선 실행의 "통과" 가 그대로 남아 그게 근거로 읽힌다.
     # verdict 는 pass / fail / pass_partial / fail_partial / withheld / no_data 다 —
-    # 읽는 쪽이 n_images 와 skipped 를 따로 들여다보지 않아도 알 수 있게 한다.
+    # 읽는 쪽이 num_images 와 skipped 를 따로 들여다보지 않아도 알 수 있게 한다.
     if args.json:
-        _write_json(
+        _save_json(
             args.json,
             {
                 "tau": args.tau,
-                "n_requested": len(ids),
-                "n_images": n,
+                "num_requested": len(image_ids),
+                "num_images": num_images,
                 "skipped": skipped,
-                "partial": bool(skipped),
-                "mean_isolated": mean_iso,
-                "visibility": vis,
-                "visibility_all": vis_all,
-                "criteria": {"min_isolated": MIN_ISOLATED, "max_visibility": MAX_VISIBILITY},
+                "is_partial": bool(skipped),
+                "mean_isolated": mean_isolated,
+                "visibility": visibility,
+                "visibility_all": visibility_all,
+                "criteria": criteria,
                 "verdict": verdict,
                 "images": rows,
             },
         )
-    return 2 if withheld else 0
+    return 2 if is_withheld else 0
 
 
 if __name__ == "__main__":
