@@ -4,6 +4,7 @@
 //
 // 그래프 타입(GraphFile)은 예은 인계 문서의 스키마 1.1 안을 그대로 옮겼다.
 // scripts/gen_schema.py 가 생기면 그 출력으로 교체한다. 필드 이름을 여기서 바꾸지 않는다.
+// Graph* 필드 집합은 tests/graph/test_schema_dts.py 가 Python GRAPH_SCHEMA 와 대조한다.
 
 export interface AdjacencyPair {
   a: number // region_id
@@ -39,20 +40,32 @@ export type EdgeType = 'adj' | 'nonadj'
 export interface GraphEdge {
   u: number // 가리는 쪽 (앞)
   v: number // 가려지는 쪽 (뒤)
-  w: number // 신뢰도 0..1
+  w: number // 솔버 가중치 0..1 (정의 미확정, 지금은 confidence 로 채움)
   type: EdgeType
   boundary_len: number | null // adj 는 px 정수, nonadj 는 null
   // ---- 1.1 에서 추가. 1.0 파일에는 없다 ----
   deleted?: boolean // 순환 해소 과정에서 삭제된 간선
   in_cycle_adj?: boolean
   in_cycle_all?: boolean
+  confidence?: number | null // 관계 추출 원래 신뢰도 0..1, 측정 못 했으면 null
+}
+
+// 방향을 정하지 못한 쌍 (a < b). 순서 제약이 아니라서 edges 에 넣지 않는다. 1.1 에서 추가
+export interface GraphUndecided {
+  a: number // region_id
+  b: number // region_id
+  kind: EdgeType
+  boundary_len: number | null // adj 는 px 정수, nonadj 는 null
+  confidence: number | null
 }
 
 export interface GraphFile {
   schema_version: string
+  image_id?: string // 1.1 에서 필수. 1.0 파일에는 없다
   image: GraphImage
   vertices: GraphVertex[]
   edges: GraphEdge[]
+  undecided?: GraphUndecided[] // 1.1 에서 추가
 }
 
 export interface AssignFile {

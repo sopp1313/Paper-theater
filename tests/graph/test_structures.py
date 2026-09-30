@@ -6,7 +6,7 @@ import jsonschema
 import pytest
 
 from paper_theater.graph import structures
-from paper_theater.graph.structures import Edge, RegionGraph, Vertex, is_in_front
+from paper_theater.graph.structures import Edge, RegionGraph, Undecided, Vertex, is_in_front
 from paper_theater.io import schema
 
 
@@ -20,7 +20,7 @@ def make_vertex(rid: int, **kw) -> Vertex:
 
 
 def make_graph() -> RegionGraph:
-    g = RegionGraph(1920, 1080)
+    g = RegionGraph(1920, 1080, "img_0001")
     for rid, d in [(5, 1.0), (2, 2.0), (9, 3.0)]:
         g.add_vertex(make_vertex(rid, depth_repr=d))
     g.add_edge(Edge(5, 2, 0.87, "adj", 340))
@@ -95,6 +95,93 @@ def test_add_edge_errors():
     g.add_edge(Edge(0, 1, 0.5, "adj", 1))
     with pytest.raises(ValueError):
         g.add_edge(Edge(0, 1, 0.9, "nonadj"))
+
+
+def two_vertex_graph() -> RegionGraph:
+    g = RegionGraph(10, 10, "img")
+    g.add_vertex(make_vertex(0))
+    g.add_vertex(make_vertex(1))
+    return g
+
+
+def test_reverse_edge_rejected():
+    # 한 쌍에 살아 있는 방향은 하나뿐이다 (길이 2 순환 금지)
+    g = two_vertex_graph()
+    g.add_edge(Edge(0, 1, 0.5, "adj", 1))
+    with pytest.raises(ValueError, match="reverse"):
+        g.add_edge(Edge(1, 0, 0.5, "adj", 1))
+    with pytest.raises(ValueError, match="reverse"):
+        g.add_edge(Edge(1, 0, 0.5, "nonadj"))
+
+
+def test_deleted_edge_exempt_from_reverse_check():
+    g = two_vertex_graph()
+    g.add_edge(Edge(0, 1, 0.9, "adj", 1))
+    g.add_edge(Edge(1, 0, 0.2, "adj", 1, deleted=True))
+    assert [(e.u, e.v, e.deleted) for e in g.edges] == [(0, 1, False), (1, 0, True)]
+    # 지운 간선은 nx 에 없어서 bounds / cycles 가 보지 않는다
+    assert list(g.nx.edges) == [(0, 1)]
+
+
+def test_deleted_first_then_live_reverse_allowed():
+    g = two_vertex_graph()
+    g.add_edge(Edge(1, 0, 0.2, "adj", 1, deleted=True))
+    g.add_edge(Edge(0, 1, 0.9, "adj", 1))
+    assert list(g.nx.edges) == [(0, 1)]
+
+
+def test_same_direction_duplicate_rejected_even_if_deleted():
+    g = two_vertex_graph()
+    g.add_edge(Edge(0, 1, 0.9, "adj", 1, deleted=True))
+    with pytest.raises(ValueError, match="duplicate"):
+        g.add_edge(Edge(0, 1, 0.9, "adj", 1))
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        (1, 0, "adj", 3, None),  # a < b 여야 한다
+        (0, 0, "adj", 3, None),
+        (0, 1, "adj", None, None),
+        (0, 1, "adj", 0, None),
+        (0, 1, "nonadj", 3, None),
+        (0, 1, "sideways", None, None),
+        (0, 1, "adj", 3, 1.5),
+    ],
+)
+def test_undecided_validation(args):
+    with pytest.raises(ValueError):
+        Undecided(*args)
+
+
+def test_undecided_kept_out_of_nx():
+    g = two_vertex_graph()
+    g.add_undecided(Undecided(0, 1, "adj", 4, None))
+    assert g.undecided == [Undecided(0, 1, "adj", 4, None)]
+    assert g.nx.number_of_edges() == 0
+
+
+def test_undecided_conflicts():
+    g = two_vertex_graph()
+    g.add_undecided(Undecided(0, 1, "adj", 4, None))
+    with pytest.raises(ValueError):
+        g.add_undecided(Undecided(0, 1, "nonadj"))
+    with pytest.raises(ValueError):
+        g.add_edge(Edge(1, 0, 0.5, "adj", 4))
+    with pytest.raises(ValueError):
+        g.add_undecided(Undecided(0, 7, "nonadj"))
+
+    g2 = two_vertex_graph()
+    g2.add_edge(Edge(1, 0, 0.5, "adj", 4))
+    with pytest.raises(ValueError):
+        g2.add_undecided(Undecided(0, 1, "adj", 4))
+
+
+def test_edge_confidence_range():
+    Edge(0, 1, 0.5, "adj", 1, confidence=None)
+    Edge(0, 1, 0.5, "adj", 1, confidence=1.0)
+    with pytest.raises(ValueError):
+        Edge(0, 1, 0.5, "adj", 1, confidence=-0.1)
 
 
 def test_index_mapping():
