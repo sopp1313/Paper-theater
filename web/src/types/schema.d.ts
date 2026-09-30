@@ -40,7 +40,7 @@ export type EdgeType = 'adj' | 'nonadj'
 export interface GraphEdge {
   u: number // 가리는 쪽 (앞)
   v: number // 가려지는 쪽 (뒤)
-  w: number // 솔버 가중치 0..1 (정의 미확정, 지금은 confidence 로 채움)
+  w: number // 순환 해소 비용 (px 단위 기대 피해, 상한 없음)
   type: EdgeType
   boundary_len: number | null // adj 는 px 정수, nonadj 는 null
   // ---- 1.1 에서 추가. 1.0 파일에는 없다 ----

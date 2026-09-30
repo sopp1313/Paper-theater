@@ -129,7 +129,7 @@ def compute_layers(edges: list[dict], regions: list[int]) -> dict[int, int]:
     """
     import networkx as nx
 
-    from paper_theater.graph.cycles import strongly_connected_components
+    from paper_theater.graph.bounds import condensed_levels
 
     graph = nx.DiGraph()
     graph.add_nodes_from(regions)
@@ -138,24 +138,7 @@ def compute_layers(edges: list[dict], regions: list[int]) -> dict[int, int]:
             graph.add_edge(edge["a"], edge["b"])  # a 가 앞
         elif edge["direction"] == -1:
             graph.add_edge(edge["b"], edge["a"])
-
-    scc_of = {}
-    sccs = strongly_connected_components(graph)
-    for scc_id, scc in enumerate(sccs):
-        for region_id in scc:
-            scc_of[region_id] = scc_id
-
-    condensed = nx.DiGraph()
-    condensed.add_nodes_from(range(len(sccs)))
-    for u, v in graph.edges():
-        if scc_of[u] != scc_of[v]:
-            condensed.add_edge(scc_of[u], scc_of[v])
-
-    levels = {node: 0 for node in condensed.nodes}
-    for node in nx.topological_sort(condensed):
-        for successor in condensed.successors(node):
-            levels[successor] = max(levels[successor], levels[node] + 1)
-    return {region_id: levels[scc_of[region_id]] for region_id in regions}
+    return condensed_levels(graph)
 
 
 # ---------------------------------------------------------------------------

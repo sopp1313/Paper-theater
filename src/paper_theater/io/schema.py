@@ -5,9 +5,8 @@ import json
 from pathlib import Path
 
 import jsonschema
-import networkx as nx
 
-from paper_theater.graph.cycles import cyclic_components
+from paper_theater.graph.cycles import scc_ids
 from paper_theater.graph.structures import (
     SCHEMA_VERSION,
     Edge,
@@ -68,7 +67,7 @@ GRAPH_SCHEMA_V10: dict = {
                 "properties": {
                     "u": {"type": "integer", "minimum": 0},
                     "v": {"type": "integer", "minimum": 0},
-                    "w": {"type": "number", "minimum": 0, "maximum": 1},
+                    "w": {"type": "number", "minimum": 0},
                     "type": {"enum": ["adj", "nonadj"]},
                     "boundary_len": _INT_OR_NULL,
                 },
@@ -134,18 +133,6 @@ def validate(data: dict) -> None:
     jsonschema.validate(data, _SCHEMAS[version], cls=jsonschema.Draft202012Validator)
 
 
-def _scc_ids(g: RegionGraph, scope: str) -> dict[int, int]:
-    """region_id → 순환 성분 번호. 삭제된 간선은 g.nx 에 없어서 저절로 빠진다."""
-    sub = nx.DiGraph()
-    sub.add_nodes_from(g.nx.nodes)
-    sub.add_edges_from(
-        (u, v)
-        for u, v, d in g.nx.edges(data=True)
-        if scope == "all" or d["edge"].type == "adj"
-    )
-    return {rid: i for i, c in enumerate(cyclic_components(sub)) for rid in c}
-
-
 def _in_cycle(e: Edge, scc: dict[int, int], scope: str) -> bool:
     if e.deleted or (scope == "adj" and e.type != "adj"):
         return False
@@ -156,7 +143,7 @@ def to_dict(g: RegionGraph) -> dict:
     """항상 1.1 로 쓴다. scc_id_* / in_cycle_* 는 여기서 계산한다."""
     if not g.image_id:
         raise ValueError("RegionGraph.image_id is required to write schema 1.1")
-    scc_adj, scc_all = _scc_ids(g, "adj"), _scc_ids(g, "all")
+    scc_adj, scc_all = scc_ids(g, "adj"), scc_ids(g, "all")
     return {
         "schema_version": SCHEMA_VERSION,
         "image_id": g.image_id,

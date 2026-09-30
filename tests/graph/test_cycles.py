@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import networkx as nx
 import pytest
 
 from paper_theater.graph.cycles import (
     cyclic_components,
     is_dag,
+    scc_ids,
+    scope_graph,
     strongly_connected_components,
     topological_order,
 )
+from paper_theater.io import schema
 from paper_theater.graph.synth import inject_cycles, random_dag
 
 CASES = [
@@ -142,3 +148,49 @@ def test_deep_graph_does_not_recurse():
     assert topological_order(chain) == list(range(n))
     ring = digraph(n, [(i, (i + 1) % n) for i in range(n)])
     assert strongly_connected_components(ring) == [list(range(n))]
+
+
+# ---------------------------------------------------------------------------
+# 간선 범위 (scc.ts 의 inScope 와 같은 규칙)
+# ---------------------------------------------------------------------------
+
+_ROOT = Path(__file__).resolve().parents[2]
+EXAMPLE_01 = _ROOT / "tests" / "fixtures" / "example_01_graph.json"  # handoff-week2.md 예시
+SAMPLE_V11 = _ROOT / "web" / "public" / "dummy" / "graph_v11_sample.json"
+
+
+def test_scope_splits_adjacent_and_nonadjacent_cycles():
+    g = schema.load(EXAMPLE_01)
+    assert cyclic_components(scope_graph(g, "adj")) == [[0, 1, 2]]
+    assert cyclic_components(scope_graph(g, "all")) == [[0, 1, 2], [3, 4, 5]]
+    assert scope_graph(g, "adj").number_of_edges() == 7
+    assert scope_graph(g, "all").number_of_edges() == 8
+
+
+def test_scope_keeps_every_vertex():
+    g = schema.load(EXAMPLE_01)
+    assert sorted(scope_graph(g, "adj").nodes) == list(range(7))
+
+
+def test_scope_excludes_deleted_edges():
+    g = schema.load(SAMPLE_V11)
+    deleted = [(e.u, e.v) for e in g.edges if e.deleted]
+    assert deleted
+    for scope in ("adj", "all"):
+        sub = scope_graph(g, scope)
+        assert not any(sub.has_edge(u, v) for u, v in deleted)
+
+
+def test_scc_ids_match_stored_json_fields():
+    data = json.loads(EXAMPLE_01.read_text(encoding="utf-8"))
+    g = schema.from_dict(data)
+    for scope in ("adj", "all"):
+        ids = scc_ids(g, scope)
+        for v in data["vertices"]:
+            assert ids.get(v["region_id"]) == v[f"scc_id_{scope}"]
+
+
+def test_scope_rejects_unknown_name():
+    g = schema.load(EXAMPLE_01)
+    with pytest.raises(ValueError):
+        scope_graph(g, "nonadj")

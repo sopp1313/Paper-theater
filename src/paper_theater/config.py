@@ -361,6 +361,13 @@ class OptimizationSpec:
     # 시트 배정(3.2) 담당인 이예은이 정한다. 여기에 1.0 같은 그럴듯한 값을
     # 미리 박아두면 그 값으로 실험이 돌아간 뒤에야 알게 된다.
 
+    edge_weight_eps: float = 1e-3
+    """ε — 간선 가중치 w = ε·|Δd| 의 계수. 비인접 간선과 confidence 가 없는 인접 간선에 쓴다.
+
+    인접 간선 w = boundary_len × confidence (px 단위) 보다 작게 두어 비인접을 먼저
+    끊되, 깊이 차가 큰 관계는 더 보존한다. 2026-09-30 확정 (graph/from_relation.py).
+    """
+
     exact_solve_max_vertices: int = 30
     """정확해를 시도하는 정점 수 상한 (G5). 초과하면 근사만 보고한다."""
 

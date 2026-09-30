@@ -23,6 +23,22 @@ def min_sheets(g: nx.DiGraph) -> int:
     return longest_path_length(g) + 1 if g.number_of_nodes() else 0
 
 
+def condensed_levels(g: nx.DiGraph) -> dict[int, int]:
+    """순환을 SCC 하나로 축약한 뒤의 earliest_levels. 같은 SCC 는 같은 수준이다.
+
+    순환 안에서는 앞뒤를 정할 수 없으므로 한 시트에 둘 수밖에 없다. DAG 면
+    earliest_levels 와 같다.
+    """
+    c = nx.condensation(g)
+    level = earliest_levels(c)
+    return {v: level[c.graph["mapping"][v]] for v in sorted(g.nodes)}
+
+
+def condensed_min_sheets(g: nx.DiGraph) -> int:
+    """SCC 축약 후 필요한 최소 시트 수 (최장 경로 + 1). 빈 그래프면 0."""
+    return max(condensed_levels(g).values(), default=-1) + 1
+
+
 def latest_levels(g: nx.DiGraph, k: int) -> dict[int, int]:
     """k 장 중 노드별 가장 뒤 시트 수준. k < min_sheets 면 ValueError."""
     need = min_sheets(g)

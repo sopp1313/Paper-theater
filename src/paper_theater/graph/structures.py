@@ -66,8 +66,9 @@ class Vertex:
 class Edge:
     """u 가 v 보다 앞이라는 뜻의 방향 간선.
 
-    w 는 솔버가 쓰는 가중치, confidence 는 관계 추출이 낸 원래 신뢰도다
-    (None 은 측정하지 못함). deleted 는 순환 해소 과정에서 지운 간선이다.
+    w 는 순환 해소 비용 (px 단위 기대 피해, >= 0, 상한 없음 — 정의는
+    graph/from_relation.py ``edge_weight``), confidence 는 관계 추출이 낸 원래
+    신뢰도다 (None 은 측정하지 못함). deleted 는 순환 해소 과정에서 지운 간선이다.
     """
 
     u: int
@@ -81,8 +82,8 @@ class Edge:
     def __post_init__(self) -> None:
         if self.u == self.v:
             raise ValueError(f"self-loop not allowed: {self.u}")
-        if not 0.0 <= self.w <= 1.0:
-            raise ValueError(f"w must be in [0, 1], got {self.w}")
+        if not self.w >= 0.0:  # nan 도 거부한다
+            raise ValueError(f"w must be >= 0, got {self.w}")
         _check_boundary_len(self.type, self.boundary_len)
         _check_confidence(self.confidence)
 

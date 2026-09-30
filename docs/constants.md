@@ -159,6 +159,15 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 `0.0`은 "측정했고 0이었다"는 뜻이라 구별되어야 한다. 이 구분이 입출력
 형식에 어떻게 반영될지는 0-8b(스키마 정본, 담당 이예은)에서 정한다.
 
+## 최적화 파라미터 (제안서 3.1~3.2)
+
+`config.OptimizationSpec`. 간선 가중치 w의 정의는 `graph/from_relation.py` `edge_weight`
+와 `docs/handoff-week2.md` 「간선 가중치 w」에 있다.
+
+| 이름 | 값 | 근거 |
+| --- | --- | --- |
+| `edge_weight_eps` (ε) | 1e-3 | 간선 가중치 w = ε·\|Δd\| 계수 (비인접, confidence 없는 인접). 인접은 w = boundary_len × confidence. 2026-09-30 확정 |
+
 ## 미정 상수
 
 `src/paper_theater/config.py`에서 `Tbd` 센티넬로 두었다. 산술에 쓰이면 그 자리에서
