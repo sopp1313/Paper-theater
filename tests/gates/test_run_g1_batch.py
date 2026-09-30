@@ -1,7 +1,7 @@
 """게이트 배치 스크립트 — 분할·깊이 산출물을 미리 둔 toy 로 통계 단계와 건너뛰기·실패 처리를 본다.
 
 분할·깊이 모델은 부르지 않는다. 산출물이 있으면 건너뛰는 것이 스크립트 계약이므로,
-<preset>/<id>/labels.npy · depth.npz 를 미리 두면 모델 없이 끝까지 돈다.
+<preset>/<id>/labels.npy 와 _shared/<id>/depth.npz 를 미리 두면 모델 없이 끝까지 돈다.
 """
 
 from __future__ import annotations
@@ -33,11 +33,14 @@ def _run(raw: Path, out: Path, *extra: str, taus=("0.05", "0.5")) -> subprocess.
     )
 
 
-def _place(out: Path, preset: str, name: str, labels, depth) -> None:
-    folder = out / preset / name
-    folder.mkdir(parents=True)
-    np.save(folder / "labels.npy", labels)
-    np.savez(folder / "depth.npz", depth=depth)
+def _place(out: Path, name: str, labels, depth) -> None:
+    for preset in PRESETS:
+        folder = out / preset / name
+        folder.mkdir(parents=True)
+        np.save(folder / "labels.npy", labels)
+    shared = out / "_shared" / name
+    shared.mkdir(parents=True)
+    np.savez(shared / "depth.npz", depth=depth)
 
 
 def _prepare(tmp_path: Path, names=("toy", "broken")) -> tuple[Path, Path]:
@@ -47,9 +50,8 @@ def _prepare(tmp_path: Path, names=("toy", "broken")) -> tuple[Path, Path]:
     raw.mkdir()
     for name in names:
         Image.fromarray((depth * 255).astype(np.uint8)).save(raw / f"{name}.png")
-        for preset in PRESETS:
-            # 크기가 다른 깊이맵 → 통계 단계에서 실패해야 한다
-            _place(out, preset, name, labels, depth[:32] if name == "broken" else depth)
+        # 크기가 다른 깊이맵 → 통계 단계에서 실패해야 한다
+        _place(out, name, labels, depth[:32] if name == "broken" else depth)
     return raw, out
 
 
@@ -82,7 +84,9 @@ def test_batch_writes_csvs_and_logs_failures(tmp_path):
     assert g3[0]["d_all_px"] == "246"
 
     _, free = _csv(out / "freedom.csv")
-    assert {r["method"] for r in free} == {"A_adj", "B_all"}
+    assert {(r["tau"], r["method"]) for r in free} == {
+        (t, m) for t in ("raw", "0.05") for m in ("A_adj", "B_all")
+    }
     _, curve = _csv(out / "freedom_curve.csv")
     assert curve and all(int(r["k"]) >= 1 for r in curve)
 
@@ -92,8 +96,10 @@ def test_batch_writes_csvs_and_logs_failures(tmp_path):
     assert not (out / "default" / "broken" / "g1_stats.json").exists()
 
     summary = json.loads((out / "gate_summary.json").read_text(encoding="utf-8"))
-    assert summary["is_judged"] is False  # --sample all 은 참고값이다
-    assert set(summary["presets"]) == set(PRESETS)
+    assert summary["is_judged"] is False  # 판정 표본 10장이 폴더에 없다
+    assert set(summary["reference"]["presets"]) == set(PRESETS)
+    assert set(summary["reference"]["presets"]["default"]["freedom"]) == {"raw", "0.05"}
+    assert summary["judged"]["presets"]["default"]["g1"]["num_images"] == 0
 
 
 def test_batch_reuses_existing_stats(tmp_path):
@@ -112,21 +118,36 @@ def test_batch_reuses_existing_stats(tmp_path):
 
 def test_single_preset_touches_only_its_folder(tmp_path):
     raw, out = _prepare(tmp_path, ("toy",))
-    assert _run(raw, out, "--sam-preset", "week3").returncode == 0
+    _run(raw, out, "--sam-preset", "week3")
     assert (out / "week3" / "toy" / "g1_stats.json").exists()
     assert not (out / "default" / "toy" / "g1_stats.json").exists()
     summary = json.loads((out / "gate_summary.json").read_text(encoding="utf-8"))
     assert summary["sam_presets"] == ["week3"] and summary["is_judged"] is False
 
 
-def test_judged_sample_needs_all_ten_images(tmp_path):
-    """판정 표본이 폴더에 다 없으면 판정을 내지 않고 종료 코드 1."""
-    raw, out = _prepare(tmp_path, ("p021_indoor_cc0",))
-    proc = _run(raw, out, "--sample", "judged")
+def test_depth_is_shared_across_presets(tmp_path):
+    """깊이는 SAM 프리셋과 무관하다. _shared 한 벌을 두 프리셋이 읽는다."""
+    raw, out = _prepare(tmp_path, ("toy",))
+    assert _run(raw, out).returncode == 1  # 판정 표본이 없어 1, 실패는 없다
+    assert not (out / "default" / "toy" / "depth.npz").exists()
+    for preset in PRESETS:
+        assert (out / preset / "toy" / "g1_stats.json").exists()
+    summary = json.loads((out / "gate_summary.json").read_text(encoding="utf-8"))
+    assert summary["failed"] == []
+
+
+def test_judged_sample_is_split_from_reference(tmp_path):
+    """폴더에 판정 표본이 일부만 있으면 판정은 보류하고, 참고값은 전체로 낸다."""
+    raw, out = _prepare(tmp_path, ("p021_indoor_cc0", "toy"))
+    proc = _run(raw, out)
     assert proc.returncode == 1
     summary = json.loads((out / "gate_summary.json").read_text(encoding="utf-8"))
     assert summary["is_judged"] is False
     assert len(summary["missing"]) == 9
+    assert summary["judged"]["presets"]["default"]["g1"]["num_images"] == 1
+    assert summary["reference"]["presets"]["default"]["g1"]["num_images"] == 2
+    _, cycle = _csv(out / "cycle_stats.csv")
+    assert {(r["image_id"], r["judged"]) for r in cycle} == {("p021_indoor_cc0", "1"), ("toy", "0")}
     assert "참고값 — 판정 조건 미충족" in (out / "g1_batch.log").read_text(encoding="utf-8")
 
 
@@ -136,6 +157,25 @@ def test_category_column_comes_from_sources_csv(tmp_path):
     (raw / "SOURCES.csv").write_text("image_id,type\ntoy,object\n", encoding="utf-8")
     _run(raw, out)
     fields, cycle = _csv(out / "cycle_stats.csv")
-    assert fields[-2:] == ["sam_preset", "category"]
+    assert fields[-3:] == ["sam_preset", "category", "judged"]
     assert {r["category"] for r in cycle} == {"object"}
     assert "adj · object: 1/1장" in (out / "g1_batch.log").read_text(encoding="utf-8")
+
+
+def test_ids_limits_images_and_withholds_verdict(tmp_path):
+    """--ids 는 지정한 사진만 돌리고, 판정은 보류한다 (참고값만)."""
+    raw, out = _prepare(tmp_path, ("p021_indoor_cc0", "toy"))
+    proc = _run(raw, out, "--ids", "toy")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    summary = json.loads((out / "gate_summary.json").read_text(encoding="utf-8"))
+    assert summary["ids"] == ["toy"] and summary["num_images"] == 1
+    assert summary["is_judged"] is False and summary["missing"] == []
+    assert not (out / "default" / "p021_indoor_cc0" / "g1_stats.json").exists()
+    assert "--ids 지정, 판정 보류" in (out / "g1_batch.log").read_text(encoding="utf-8")
+
+
+def test_ids_rejects_unknown_image(tmp_path):
+    raw, out = _prepare(tmp_path, ("toy",))
+    proc = _run(raw, out, "--ids", "toy,nope")
+    assert proc.returncode == 2
+    assert "nope" in proc.stderr

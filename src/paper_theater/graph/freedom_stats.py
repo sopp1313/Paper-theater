@@ -7,6 +7,8 @@ DAG 를 먼저 만든다.
 - **판정값 (순환 처리 A)** — 인접 간선(adj)만으로 ``greedy_assign`` 을 돌려 얻은 DAG
   (``GreedyAssignment.dag``). K = 그 DAG 의 최소 시트 수에서 freedom ≥ 2 인 정점 비율.
   표본 전체를 합산해 나눈다 (Σ freedom≥2 정점 / Σ 정점). **20 % 이상이면 통과.**
+- **그래프** — G3 와 같이 병합 전(raw) 과 τ = 0.05 둘 다 (``supports.tau_graphs``).
+  **두 그래프 모두 20 % 이상이어야 통과.**
 - **참고값 (순환 처리 B)** — 비인접까지(all) 넣은 그래프를 SCC 로 축약해 같은 값을 낸다.
 
 곡선은 K = 최소 시트 수부터 ``CFG.max_sheets_by_thickness`` 까지 (``bounds.freedom_curve``).
@@ -28,6 +30,10 @@ from paper_theater.graph.bounds import (
 )
 from paper_theater.graph.cycles import scope_graph
 from paper_theater.graph.structures import RegionGraph
+from paper_theater.graph.supports import G3_TAUS, g3_verdict
+
+FREEDOM_TAUS = G3_TAUS
+"""docs/gates.md Y3-1 — 병합 전(raw) 과 τ = 0.05 모두 기준을 넘어야 통과."""
 
 FREEDOM_MIN_PCT = 20.0
 """Y3-1 기준 — K = 최소 시트 수에서 freedom ≥ 2 정점 비율 [%] (이상이면 통과)."""
@@ -37,8 +43,8 @@ JUDGED_METHOD = "A_adj"
 
 METHODS = ("A_adj", "B_all")
 
-FREEDOM_COLUMNS = ("image_id", "method", "k_min", "n_vertices", "n_free", "pct_free")
-CURVE_COLUMNS = ("image_id", "method", "k", "n_vertices", "mean_freedom", "n_fixed")
+FREEDOM_COLUMNS = ("image_id", "tau", "method", "k_min", "n_vertices", "n_free", "pct_free")
+CURVE_COLUMNS = ("image_id", "tau", "method", "k", "n_vertices", "mean_freedom", "n_fixed")
 
 
 def _row(image_id, method, k_min, f: Mapping[int, int]) -> dict[str, Any]:
@@ -82,7 +88,8 @@ def freedom_rows(
         )
         for point in points
     ]
-    return rows, [{col: c[col] for col in CURVE_COLUMNS} for c in curves]
+    # tau 열은 freedom_rows_by_tau 가 붙인다
+    return rows, [{col: c[col] for col in CURVE_COLUMNS if col != "tau"} for c in curves]
 
 
 def freedom_summary(rows: Iterable[Mapping[str, Any]], method: str = JUDGED_METHOD) -> dict[str, Any]:
@@ -99,3 +106,20 @@ def freedom_summary(rows: Iterable[Mapping[str, Any]], method: str = JUDGED_METH
         "pct_free": pct,
         "passed": (pct >= FREEDOM_MIN_PCT) if method == JUDGED_METHOD and pct is not None else None,
     }
+
+
+def freedom_rows_by_tau(
+    graphs: Iterable[tuple[str, Any, RegionGraph]], k_max: int | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """``supports.tau_graphs`` 결과마다 :func:`freedom_rows` — 줄마다 ``tau`` 열을 붙인다."""
+    rows, curves = [], []
+    for tau, _labels, g in graphs:
+        r, c = freedom_rows(g, k_max)
+        rows += [{"tau": tau, **x} for x in r]
+        curves += [{"tau": tau, **x} for x in c]
+    return rows, curves
+
+
+def freedom_verdict(summaries: Mapping[str, Mapping[str, Any]]) -> bool | None:
+    """τ 마다의 A_adj 요약 → 판정. **모든 τ 가 통과해야 통과** (G3 와 같은 규칙)."""
+    return g3_verdict(summaries)

@@ -40,8 +40,11 @@
   무엇으로 고르느냐가 판정을 바꾸지 않게 하려는 것이다. `week3` 는 3주차 잠정 판정의
   명령줄 값(pps 48 · pred_iou 0.80 · stability 0.88 · min_area 1000,
   `config.PixelSpec.sam_preset_week3`)이고 `default` 는 config 기본값이다.
-  `python scripts/run_g1_batch.py --sample judged` (기본 `--sam-preset both`) 가 두 프리셋을
-  `data/out/<preset>/<id>/` 에 따로 돌리고 판정한다. 다른 조합은 참고값으로만 적힌다
+  `python scripts/run_g1_batch.py` (기본 `--sam-preset both`) 가 두 프리셋을
+  `data/out/<preset>/<id>/` 에 따로 돌린다 (깊이는 프리셋과 무관해 `data/out/_shared/<id>/` 에
+  한 번만 추정해 공유). 판정 표본 10장의 판정과 폴더 전체(54장)의 참고값을 한 번에 내고,
+  둘이 엇갈리면 로그와 `gate_summary.json` 의 `disagreements` 에 적는다. 한 프리셋만
+  돌리면 참고값으로만 적힌다
 
 > **10장 표본은 1장 = 10 %p 이므로 판정은 잠정이며, 54장 참고값을 함께 보고한다.**
 
@@ -115,8 +118,11 @@
   무엇으로 고르느냐가 판정을 바꾸지 않게 하려는 것이다. `week3` 는 3주차 잠정 판정의
   명령줄 값(pps 48 · pred_iou 0.80 · stability 0.88 · min_area 1000,
   `config.PixelSpec.sam_preset_week3`)이고 `default` 는 config 기본값이다.
-  `python scripts/run_g1_batch.py --sample judged` (기본 `--sam-preset both`) 가 두 프리셋을
-  `data/out/<preset>/<id>/` 에 따로 돌리고 판정한다. 다른 조합은 참고값으로만 적힌다
+  `python scripts/run_g1_batch.py` (기본 `--sam-preset both`) 가 두 프리셋을
+  `data/out/<preset>/<id>/` 에 따로 돌린다 (깊이는 프리셋과 무관해 `data/out/_shared/<id>/` 에
+  한 번만 추정해 공유). 판정 표본 10장의 판정과 폴더 전체(54장)의 참고값을 한 번에 내고,
+  둘이 엇갈리면 로그와 `gate_summary.json` 의 `disagreements` 에 적는다. 한 프리셋만
+  돌리면 참고값으로만 적힌다
 - 간선 범위: **인접 간선(`type = "adj"`)만.** `deleted` 간선과 방향 미정 쌍은 넣지 않는다 (G1 과 같은 규칙)
 - 층(시트 대용): 위 간선으로 만든 그래프를 SCC 로 축약한 뒤의 최장경로 레벨
   (`graph/bounds.py` 의 `condensed_levels`). 0 층이 맨 앞. 3.2(시트 배정 정수계획)가
@@ -157,7 +163,7 @@
 | 항목 | 값 |
 | --- | --- |
 | 판정일 | |
-| 측정 표본 | |
+| 측정 표본 | 판정 10장(G1과 동일), 54장 참고값 병기. 둘의 판정이 엇갈리면 보고서에 명시 |
 | 이미지당 고립 성분 평균 (F2) — raw / τ=0.05 × SAM default / week3 | |
 | 직선 지지의 절단 가시성 (D_all 대비) — raw / τ=0.05 × SAM default / week3 | |
 | 참고: 고립 성분 평균 F0 / F1, 가시성 D_occ 대비 | |
@@ -171,7 +177,8 @@
 - 측정값: K = 최소 시트 수에서 **freedom ≥ 2 인 정점의 비율**. freedom(v) = latest − earliest + 1
   (`graph/bounds.py`). 표본 전체를 합산해 나눈다 (Σ freedom≥2 정점 / Σ 정점)
 - 기준: **20 % 이상이면 통과**
-- 그래프: 병합 전 그래프(τ 없음), **인접 간선(adj)만**
+- 그래프: **병합 전(τ 없음)과 τ = 0.05 둘 다 잰다. 두 그래프 모두 20 % 이상이어야 통과다**
+  (G3 와 같은 규칙). 간선은 **인접 간선(adj)만**
 - 순환 처리: **A — adj 그래프로 `greedy_assign(g, "adj")` 을 돌려 얻은 DAG**
   (`GreedyAssignment.dag`, 버린 간선 제외). K 는 그 DAG 의 최소 시트 수다
 - SAM 설정: G1 과 같다 — default 와 week3 두 프리셋 모두 통과해야 통과
@@ -183,8 +190,8 @@
 | 항목 | 값 |
 | --- | --- |
 | 판정일 | |
-| 측정 표본 | |
-| freedom ≥ 2 정점 비율 (A, adj) — SAM default / week3 | |
+| 측정 표본 | 판정 10장(G1과 동일), 54장 참고값 병기. 둘의 판정이 엇갈리면 보고서에 명시 |
+| freedom ≥ 2 정점 비율 (A, adj) — raw / τ=0.05 × SAM default / week3 | |
 | 참고: B (all, SCC 축약) | |
 | 판정 | ☐ 통과 ☐ 미달 |
 | 커밋 | |

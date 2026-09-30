@@ -232,25 +232,42 @@ def support_stats(labels: np.ndarray, g: RegionGraph, w_f_px: float | None = Non
     }
 
 
-def g3_rows(
+def tau_graphs(
     labels: np.ndarray, depth: np.ndarray, *, image_id: str, raw_graph: RegionGraph | None = None
-) -> list[dict[str, Any]]:
-    """한 장의 G3 값을 :data:`G3_TAUS` 마다 (``tau`` 열 포함, per_layer 포함).
+) -> list[tuple[str, np.ndarray, RegionGraph]]:
+    """:data:`G3_TAUS` 마다 (τ, 라벨맵, 그래프). 병합은 여기서 한 번만 한다.
 
-    ``raw_graph`` 를 주면 병합 전 그래프를 다시 만들지 않는다. τ = 0.05 는 여기서
-    ``merge_regions`` 로 병합한다.
+    G3 와 Y3-1 자유도가 같은 그래프를 쓴다. 그래프는 비인접 간선까지 넣는다 —
+    G3 · 자유도 판정값은 인접 간선만 쓰고, 비인접은 자유도 참고값(B_all)에만 쓰인다.
+    ``raw_graph`` 를 주면 병합 전 그래프를 다시 만들지 않는다.
     """
     from paper_theater.graph.from_relation import graph_from_labels
     from paper_theater.pixel.merge import merge_regions
 
     if raw_graph is None:
-        raw_graph = graph_from_labels(labels, depth, image_id=image_id, nonadjacent=False)
-    rows = [{"tau": "raw", **support_stats(labels, raw_graph)}]
+        raw_graph = graph_from_labels(labels, depth, image_id=image_id)
+    out = [("raw", labels, raw_graph)]
     for tau in G3_TAUS[1:]:
         merged = merge_regions(labels, depth, float(tau)).labels
-        g = graph_from_labels(merged, depth, image_id=image_id, nonadjacent=False)
-        rows.append({"tau": tau, **support_stats(merged, g)})
-    return rows
+        out.append((tau, merged, graph_from_labels(merged, depth, image_id=image_id)))
+    return out
+
+
+def g3_rows(
+    labels: np.ndarray,
+    depth: np.ndarray,
+    *,
+    image_id: str,
+    raw_graph: RegionGraph | None = None,
+    graphs: list[tuple[str, np.ndarray, RegionGraph]] | None = None,
+) -> list[dict[str, Any]]:
+    """한 장의 G3 값을 :data:`G3_TAUS` 마다 (``tau`` 열 포함, per_layer 포함).
+
+    ``graphs`` 는 :func:`tau_graphs` 결과. 없으면 여기서 만든다.
+    """
+    if graphs is None:
+        graphs = tau_graphs(labels, depth, image_id=image_id, raw_graph=raw_graph)
+    return [{"tau": tau, **support_stats(lab, g)} for tau, lab, g in graphs]
 
 
 # ---------------------------------------------------------------------------
@@ -290,7 +307,10 @@ def g3_summary(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def g3_verdict(summaries: Mapping[str, Mapping[str, Any]]) -> bool | None:
-    """τ 마다의 요약 → 판정. **모든 τ 가 통과해야 통과**. 빈 요약이 있으면 None."""
+    """τ 마다의 요약 → 판정. **모든 τ 가 통과해야 통과**. 빈 요약이 있으면 None.
+
+    Y3-1 자유도도 같은 규칙이라 이 함수를 쓴다 (``freedom_stats.freedom_verdict``).
+    """
     passed = [s.get("passed") for s in summaries.values()]
     if not passed or any(p is None for p in passed):
         return None

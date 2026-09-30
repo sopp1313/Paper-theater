@@ -61,3 +61,22 @@ def test_summary_pools_vertices_and_passes_at_20pct():
     assert s["pct_free"] == pytest.approx(20.0)
     assert s["passed"] is True
     assert fs.freedom_summary(rows, "B_all")["passed"] is None
+
+
+def test_rows_by_tau_cover_raw_and_005_and_all_must_pass():
+    from pathlib import Path
+
+    import numpy as np
+
+    from paper_theater.graph.supports import tau_graphs
+
+    fix =Path(__file__).resolve().parents[1] / "fixtures"
+    labels, depth = np.load(fix / "toy_labels.npy"), np.load(fix / "toy_depth.npy")
+    rows, curve = fs.freedom_rows_by_tau(tau_graphs(labels, depth, image_id="toy"))
+    assert {(r["tau"], r["method"]) for r in rows} == {
+        (t, m) for t in fs.FREEDOM_TAUS for m in fs.METHODS
+    }
+    assert {c["tau"] for c in curve} <= set(fs.FREEDOM_TAUS)
+    ok, bad = {"passed": True}, {"passed": False}
+    assert fs.freedom_verdict({"raw": ok, "0.05": ok}) is True
+    assert fs.freedom_verdict({"raw": ok, "0.05": bad}) is False

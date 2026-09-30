@@ -73,6 +73,10 @@ TBD = Tbd  # 편의 별칭
 SAM_PRESETS = ("default", "week3")
 """이름 붙은 SAM 설정 (``PixelSpec.sam_preset``). 게이트 판정은 둘 다 통과해야 한다."""
 
+SHARED_OUT_DIR = "_shared"
+"""``data/out/`` 아래 프리셋과 무관한 산출물(깊이) 폴더. 라벨맵은 ``data/out/<preset>/<id>/``,
+깊이는 ``data/out/_shared/<id>/`` 다 (scripts/run_g1_batch.py)."""
+
 
 # ---------------------------------------------------------------------------
 # 출력 사양 — 제안서 1.1. 물리 단위는 장면 깊이가 아니라 여기서 정의된다.

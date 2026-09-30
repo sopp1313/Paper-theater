@@ -1,6 +1,7 @@
-"""g3_supports.py 실행기 테스트 — 산출물 읽기와 판정 기록만 본다.
+"""g3_supports.py 단독 확인 스크립트 — 새 폴더 구조를 읽고, 판정은 쓰지 않는다.
 
 정의(층·조각·프레임·분모) 테스트는 tests/graph/test_supports.py 에 있다.
+판정은 run_g1_batch.py 한 곳에서만 나온다 (tests/gates/test_run_g1_batch.py).
 """
 
 from __future__ import annotations
@@ -23,23 +24,17 @@ sys.modules["g3_supports"] = g3
 _spec.loader.exec_module(g3)
 
 
-def test_judged_taus_are_raw_and_005():
-    """docs/gates.md G3 — 두 그래프 모두 기준을 넘어야 통과."""
-    assert sorted(g3.JUDGED_TAUS) == ["0.05", "raw"]
-
-
 @pytest.fixture
-def out_dir(tmp_path, monkeypatch):
-    """toy 를 raw 와 τ=0.05 두 벌로 둔다 (병합은 하지 않고 같은 라벨맵)."""
+def out_dir(tmp_path):
+    """toy 를 run_g1_batch 구조로 둔다 — <preset>/toy/labels.npy, _shared/toy/depth.npz."""
     labels = np.load(FIX / "toy_labels.npy")
     depth = np.load(FIX / "toy_depth.npy")
-    folder = tmp_path / "toy"
-    (folder / "tau_0.05").mkdir(parents=True)
-    np.save(folder / "labels.npy", labels)
-    np.save(folder / "tau_0.05" / "labels.npy", labels)
-    np.savez(folder / "depth.npz", depth=depth)
-    (tmp_path / "toy__sweepC").mkdir()  # --all 이 건너뛰어야 한다
-    monkeypatch.setattr(type(g3.CFG), "data_out_dir", property(lambda self: tmp_path))
+    for preset in ("default", "week3"):
+        (tmp_path / preset / "toy").mkdir(parents=True)
+        np.save(tmp_path / preset / "toy" / "labels.npy", labels)
+    (tmp_path / "default" / "toy__sweepC").mkdir()  # --all 이 건너뛰어야 한다
+    (tmp_path / "_shared" / "toy").mkdir(parents=True)
+    np.savez(tmp_path / "_shared" / "toy" / "depth.npz", depth=depth)
     return tmp_path
 
 
@@ -48,25 +43,33 @@ def _main(monkeypatch, *argv) -> int:
     return g3.main()
 
 
-def test_measures_both_taus_and_writes_json(out_dir, monkeypatch, tmp_path):
+def test_reads_new_layout_and_writes_no_verdict(out_dir, monkeypatch, tmp_path, capsys):
     path = tmp_path / "g3.json"
-    assert _main(monkeypatch, "--all", "--json", str(path)) == 0
+    assert _main(monkeypatch, "--all", "--out", str(out_dir), "--json", str(path)) == 0
     rec = json.loads(path.read_text(encoding="utf-8"))
-    assert rec["num_images"] == 1
-    assert set(rec["summaries"]) == {"raw", "0.05"}
-    assert rec["criteria"]["denominator"] == "D_all"
-    assert rec["verdict"] in {"pass", "fail"}
+    assert rec["sam_presets"] == ["default", "week3"]
+    assert rec["num_requested"] == 1  # toy__sweepC 는 빠진다
+    assert set(rec["summaries"]["default"]) == {"raw", "0.05"}
+    assert "verdict" not in rec
+    assert all("passed" not in s for t in rec["summaries"].values() for s in t.values())
+    out = capsys.readouterr().out
+    assert "run_g1_batch.py" in out
+    assert "통과" not in out and "미달" not in out
 
 
-def test_other_taus_are_reference_only(out_dir, monkeypatch, tmp_path):
+def test_uses_the_same_function_as_the_batch(out_dir):
+    """값이 run_g1_batch 와 같은 src 함수(supports.g3_rows)에서 나온다."""
+    from paper_theater.graph.supports import g3_rows
+
+    labels = np.load(out_dir / "default" / "toy" / "labels.npy")
+    depth = np.load(out_dir / "_shared" / "toy" / "depth.npz")["depth"]
+    expected = g3_rows(labels, depth, image_id="toy")
+    assert g3.measure(out_dir, "default", "toy") == expected
+
+
+def test_missing_depth_is_skipped(out_dir, monkeypatch, tmp_path):
+    (out_dir / "_shared" / "toy" / "depth.npz").unlink()
     path = tmp_path / "g3.json"
-    _main(monkeypatch, "toy", "--tau", "raw", "--json", str(path))
-    assert json.loads(path.read_text(encoding="utf-8"))["verdict"] == "reference"
-
-
-def test_missing_tau_withholds_verdict(out_dir, monkeypatch, tmp_path):
-    """한 τ 라도 없으면 그 사진은 빠지고, 판정을 내지 않는다."""
-    (out_dir / "toy" / "tau_0.05" / "labels.npy").unlink()
-    path = tmp_path / "g3.json"
-    assert _main(monkeypatch, "toy", "--json", str(path)) == 1
-    assert json.loads(path.read_text(encoding="utf-8"))["verdict"] == "no_data"
+    assert _main(monkeypatch, "toy", "--out", str(out_dir), "--json", str(path)) == 1
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    assert rec["skipped"] == {"default": ["toy"], "week3": ["toy"]}
