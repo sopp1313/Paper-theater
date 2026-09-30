@@ -59,6 +59,8 @@ def main() -> int:
         raise SystemExit("depth.npz 를 찾지 못했다. run_depth.py 를 먼저 돌릴 것.")
     depth = np.load(dep_p)["depth"]
     boundary = load_boundary(args.boundary)
+    # 라벨맵에서 센 경계 길이. 아래 두 검사(값 대조, 쌍 대조)가 같은 값을 쓴다.
+    label_lengths = boundary_lengths(labels)
     if args.lengths:
         lengths = json.loads(Path(args.lengths).read_text(encoding="utf-8"))
     else:
@@ -77,12 +79,12 @@ def main() -> int:
             # 그대로 두고 라벨맵만 다시 만든 경우가 그렇다. 멈추지는 않는다 —
             # 어느 쪽이 맞는지는 사람이 정한다. 다만 조용히 넘어가지는 않는다.
             # 쌍이 다 있는지는 아래에서 따로 본다. 여기서는 **값**만 견준다.
-            mine = boundary_lengths(labels)
-            off = [k for k, v in lengths.items() if mine.get(k) != v]
-            if off:
+            mismatched = [key for key, value in lengths.items() if label_lengths.get(key) != value]
+            if mismatched:
                 print(
-                    f"경고: boundary_len 이 라벨맵에서 센 값과 다른 쌍 {len(off)}/{len(lengths)}개. "
-                    f"예: {off[:5]} — 같은 라벨맵으로 만든 파일인지 확인할 것",
+                    f"경고: boundary_len 이 라벨맵에서 센 값과 다른 쌍 "
+                    f"{len(mismatched)}/{len(lengths)}개. 예: {mismatched[:5]} — "
+                    f"같은 라벨맵으로 만든 파일인지 확인할 것",
                     file=sys.stderr,
                 )
 
@@ -96,9 +98,8 @@ def main() -> int:
     # 쌍이 빠짐없이 들어 있는지 본다. adjacent_edges 는 **경계 파일에 있는 쌍만**
     # 훑으므로, 빠진 쌍은 relation.json 에서 간선 자체가 사라진다. 없는 간선은
     # 아무 데도 기록되지 않아 뒤에서 알아챌 방법이 없다. 그래서 여기서 멈춘다.
-    mine_pairs = set(boundary_lengths(labels))
-    missing = sorted(mine_pairs - set(boundary))
-    extra = sorted(set(boundary) - mine_pairs)
+    missing = sorted(set(label_lengths) - set(boundary))
+    extra = sorted(set(boundary) - set(label_lengths))
     if missing or extra:
         raise SystemExit(
             f"경계 파일의 쌍이 라벨맵과 다르다 — 빠진 쌍 {len(missing)}개 {missing[:5]}, "

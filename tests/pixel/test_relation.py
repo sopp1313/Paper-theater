@@ -141,92 +141,87 @@ def test_load_boundary_rejects_bad_key(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def _csr_from_labels(path, labels):
+def _csr_from_labels(path, label_map):
     """라벨맵에서 Y1-12 와 같은 규약으로 CSR boundary.npz 를 만든다 (테스트용)."""
     import json
 
-    h, w = labels.shape
-    y, x = np.nonzero(labels[:, :-1] != labels[:, 1:])
-    y1 = [y]
-    x1 = [x]
-    y2 = [y]
-    x2 = [x + 1]
-    y, x = np.nonzero(labels[:-1, :] != labels[1:, :])
-    y1.append(y)
-    x1.append(x)
-    y2.append(y + 1)
-    x2.append(x)
-    y1, x1 = np.concatenate(y1), np.concatenate(x1)
-    y2, x2 = np.concatenate(y2), np.concatenate(x2)
-    l1, l2 = labels[y1, x1], labels[y2, x2]
-    sw = l1 > l2
-    a = np.where(sw, l2, l1)
-    b = np.where(sw, l1, l2)
-    ya = np.where(sw, y2, y1)
-    xa = np.where(sw, x2, x1)
-    yb = np.where(sw, y1, y2)
-    xb = np.where(sw, x1, x2)
-    pairs, inv, counts = np.unique(
-        np.stack([a, b], 1), axis=0, return_inverse=True, return_counts=True
+    height, width = label_map.shape
+    first_rows, first_cols, second_rows, second_cols = [], [], [], []
+    y, x = np.nonzero(label_map[:, :-1] != label_map[:, 1:])
+    first_rows.append(y), first_cols.append(x), second_rows.append(y), second_cols.append(x + 1)
+    y, x = np.nonzero(label_map[:-1, :] != label_map[1:, :])
+    first_rows.append(y), first_cols.append(x), second_rows.append(y + 1), second_cols.append(x)
+    first_rows, first_cols = np.concatenate(first_rows), np.concatenate(first_cols)
+    second_rows, second_cols = np.concatenate(second_rows), np.concatenate(second_cols)
+    first_ids = label_map[first_rows, first_cols]
+    second_ids = label_map[second_rows, second_cols]
+    is_swapped = first_ids > second_ids
+    a_ids = np.where(is_swapped, second_ids, first_ids)
+    b_ids = np.where(is_swapped, first_ids, second_ids)
+    a_rows = np.where(is_swapped, second_rows, first_rows)
+    a_cols = np.where(is_swapped, second_cols, first_cols)
+    b_rows = np.where(is_swapped, first_rows, second_rows)
+    b_cols = np.where(is_swapped, first_cols, second_cols)
+    pairs, inverse, counts = np.unique(
+        np.stack([a_ids, b_ids], 1), axis=0, return_inverse=True, return_counts=True
     )
-    inv = inv.ravel()
-    order = np.argsort(inv, kind="stable")
-    ptr = [0]
-    yx = []
-    side = []
+    order = np.argsort(inverse.ravel(), kind="stable")
+    bnd_ptr, bnd_yx, bnd_side = [0], [], []
     start = 0
-    for c in counts:
-        idx = order[start : start + c]
-        start += c
-        ua = np.unique(ya[idx] * w + xa[idx])
-        ub = np.unique(yb[idx] * w + xb[idx])
-        f = np.concatenate([ua, ub])
-        yx.append(np.stack([f // w, f % w], 1))
-        side.append(np.concatenate([np.zeros(len(ua), np.int8), np.ones(len(ub), np.int8)]))
-        ptr.append(ptr[-1] + len(f))
+    for count in counts:
+        members = order[start : start + count]
+        start += count
+        a_flat = np.unique(a_rows[members] * width + a_cols[members])
+        b_flat = np.unique(b_rows[members] * width + b_cols[members])
+        flat = np.concatenate([a_flat, b_flat])
+        bnd_yx.append(np.stack([flat // width, flat % width], 1))
+        bnd_side.append(
+            np.concatenate([np.zeros(len(a_flat), np.int8), np.ones(len(b_flat), np.int8)])
+        )
+        bnd_ptr.append(bnd_ptr[-1] + len(flat))
     np.savez_compressed(
         path,
-        labels=labels.astype(np.int32),
+        labels=label_map.astype(np.int32),
         pairs=pairs.astype(np.int32),
         boundary_len=counts.astype(np.float32),
-        bnd_ptr=np.asarray(ptr, np.int64),
-        bnd_yx=np.concatenate(yx).astype(np.int32),
-        bnd_side=np.concatenate(side).astype(np.int8),
-        meta=np.array(json.dumps({"H": h, "W": w, "connectivity": 4})),
+        bnd_ptr=np.asarray(bnd_ptr, np.int64),
+        bnd_yx=np.concatenate(bnd_yx).astype(np.int32),
+        bnd_side=np.concatenate(bnd_side).astype(np.int8),
+        meta=np.array(json.dumps({"H": height, "W": width, "connectivity": 4})),
     )
     return path
 
 
 def test_load_boundary_reads_csr(tmp_path):
     """CSR 형식이 쌍별 키 형식과 같은 값을 준다. 두 형식이 갈리면 안 된다."""
-    labels = np.load(FX / "toy_labels.npy")
-    p = _csr_from_labels(tmp_path / "b.npz", labels)
-    csr = load_boundary(p)
+    label_map = np.load(FX / "toy_labels.npy")
+    npz_path = _csr_from_labels(tmp_path / "b.npz", label_map)
+    csr = load_boundary(npz_path)
     flat = load_boundary(FX / "toy_boundary.npz")
     assert set(csr) == set(flat)
-    for k in flat:
-        assert np.array_equal(np.unique(csr[k], axis=0), np.unique(flat[k], axis=0)), k
+    for key in flat:
+        assert np.array_equal(np.unique(csr[key], axis=0), np.unique(flat[key], axis=0)), key
 
 
 def test_load_boundary_sides_splits_a_and_b(tmp_path):
     """bnd_side 로 나눈 a 쪽·b 쪽을 합치면 전체 경계 화소가 된다."""
-    labels = np.load(FX / "toy_labels.npy")
-    p = _csr_from_labels(tmp_path / "b.npz", labels)
-    sides = load_boundary_sides(p)
-    whole = load_boundary(p)
-    for k, (sa, sb) in sides.items():
-        both = np.unique(np.concatenate([sa, sb], axis=0), axis=0)
-        assert np.array_equal(both, np.unique(whole[k], axis=0)), k
-        a, b = (int(x) for x in k.split("-"))
-        assert (labels[sa[:, 0], sa[:, 1]] == a).all()
-        assert (labels[sb[:, 0], sb[:, 1]] == b).all()
+    label_map = np.load(FX / "toy_labels.npy")
+    npz_path = _csr_from_labels(tmp_path / "b.npz", label_map)
+    sides = load_boundary_sides(npz_path)
+    whole = load_boundary(npz_path)
+    for key, (a_side, b_side) in sides.items():
+        both = np.unique(np.concatenate([a_side, b_side], axis=0), axis=0)
+        assert np.array_equal(both, np.unique(whole[key], axis=0)), key
+        a_id, b_id = (int(x) for x in key.split("-"))
+        assert (label_map[a_side[:, 0], a_side[:, 1]] == a_id).all()
+        assert (label_map[b_side[:, 0], b_side[:, 1]] == b_id).all()
 
 
 def test_load_boundary_lengths_matches_labelmap(tmp_path):
     """파일의 boundary_len 이 boundary_lengths(labels) 와 같아야 한다."""
-    labels = np.load(FX / "toy_labels.npy")
-    p = _csr_from_labels(tmp_path / "b.npz", labels)
-    assert load_boundary_lengths(p) == boundary_lengths(labels)
+    label_map = np.load(FX / "toy_labels.npy")
+    npz_path = _csr_from_labels(tmp_path / "b.npz", label_map)
+    assert load_boundary_lengths(npz_path) == boundary_lengths(label_map)
 
 
 def test_load_boundary_sides_rejects_flat_format():
@@ -237,28 +232,28 @@ def test_load_boundary_sides_rejects_flat_format():
 
 def test_csr_rejects_pairs_not_sorted(tmp_path):
     """pairs 가 a < b 가 아니면 거부한다."""
-    p = tmp_path / "b.npz"
+    npz_path = tmp_path / "b.npz"
     np.savez_compressed(
-        p,
+        npz_path,
         pairs=np.array([[3, 1]], np.int32),
         bnd_ptr=np.array([0, 1], np.int64),
         bnd_yx=np.array([[0, 0]], np.int32),
     )
     with pytest.raises(ValueError, match="a < b"):
-        load_boundary(p)
+        load_boundary(npz_path)
 
 
 def test_csr_rejects_broken_ptr(tmp_path):
     """bnd_ptr 의 끝이 bnd_yx 길이와 다르면 거부한다."""
-    p = tmp_path / "b.npz"
+    npz_path = tmp_path / "b.npz"
     np.savez_compressed(
-        p,
+        npz_path,
         pairs=np.array([[0, 1]], np.int32),
         bnd_ptr=np.array([0, 5], np.int64),
         bnd_yx=np.array([[0, 0]], np.int32),
     )
     with pytest.raises(ValueError, match="bnd_ptr"):
-        load_boundary(p)
+        load_boundary(npz_path)
 
 
 def test_csr_rejects_duplicate_pairs(tmp_path):
@@ -268,15 +263,15 @@ def test_csr_rejects_duplicate_pairs(tmp_path):
     **뒤 줄이 앞 줄의 경계 화소를 조용히 덮어쓴다.** 경계가 반만 남은 채로
     방향이 정해지고, 어디서도 경고가 나지 않는다.
     """
-    p = tmp_path / "b.npz"
+    npz_path = tmp_path / "b.npz"
     np.savez_compressed(
-        p,
+        npz_path,
         pairs=np.array([[0, 1], [0, 1]], np.int32),
         bnd_ptr=np.array([0, 1, 2], np.int64),
         bnd_yx=np.array([[0, 0], [1, 1]], np.int32),
     )
     with pytest.raises(ValueError, match="두 번"):
-        load_boundary(p)
+        load_boundary(npz_path)
 
 
 def test_csr_rejects_decreasing_ptr_with_unsigned_dtype(tmp_path):
@@ -285,33 +280,91 @@ def test_csr_rejects_decreasing_ptr_with_unsigned_dtype(tmp_path):
     ``np.diff`` 로 재면 uint 의 음수 차가 큰 양수로 감싸 돌아 ``[0, 2, 1, 3]``
     이 통과한다. 그러면 가운데 쌍이 빈 경계를 받고 화소가 겹쳐 쓰인다.
     """
-    p = tmp_path / "b.npz"
+    npz_path = tmp_path / "b.npz"
     np.savez_compressed(
-        p,
+        npz_path,
         pairs=np.array([[0, 1], [0, 2], [1, 2]], np.int32),
         bnd_ptr=np.array([0, 2, 1, 3], np.uint64),
         bnd_yx=np.array([[0, 0], [0, 1], [1, 0]], np.int32),
     )
     with pytest.raises(ValueError, match="감소"):
-        load_boundary(p)
+        load_boundary(npz_path)
 
 
-def test_csr_rejects_side_values_other_than_0_and_1(tmp_path):
-    """bnd_side 는 0 아니면 1 이다.
+@pytest.mark.parametrize("loader", [load_boundary, load_boundary_sides])
+def test_csr_rejects_side_values_other_than_0_and_1(tmp_path, loader):
+    """bnd_side 는 0 아니면 1 이다. 두 읽기 함수가 모두 거부해야 한다.
 
     다른 값이 있으면 load_boundary_sides 가 a 쪽에도 b 쪽에도 넣지 않아 그
-    화소가 조용히 사라진다. 길이만 맞으면 통과하던 검사를 값까지 본다.
+    화소가 조용히 사라진다. 검사는 공용 검사 함수에 있으므로 load_boundary 도
+    같은 파일을 거부해야 한다.
     """
-    p = tmp_path / "b.npz"
+    npz_path = tmp_path / "b.npz"
     np.savez_compressed(
-        p,
+        npz_path,
         pairs=np.array([[0, 1]], np.int32),
         bnd_ptr=np.array([0, 2], np.int64),
         bnd_yx=np.array([[0, 0], [0, 1]], np.int32),
         bnd_side=np.array([0, 2], np.int8),
     )
     with pytest.raises(ValueError, match="0"):
-        load_boundary_sides(p)
+        loader(npz_path)
+
+
+@pytest.mark.parametrize("loader", [load_boundary, load_boundary_sides])
+def test_csr_rejects_side_pixel_owned_by_another_label(tmp_path, loader):
+    """a 쪽이라 적힌 화소가 label_map 에서 다른 영역(c) 이면 거부한다.
+
+    값이 0/1 인지만 보면 통과하는 파일이다. label_map 가 들어 있으면 소속까지 본다.
+    """
+    label_map = np.array([[0, 1, 2]], np.int32)
+    npz_path = tmp_path / "b.npz"
+    np.savez_compressed(
+        npz_path,
+        labels=label_map,
+        pairs=np.array([[0, 1]], np.int32),
+        bnd_ptr=np.array([0, 2], np.int64),
+        bnd_yx=np.array([[0, 2], [0, 1]], np.int32),  # a(=0) 쪽이라는데 (0,2) 는 2
+        bnd_side=np.array([0, 1], np.int8),
+    )
+    with pytest.raises(ValueError, match="소속"):
+        loader(npz_path)
+
+
+def test_csr_rejects_swapped_sides(tmp_path):
+    """a 쪽과 b 쪽이 뒤바뀐 파일도 거부한다. 둘 다 그 쌍의 영역이라도 틀렸다."""
+    npz_path = tmp_path / "b.npz"
+    np.savez_compressed(
+        npz_path,
+        labels=np.array([[0, 1]], np.int32),
+        pairs=np.array([[0, 1]], np.int32),
+        bnd_ptr=np.array([0, 2], np.int64),
+        bnd_yx=np.array([[0, 0], [0, 1]], np.int32),
+        bnd_side=np.array([1, 0], np.int8),
+    )
+    with pytest.raises(ValueError, match="소속"):
+        load_boundary_sides(npz_path)
+
+
+def test_csr_without_side_still_checks_pair_labels(tmp_path):
+    """bnd_side 가 없어도 label_map 가 있으면 화소가 그 쌍의 두 영역 중 하나여야 한다."""
+    npz_path = tmp_path / "b.npz"
+    np.savez_compressed(
+        npz_path,
+        labels=np.array([[0, 1, 2]], np.int32),
+        pairs=np.array([[0, 1]], np.int32),
+        bnd_ptr=np.array([0, 2], np.int64),
+        bnd_yx=np.array([[0, 1], [0, 2]], np.int32),
+    )
+    with pytest.raises(ValueError, match="소속"):
+        load_boundary(npz_path)
+
+
+def test_csr_side_owners_match_labels_for_a_valid_file(tmp_path):
+    """제대로 만든 파일은 소속 검사를 통과한다 (검사가 너무 빡빡하지 않은지)."""
+    label_map = np.load(FX / "toy_labels.npy")
+    npz_path = _csr_from_labels(tmp_path / "b.npz", label_map)
+    assert set(load_boundary_sides(npz_path)) == set(boundary_lengths(label_map))
 
 
 def test_missing_lengths_and_broken_lengths_are_different_errors(tmp_path):
@@ -321,11 +374,11 @@ def test_missing_lengths_and_broken_lengths_are_different_errors(tmp_path):
     틀린 boundary_len 까지 "없음" 으로 삼키면 깨진 파일로 relation.json 이
     조용히 만들어진다. 없음은 BoundaryLengthsMissing, 깨짐은 그냥 ValueError 다.
     """
-    common = dict(
-        pairs=np.array([[0, 1]], np.int32),
-        bnd_ptr=np.array([0, 2], np.int64),
-        bnd_yx=np.array([[0, 0], [0, 1]], np.int32),
-    )
+    common = {
+        "pairs": np.array([[0, 1]], np.int32),
+        "bnd_ptr": np.array([0, 2], np.int64),
+        "bnd_yx": np.array([[0, 0], [0, 1]], np.int32),
+    }
     absent = tmp_path / "absent.npz"
     np.savez_compressed(absent, **common)
     with pytest.raises(BoundaryLengthsMissing):
@@ -345,16 +398,16 @@ def test_csr_rejects_nonpositive_boundary_len(tmp_path):
     음수가 그대로 features["boundary_len_px"] 로 나가고, confidence 가 문서화된
     0..1 밖으로 나간다.
     """
-    common = dict(
-        pairs=np.array([[0, 1]], np.int32),
-        bnd_ptr=np.array([0, 2], np.int64),
-        bnd_yx=np.array([[0, 0], [0, 1]], np.int32),
-    )
+    common = {
+        "pairs": np.array([[0, 1]], np.int32),
+        "bnd_ptr": np.array([0, 2], np.int64),
+        "bnd_yx": np.array([[0, 0], [0, 1]], np.int32),
+    }
     for bad in (-3.0, 0.0):
-        p = tmp_path / f"b{bad}.npz"
-        np.savez_compressed(p, **common, boundary_len=np.array([bad], np.float32))
+        npz_path = tmp_path / f"b{bad}.npz"
+        np.savez_compressed(npz_path, **common, boundary_len=np.array([bad], np.float32))
         with pytest.raises(ValueError, match="양수"):
-            load_boundary_lengths(p)
+            load_boundary_lengths(npz_path)
 
 
 def test_csr_rejects_fractional_boundary_len(tmp_path):
@@ -364,11 +417,11 @@ def test_csr_rejects_fractional_boundary_len(tmp_path):
     정의로 쟀다는 뜻이고, 4 로 받아버리면 그 어긋남이 조용히 묻힌다.
     정수값이 float32 로 저장된 것(2.0)은 받는다 — 규약이 float32 다.
     """
-    common = dict(
-        pairs=np.array([[0, 1]], np.int32),
-        bnd_ptr=np.array([0, 2], np.int64),
-        bnd_yx=np.array([[0, 0], [0, 1]], np.int32),
-    )
+    common = {
+        "pairs": np.array([[0, 1]], np.int32),
+        "bnd_ptr": np.array([0, 2], np.int64),
+        "bnd_yx": np.array([[0, 0], [0, 1]], np.int32),
+    }
     ok = tmp_path / "ok.npz"
     np.savez_compressed(ok, **common, boundary_len=np.array([2.0], np.float32))
     assert load_boundary_lengths(ok) == {"0-1": 2}
@@ -379,11 +432,29 @@ def test_csr_rejects_fractional_boundary_len(tmp_path):
         load_boundary_lengths(bad)
 
 
+def test_csr_integer_boundary_len_is_not_rounded_through_float(tmp_path):
+    """정수 dtype 의 경계 길이는 float 을 거치지 않고 그대로 받는다.
+
+    2**53 + 1 은 float64 로 바꾸면 2**53 이 된다. float 을 거치면 소수 검사도
+    통과한 채 다른 값이 relation.json 까지 간다.
+    """
+    big = 2**53 + 1
+    npz_path = tmp_path / "big.npz"
+    np.savez_compressed(
+        npz_path,
+        pairs=np.array([[0, 1]], np.int32),
+        bnd_ptr=np.array([0, 2], np.int64),
+        bnd_yx=np.array([[0, 0], [0, 1]], np.int32),
+        boundary_len=np.array([big], np.int64),
+    )
+    assert load_boundary_lengths(npz_path) == {"0-1": big}
+
+
 def test_csr_accepts_label_zero(tmp_path):
     """라벨 0 은 배경이 아니라 진짜 영역이다 (L1-6 출력 계약)."""
-    labels = np.zeros((8, 8), np.int32)
-    labels[:, 4:] = 1
-    p = _csr_from_labels(tmp_path / "b.npz", labels)
-    out = load_boundary(p)
+    label_map = np.zeros((8, 8), np.int32)
+    label_map[:, 4:] = 1
+    npz_path = _csr_from_labels(tmp_path / "b.npz", label_map)
+    out = load_boundary(npz_path)
     assert "0-1" in out
     assert len(out["0-1"]) == 16
