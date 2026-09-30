@@ -2,7 +2,7 @@
 """G1 판정 — 가림 관계 그래프의 순환을 센다 (L2-8 결과를 읽는 계측기).
 
     python scripts/gates/g1_cycles.py --all --tau 0.05
-    python scripts/gates/g1_cycles.py --all --tau 0.05 --min-boundary 10 --max-range 0.30
+    python scripts/gates/g1_cycles.py --all --tau 0.05 --min-boundary 10 --max-area 40
     python scripts/gates/g1_cycles.py p041_object_cc0 --tau 0.05 --render out.png
 
 `docs/gates.md` 의 G1 표를 채우는 것이 이 스크립트의 목적이다.
@@ -20,8 +20,12 @@
 정해지는 한 밴드 비교는 전순서를 만들고 순환은 원리상 나올 수 없다.**
 
 따라서 필터 없이 센 순환은 "상호 가림이 있다" 가 아니라 "깊이가 하나로 정해지지
-않는 영역이 있다" 를 뜻할 수 있다. 이 스크립트는 **두 값을 모두 출력한다.**
-어느 쪽을 G1 판정값으로 쓸지는 팀이 정한다 (`docs/experiments.md` 참고).
+않는 영역이 있다" 를 뜻할 수 있다. 필터를 켠 값과 끈 값 중 어느 쪽을 G1
+판정값으로 쓸지는 팀이 정한다.
+
+인접만 센 값과 비인접을 더한 값은 **한 번 실행에 둘 다** 낸다. gates.md 는
+인접만 센 값으로 판정하고 비인접을 더한 값은 참고로 적는다. 두 번 돌려 사람이
+맞춰 붙이면 분모가 어긋나기 쉬워서, 같은 필터·같은 분모로 나란히 낸다.
 
   --min-boundary  공유 경계가 이 화소 수 미만인 간선을 뺀다.
                   `docs/annotation-guide.md` 가 "판단 근거가 없다" 고 규정한 값.
@@ -36,7 +40,7 @@
 (손이 머그를 감싼 장면). 그런데 손바닥의 내부 깊이 범위는 **0.505** 다. 손이
 굽어 있으니 당연하다. ``--max-range 0.30`` 을 걸면 이 진짜 순환이 사라진다.
 
-``docs/experiments.md`` 에서 p041 의 가짜 순환을 만든 영역 5 의 범위는 0.569 로
+실제 사진에서 가짜 순환을 만든 영역(p041 영역 5)의 범위는 0.569 로
 거의 같다. 다른 것은 면적이다 — 손바닥 8.3 % 대 영역 5 의 52.3 %.
 
 **깊이 범위만으로는 진짜와 가짜를 구분할 수 없다.** 분할 실패를 골라내려면
@@ -48,9 +52,9 @@
 ``data/out/<image_id>/depth.npz``           (run_depth.py)
 ``--tau raw`` 를 주면 병합 전 ``data/out/<image_id>/labels.npy`` 를 쓴다.
 
-경계 화소는 ``band.boundary_side_pixels`` 로 센다 (L3-7). 그 정의가
-``relation.boundary_lengths`` 및 ``tests/fixtures/toy_boundary.npz`` 와 같다는
-것은 ``tests/pixel/test_band.py`` 가 묶어두고 있다.
+경계 화소는 ``graph.adjacency.boundary_pixels`` 로 센다 (g3_supports.py 와 같다).
+그 정의가 ``tests/fixtures/toy_boundary.npz`` 와 같다는 것은
+``tests/gates/test_g1_cycles.py`` 가 묶어두고 있다.
 """
 
 from __future__ import annotations
@@ -66,13 +70,16 @@ sys.path.insert(0, str(ROOT / "src"))
 MIN_SCC = 3
 """docs/gates.md 의 G1 기준. 이보다 작은 강결합 성분은 세지 않는다."""
 
-
-def _labels_dir(out_dir: Path, image_id: str, tau: str) -> Path:
-    base = out_dir / image_id
-    return base if tau == "raw" else base / f"tau_{tau}"
+EDGE_MODES = ("adjacent", "with_nonadjacent")
+"""한 번 실행에 두 가지를 같이 센다. 앞이 판정값, 뒤가 참고값이다."""
 
 
-def _boundary_from_labels(labels):
+def _find_labels_dir(out_dir: Path, image_id: str, tau: str) -> Path:
+    base_dir = out_dir / image_id
+    return base_dir if tau == "raw" else base_dir / f"tau_{tau}"
+
+
+def _build_boundary_from_labels(label_map):
     """쌍별 공유 경계 화소. 키 "{a}-{b}" (a<b), 값 int32 [N,2] (row, col).
 
     relation.load_boundary 가 검사하는 계약과 같은 형식이다. 예은 쪽
@@ -80,101 +87,119 @@ def _boundary_from_labels(labels):
     """
     import numpy as np
 
-    from paper_theater.pixel.band import boundary_side_pixels
-    from paper_theater.pixel.relation import boundary_lengths
+    from paper_theater.graph.adjacency import boundary_pixels
 
-    out = {}
-    for key in boundary_lengths(labels):
-        a, b = (int(x) for x in key.split("-"))
-        both = np.concatenate(
-            [boundary_side_pixels(labels, a, b), boundary_side_pixels(labels, b, a)], axis=0
-        )
-        out[key] = np.unique(both, axis=0).astype(np.int32)
-    return out
+    boundary = {}
+    for (u, v), coords in boundary_pixels(label_map).items():
+        both_sides = np.concatenate([coords[:, :2], coords[:, 2:]], axis=0)
+        boundary[f"{u}-{v}"] = np.unique(both_sides, axis=0).astype(np.int32)
+    return boundary
 
 
-def _region_depth_ranges(labels, depth):
+def _compute_region_depth_ranges(label_map, depth_map):
     """영역별 내부 깊이 범위 p90-p10."""
     import numpy as np
 
-    n = int(labels.max()) + 1
-    rng = np.zeros(n, dtype=np.float64)
-    for r in range(n):
-        m = labels == r
-        if m.any():
-            lo, hi = np.percentile(depth[m], [10, 90])
-            rng[r] = float(hi - lo)
-    return rng
+    num_regions = int(label_map.max()) + 1
+    depth_ranges = np.zeros(num_regions, dtype=np.float64)
+    for region_id in range(num_regions):
+        mask = label_map == region_id
+        if mask.any():
+            low, high = np.percentile(depth_map[mask], [10, 90])
+            depth_ranges[region_id] = float(high - low)
+    return depth_ranges
 
 
-def measure(
-    labels,
-    depth,
+def _compute_scc_stats(edges, kept_regions, min_boundary, dropped_regions):
+    """간선 목록 하나에 필터를 걸고 SCC 를 센다."""
+    import networkx as nx
+
+    kept_edges, num_dropped = [], 0
+    for edge in edges:
+        if edge["a"] in dropped_regions or edge["b"] in dropped_regions:
+            num_dropped += 1
+            continue
+        boundary_len_px = edge["features"]["boundary_len_px"]
+        if boundary_len_px is not None and boundary_len_px < min_boundary:
+            num_dropped += 1
+            continue
+        kept_edges.append(edge)
+
+    graph = nx.DiGraph()
+    graph.add_nodes_from(kept_regions)
+    for edge in kept_edges:
+        if edge["direction"] == 1:
+            graph.add_edge(edge["a"], edge["b"])
+        elif edge["direction"] == -1:
+            graph.add_edge(edge["b"], edge["a"])
+
+    sccs = [sorted(component) for component in nx.strongly_connected_components(graph)]
+    sccs = sorted((scc for scc in sccs if len(scc) >= MIN_SCC), key=len, reverse=True)
+    num_undecided = sum(1 for edge in kept_edges if edge["direction"] == 0)
+    return {
+        "num_edges": len(edges),
+        "num_edges_kept": len(kept_edges),
+        "num_edges_dropped": num_dropped,
+        "num_undecided": num_undecided,
+        "undecided_pct": (round(100 * num_undecided / len(kept_edges), 1) if kept_edges else None),
+        "num_scc": len(sccs),
+        "max_scc": len(sccs[0]) if sccs else 0,
+        "scc": sccs[:5],
+    }
+
+
+def compute_cycle_stats(
+    label_map,
+    depth_map,
     boundary,
     min_boundary=0,
     max_range=None,
     max_area_pct=None,
-    include_nonadjacent=False,
 ):
-    """한 장의 G1 관련 값. 필터를 건 뒤 방향 그래프를 만들고 SCC 를 센다."""
-    import networkx as nx
+    """한 장의 G1 관련 값. 인접만 센 것과 비인접을 더한 것을 같은 필터로 함께 낸다.
+
+    ``num_edges_adjacent`` · ``num_edges_nonadjacent`` 는 필터 전 간선 수다.
+    ``adjacent`` 가 판정값, ``with_nonadjacent`` 가 참고값이다 (gates.md).
+    """
     import numpy as np
 
     from paper_theater.pixel.relation import adjacent_edges, nonadjacent_edges
 
-    edges = list(adjacent_edges(labels, depth, boundary))
-    if include_nonadjacent:
-        edges += list(nonadjacent_edges(labels, depth))
+    adjacent = list(adjacent_edges(label_map, depth_map, boundary))
+    # 인접 쌍 키를 넘겨야 비인접 검사가 인접 쌍을 다시 만들지 않는다 (L2-10)
+    nonadjacent = list(nonadjacent_edges(label_map, depth_map, set(boundary)))
 
-    n_regions = int(labels.max()) + 1
-    areas = np.bincount(labels.ravel(), minlength=n_regions)
-    dropped_region = set()
+    num_regions = int(label_map.max()) + 1
+    areas = np.bincount(label_map.ravel(), minlength=num_regions)
+    dropped_regions = set()
     if max_range is not None:
-        rng = _region_depth_ranges(labels, depth)
-        dropped_region |= {r for r in range(n_regions) if rng[r] > max_range}
+        depth_ranges = _compute_region_depth_ranges(label_map, depth_map)
+        dropped_regions |= {
+            region_id for region_id in range(num_regions) if depth_ranges[region_id] > max_range
+        }
     if max_area_pct is not None:
-        limit = max_area_pct / 100 * labels.size
-        dropped_region |= {r for r in range(n_regions) if areas[r] > limit}
-
-    kept, dropped_edge = [], 0
-    for e in edges:
-        if e["a"] in dropped_region or e["b"] in dropped_region:
-            dropped_edge += 1
-            continue
-        blen = e["features"]["boundary_len_px"]
-        if blen is not None and blen < min_boundary:
-            dropped_edge += 1
-            continue
-        kept.append(e)
-
-    g = nx.DiGraph()
-    g.add_nodes_from(r for r in range(n_regions) if r not in dropped_region)
-    for e in kept:
-        if e["direction"] == 1:
-            g.add_edge(e["a"], e["b"])
-        elif e["direction"] == -1:
-            g.add_edge(e["b"], e["a"])
-
-    scc = [sorted(c) for c in nx.strongly_connected_components(g) if len(c) >= MIN_SCC]
-    scc.sort(key=len, reverse=True)
-    undecided = sum(1 for e in kept if e["direction"] == 0)
+        limit_px = max_area_pct / 100 * label_map.size
+        dropped_regions |= {
+            region_id for region_id in range(num_regions) if areas[region_id] > limit_px
+        }
+    kept_regions = [
+        region_id for region_id in range(num_regions) if region_id not in dropped_regions
+    ]
 
     return {
-        "n_regions": n_regions,
-        "n_edges_total": len(edges),
-        "n_edges_kept": len(kept),
-        "n_edges_dropped": dropped_edge,
-        "n_regions_dropped": len(dropped_region),
-        "undecided": undecided,
-        "undecided_pct": round(100 * undecided / len(kept), 1) if kept else None,
-        "n_scc": len(scc),
-        "max_scc": len(scc[0]) if scc else 0,
-        "scc": scc[:5],
-        "largest_region_pct": round(100 * float(areas.max()) / labels.size, 1),
+        "num_regions": num_regions,
+        "num_regions_dropped": len(dropped_regions),
+        "largest_region_pct": round(100 * float(areas.max()) / label_map.size, 1),
+        "num_edges_adjacent": len(adjacent),
+        "num_edges_nonadjacent": len(nonadjacent),
+        "adjacent": _compute_scc_stats(adjacent, kept_regions, min_boundary, dropped_regions),
+        "with_nonadjacent": _compute_scc_stats(
+            adjacent + nonadjacent, kept_regions, min_boundary, dropped_regions
+        ),
     }
 
 
-def render(labels, image_path, members, out_path):
+def save_cycle_render(label_map, image_path, members, out_path):
     """순환에 든 영역을 원본 사진 위에 칠해 저장한다. 육안 확인용."""
     import cv2
     import numpy as np
@@ -182,64 +207,67 @@ def render(labels, image_path, members, out_path):
     img = cv2.imread(str(image_path))
     if img is None:
         raise SystemExit(f"사진을 열 수 없다: {image_path}")
-    img = cv2.resize(img, (labels.shape[1], labels.shape[0]), interpolation=cv2.INTER_AREA)
-    cols = [(0, 0, 255), (0, 180, 255), (0, 220, 0), (255, 120, 0), (255, 0, 200), (200, 0, 255)]
-    vis = (img * 0.35).astype(np.uint8)
-    for k, r in enumerate(members):
-        m = labels == r
-        if not m.any():
+    img = cv2.resize(img, (label_map.shape[1], label_map.shape[0]), interpolation=cv2.INTER_AREA)
+    colors = [(0, 0, 255), (0, 180, 255), (0, 220, 0), (255, 120, 0), (255, 0, 200), (200, 0, 255)]
+    overlay = (img * 0.35).astype(np.uint8)
+    for index, region_id in enumerate(members):
+        mask = label_map == region_id
+        if not mask.any():
             continue
-        vis[m] = (img[m] * 0.45 + np.array(cols[k % len(cols)]) * 0.55).astype(np.uint8)
-        ys, xs = np.nonzero(m)
+        color = np.array(colors[index % len(colors)])
+        overlay[mask] = (img[mask] * 0.45 + color * 0.55).astype(np.uint8)
+        row_idx, col_idx = np.nonzero(mask)
         cv2.putText(
-            vis,
-            str(r),
-            (int(xs.mean()) - 10, int(ys.mean())),
+            overlay,
+            str(region_id),
+            (int(col_idx.mean()) - 10, int(row_idx.mean())),
             cv2.FONT_HERSHEY_SIMPLEX,
             1.1,
             (255, 255, 255),
             3,
         )
-    cv2.imwrite(str(out_path), vis)
+    cv2.imwrite(str(out_path), overlay)
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("images", nargs="*", help="image_id (data/out 아래 폴더 이름)")
-    ap.add_argument("--all", action="store_true", help="data/out 전체")
-    ap.add_argument("--tau", default="raw", help='병합 τ. "raw" 면 병합 전 (기본)')
-    ap.add_argument(
+    parser.add_argument("images", nargs="*", help="image_id (data/out 아래 폴더 이름)")
+    parser.add_argument("--all", action="store_true", help="data/out 전체")
+    parser.add_argument("--tau", default="raw", help='병합 τ. "raw" 면 병합 전 (기본)')
+    parser.add_argument(
         "--min-boundary",
         type=int,
         default=0,
         help="공유 경계가 이 화소 수 미만인 간선을 뺀다 (기본 0 = 끄기)",
     )
-    ap.add_argument(
+    parser.add_argument(
         "--max-range",
         type=float,
         default=None,
         help="내부 깊이 범위(p90-p10)가 이 값을 넘는 영역을 뺀다 (기본 끄기)",
     )
-    ap.add_argument(
+    parser.add_argument(
         "--max-area",
         type=float,
         default=None,
         dest="max_area_pct",
         help="화면 비율이 이 %% 를 넘는 영역을 뺀다 (기본 끄기). 분할 실패를 골라낸다",
     )
-    ap.add_argument(
-        "--nonadjacent",
-        action="store_true",
-        help="비인접 간선도 포함해 센다. gates.md 상 판정값이 아니라 참고값이다",
-    )
-    ap.add_argument(
+    parser.add_argument(
         "--boundary", default=None, help="예은 쪽 boundary.npz (없으면 라벨맵에서 센다)"
     )
-    ap.add_argument("--render", default=None, help="가장 큰 순환을 이 경로에 그림으로 저장")
-    ap.add_argument("--json", dest="json_out", default=None, help="결과를 JSON 으로 저장")
-    args = ap.parse_args()
+    parser.add_argument(
+        "--render", default=None, help="가장 큰 순환을 이 경로에 그림으로 저장 (사진 하나일 때만)"
+    )
+    parser.add_argument("--json", dest="json_out", default=None, help="결과를 JSON 으로 저장")
+    args = parser.parse_args()
+
+    # --render 는 사진 한 장의 순환을 그린다. 여러 장이면 어느 것을 그릴지 정할 수
+    # 없어 아무것도 안 그리고 넘어가던 것을 여기서 막는다.
+    if args.render and (args.all or len(args.images) != 1):
+        parser.error("--render 는 사진 하나를 지정할 때만 쓸 수 있다 (--all 과 같이 못 쓴다)")
 
     import numpy as np
 
@@ -248,73 +276,95 @@ def main() -> int:
 
     out_dir = CFG.data_out_dir
     if args.all:
-        ids = sorted(p.name for p in out_dir.iterdir() if p.is_dir())
+        image_ids = sorted(path.name for path in out_dir.iterdir() if path.is_dir())
     else:
-        ids = args.images
-    if not ids:
+        image_ids = args.images
+    if not image_ids:
         raise SystemExit("사진을 지정하거나 --all 을 줄 것.")
 
-    if args.nonadjacent:
-        print("주의: 비인접 간선을 포함한 값이다. gates.md 상 판정값이 아니다.\n")
     if args.min_boundary or args.max_range is not None or args.max_area_pct is not None:
-        parts = [f"경계 >= {args.min_boundary} px"]
+        conditions = [f"경계 >= {args.min_boundary} px"]
         if args.max_range is not None:
-            parts.append(f"영역 내부 깊이 범위 <= {args.max_range}")
+            conditions.append(f"영역 내부 깊이 범위 <= {args.max_range}")
         if args.max_area_pct is not None:
-            parts.append(f"영역 면적 <= {args.max_area_pct} %")
-        print("필터: " + ", ".join(parts) + "\n")
+            conditions.append(f"영역 면적 <= {args.max_area_pct} %")
+        print("필터: " + ", ".join(conditions) + "\n")
 
     rows, skipped = [], []
-    for iid in ids:
-        folder = _labels_dir(out_dir, iid, args.tau)
-        lab_p, dep_p = folder / "labels.npy", out_dir / iid / "depth.npz"
-        if not lab_p.exists() or not dep_p.exists():
-            skipped.append(iid)
+    for image_id in image_ids:
+        labels_path = _find_labels_dir(out_dir, image_id, args.tau) / "labels.npy"
+        depth_path = out_dir / image_id / "depth.npz"
+        if not labels_path.exists() or not depth_path.exists():
+            skipped.append(image_id)
             continue
-        labels = np.load(lab_p)
-        depth = np.load(dep_p)["depth"]
-        boundary = load_boundary(args.boundary) if args.boundary else _boundary_from_labels(labels)
-        r = measure(
-            labels,
-            depth,
+        label_map = np.load(labels_path)
+        depth_map = np.load(depth_path)["depth"]
+        if args.boundary:
+            boundary = load_boundary(args.boundary)
+        else:
+            boundary = _build_boundary_from_labels(label_map)
+        row = compute_cycle_stats(
+            label_map,
+            depth_map,
             boundary,
             min_boundary=args.min_boundary,
             max_range=args.max_range,
             max_area_pct=args.max_area_pct,
-            include_nonadjacent=args.nonadjacent,
         )
-        r["image_id"] = iid
-        rows.append(r)
+        row["image_id"] = image_id
+        rows.append(row)
 
-        if args.render and len(ids) == 1 and r["scc"]:
-            render(labels, CFG.data_raw_dir / f"{iid}.jpg", r["scc"][0], Path(args.render))
+        largest = row["adjacent"]["scc"]
+        if args.render and largest:
+            image_path = CFG.data_raw_dir / f"{image_id}.jpg"
+            save_cycle_render(label_map, image_path, largest[0], Path(args.render))
             print(f"가장 큰 순환을 그렸다 → {args.render}\n")
+        elif args.render:
+            print("그릴 순환이 없다 (인접 기준 크기 3 이상 SCC 없음).\n")
 
     if not rows:
         raise SystemExit("잴 수 있는 사진이 없다. run_merge.py / run_depth.py 를 먼저 돌릴 것.")
 
-    head = f"{'사진':<24}{'영역':>5}{'간선':>6}{'미정%':>7}{'SCC':>5}{'최대':>5}{'최대영역%':>9}"
-    print(head)
-    print("-" * len(head.encode("utf-8").decode("utf-8")))
-    for r in rows:
-        u = "-" if r["undecided_pct"] is None else f"{r['undecided_pct']:.1f}"
-        print(
-            f"{r['image_id'][:23]:<24}{r['n_regions']:>5}{r['n_edges_kept']:>6}{u:>7}"
-            f"{r['n_scc']:>5}{r['max_scc']:>5}{r['largest_region_pct']:>9.1f}"
+    header = (
+        f"{'사진':<24}{'영역':>5}{'인접':>6}{'비인접':>7}{'미정%':>7}"
+        f"{'SCC':>5}{'최대':>5}{'SCC+':>6}{'최대+':>6}{'최대영역%':>9}"
+    )
+    print(header)
+    print("-" * len(header))
+    for row in rows:
+        adjacent_stats, combined_stats = row["adjacent"], row["with_nonadjacent"]
+        undecided_text = (
+            "-"
+            if adjacent_stats["undecided_pct"] is None
+            else f"{adjacent_stats['undecided_pct']:.1f}"
         )
+        print(
+            f"{row['image_id'][:23]:<24}{row['num_regions']:>5}{adjacent_stats['num_edges_kept']:>6}"
+            f"{combined_stats['num_edges_kept'] - adjacent_stats['num_edges_kept']:>7}{undecided_text:>7}"
+            f"{adjacent_stats['num_scc']:>5}{adjacent_stats['max_scc']:>5}"
+            f"{combined_stats['num_scc']:>6}{combined_stats['max_scc']:>6}"
+            f"{row['largest_region_pct']:>9.1f}"
+        )
+    print("(+ 는 비인접 간선을 더해 센 참고값)")
 
-    hit = [r for r in rows if r["max_scc"] >= MIN_SCC]
-    pct = 100 * len(hit) / len(rows)
+    summary = {}
+    for mode in EDGE_MODES:
+        num_hit = sum(1 for row in rows if row[mode]["max_scc"] >= MIN_SCC)
+        summary[mode] = {"num_images_with_cycle": num_hit, "pct": 100 * num_hit / len(rows)}
+    judged, reference = summary["adjacent"], summary["with_nonadjacent"]
     print()
-    print(f"크기 {MIN_SCC} 이상 SCC 를 가진 이미지: {len(hit)} / {len(rows)} = {pct:.1f} %")
-    print(f"G1 기준 10 % → {'통과' if pct >= 10 else '미달'}")
-    print()
-    print("판정 근거를 docs/gates.md 에 적을 때 커밋 해시를 함께 적을 것.")
+    print(
+        f"크기 {MIN_SCC} 이상 SCC 를 가진 이미지 (인접, 판정값): "
+        f"{judged['num_images_with_cycle']} / {len(rows)} = {judged['pct']:.1f} %"
+    )
+    print(
+        f"크기 {MIN_SCC} 이상 SCC 를 가진 이미지 (비인접 포함, 참고): "
+        f"{reference['num_images_with_cycle']} / {len(rows)} = {reference['pct']:.1f} %"
+    )
+    print(f"G1 기준 10 % → {'통과' if judged['pct'] >= 10 else '미달'}")
     if skipped:
-        print(
-            f"\n건너뜀 ({len(skipped)}장, 산출물 없음): {', '.join(skipped[:8])}"
-            + (" ..." if len(skipped) > 8 else "")
-        )
+        more = " ..." if len(skipped) > 8 else ""
+        print(f"\n건너뜀 ({len(skipped)}장, 산출물 없음): {', '.join(skipped[:8])}{more}")
 
     if args.json_out:
         payload = {
@@ -322,11 +372,10 @@ def main() -> int:
             "min_boundary": args.min_boundary,
             "max_range": args.max_range,
             "max_area_pct": args.max_area_pct,
-            "include_nonadjacent": args.nonadjacent,
             "min_scc": MIN_SCC,
-            "n_images": len(rows),
-            "n_images_with_cycle": len(hit),
-            "pct": round(pct, 1),
+            "num_images": len(rows),
+            "adjacent": {**judged, "pct": round(judged["pct"], 1)},
+            "with_nonadjacent": {**reference, "pct": round(reference["pct"], 1)},
             "rows": rows,
         }
         Path(args.json_out).write_text(
