@@ -52,3 +52,21 @@ JUDGED_SAMPLE = (
 3주차 G1·G2 판정에 쓴 목록 그대로다 (``data/annot/<id>.yungyo.json`` 이 있는 사진
 전부, origin/docs/gates-week3 「재현 방법」). 나머지 수집분은 참고값이다.
 """
+
+TUNING_SAMPLE = ("p041_object_cc0",)
+"""파라미터를 고르는 데 쓴 판정 표본 (docs/metrics.md 「방향 정확도」).
+
+p041 은 다음을 정할 때 비교 표본이었다 (``git show 3a8d350:docs/experiments.md``,
+노션으로 옮기며 저장소에서 지운 문서).
+
+- SAM 프리셋 — 조합 A/B/C 를 p041 (과 p053) 에서만 견줘 C 를 골랐다.
+  그것이 ``sam_preset_week3`` 다
+- τ = 0.05 — τ 스윕과 재측정 표에 들어 있다
+- G1 면적 필터 — ``scripts/gates/g1_cycles.py`` 의 근거가 p041 영역 5 다
+- 분할 절단 (L3-9) — ``pixel/split.py`` 의 동기다
+
+**방향 정확도에서만** 뺀다. G1 · 고립 성분 · 배정 자유도는 ``JUDGED_SAMPLE`` 10장 그대로다.
+"""
+
+DIRECTION_EVAL_SAMPLE = tuple(i for i in JUDGED_SAMPLE if i not in TUNING_SAMPLE)
+"""방향 정확도 평가 표본 9장 = JUDGED_SAMPLE − TUNING_SAMPLE."""
