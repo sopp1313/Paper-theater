@@ -28,7 +28,18 @@
 그리고 모든 이미지를 모아 (모든 CSV 끝에 sam_preset 열, 이미지 단위 CSV 는 category
 열 — 폴더의 SOURCES.csv ``type``, 없으면 빈 칸 — 과 judged 열 — 판정 표본이면 1)
 
-    cycle_stats.csv    handoff-week2.md ② (G1 판정은 adj 줄의 has_scc_ge3)
+산출물 (``data/out/`` 아래)
+
+    _shared/<image_id>/depth.npz, depth.json, depth_preview.png
+                       깊이는 SAM 프리셋과 무관하므로 한 번만 추정해 모든 프리셋이 읽는다
+    <preset>/<image_id>/labels.npy, regions.json, segment_preview.png   run_segment.py 와 같다
+    <preset>/<image_id>/g1_stats.json   G1 · τ 스윕 · G3 · 자유도 줄 + 단계별 시간
+
+그리고 모든 이미지를 모아 (모든 CSV 끝에 sam_preset 열, 이미지 단위 CSV 는 category
+열 — 폴더의 SOURCES.csv ``type``, 없으면 빈 칸 — 과 judged 열 — 판정 표본이면 1)
+
+    cycle_stats.csv    열 정의는 docs/constants.md 「순환 통계 CSV 열」 (G1 판정은 adj 줄의 has_scc_ge3)
+    cycle_extra.csv    최소 시트 수와 순환 원인 분류 — 이미지 × τ(스윕) × 범위 (참고값, 같은 절)
     merge_sweep.csv    Y2-7 / Y2-8 참고 표
     g3_stats.csv       G3 — 이미지 × τ(raw, 0.05) 줄 (graph/supports.py)
     freedom.csv        Y3-1 — 이미지 × τ × 방법(A_adj 판정, B_all 참고) 줄 (graph/freedom_stats.py)
@@ -60,7 +71,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png"}
 STATS_FILE = "g1_stats.json"
-STATS_VERSION = 3
+STATS_VERSION = 4
 """g1_stats.json 형식. 올리면 기존 캐시를 다시 만든다.
 
 2: G3 · 자유도 · sam_preset 추가. 3: 자유도를 raw 와 τ = 0.05 둘 다, 깊이를 _shared 에서 읽음.
@@ -134,7 +145,7 @@ def run_stats(
             return doc
     import numpy as np
 
-    from paper_theater.graph.cycle_stats import cycle_rows, merge_sweep_rows
+    from paper_theater.graph.cycle_stats import cycle_rows, extra_row, merge_sweep_rows
     from paper_theater.graph.freedom_stats import freedom_rows_by_tau
     from paper_theater.graph.from_relation import graph_from_labels
     from paper_theater.graph.supports import g3_rows, tau_graphs
@@ -145,6 +156,10 @@ def run_stats(
     g = graph_from_labels(labels, depth, image_id=image_id)
     rows = cycle_rows(g)
     timing["cycle_stats"] = time.perf_counter() - t
+    t = time.perf_counter()
+    # 원인 분류 τ 는 확정 전이라 스윕 τ 마다 낸다 (병합 전 그래프 기준)
+    extra = [extra_row(g, scope, tau) for tau in taus for scope in ("adj", "all")]
+    timing["cycle_extra"] = time.perf_counter() - t
     t = time.perf_counter()
     sweep = merge_sweep_rows(labels, depth, image_id=image_id, taus=taus)
     timing["merge_sweep"] = time.perf_counter() - t
@@ -163,6 +178,7 @@ def run_stats(
         "sam_preset": preset,
         "taus": taus,
         "cycle_rows": rows,
+        "cycle_extra_rows": extra,
         "merge_sweep_rows": sweep,
         "g3_rows": g3,
         "freedom_rows": free,
@@ -288,7 +304,7 @@ def main() -> int:
     args = ap.parse_args()
 
     from paper_theater.config import CFG, SAM_PRESETS, SHARED_OUT_DIR
-    from paper_theater.graph.cycle_stats import CSV_COLUMNS, MERGE_SWEEP_COLUMNS
+    from paper_theater.graph.cycle_stats import CSV_COLUMNS, EXTRA_COLUMNS, MERGE_SWEEP_COLUMNS
     from paper_theater.graph.freedom_stats import CURVE_COLUMNS, FREEDOM_COLUMNS
     from paper_theater.graph.supports import G3_COLUMNS
     from paper_theater.io.sources import JUDGED_SAMPLE, load_categories
@@ -336,7 +352,8 @@ def main() -> int:
     failed = []
     depth_failed: dict[str, str] = {}  # 깊이는 공유라 한 번 실패하면 다른 프리셋도 건너뛴다
     for preset in presets:
-        rows: dict[str, list[dict]] = {k: [] for k in ("cycle", "sweep", "g3", "freedom", "curve")}
+        keys = ("cycle", "extra", "sweep", "g3", "freedom", "curve")
+        rows: dict[str, list[dict]] = {k: [] for k in keys}
         per_preset[preset] = rows
         for i, img in enumerate(images, 1):
             image_id = img.stem
@@ -355,7 +372,15 @@ def main() -> int:
                     depth_failed[image_id] = f"{type(e).__name__}: {e}"
                     raise
                 stage = "stats"
-                doc = run_stats(image_id, out, shared, taus, preset, force=args.force_stats)
+                reran = [n for n, t in (("분할", t_seg), ("깊이", t_dep)) if t is not None]
+                if reran and not args.force_stats:  # 새 입력이면 g1_stats.json 캐시는 낡았다
+                    log.info(
+                        f"  {'·'.join(reran)}을 새로 돌렸으므로"
+                        f" {STATS_FILE} 캐시를 무시하고 통계를 다시 계산한다"
+                    )
+                doc = run_stats(
+                    image_id, out, shared, taus, preset, force=args.force_stats or bool(reran)
+                )
             except Exception as e:  # 한 장이 실패해도 나머지는 돈다
                 failed.append((preset, image_id, stage, f"{type(e).__name__}: {e}"))
                 log.error(f"  실패 ({stage}) {type(e).__name__}: {e}\n{traceback.format_exc()}")
@@ -375,6 +400,7 @@ def main() -> int:
                 "judged": int(image_id in judged_ids),
             }
             rows["cycle"] += [{**r, **tag} for r in doc["cycle_rows"]]
+            rows["extra"] += [{**r, **tag} for r in doc["cycle_extra_rows"]]
             rows["sweep"] += [{**r, **tag} for r in doc["merge_sweep_rows"]]
             rows["g3"] += [{**r, **tag} for r in doc["g3_rows"]]
             rows["freedom"] += [{**r, **tag} for r in doc["freedom_rows"]]
@@ -386,6 +412,7 @@ def main() -> int:
     image_tags = ("sam_preset", "category", "judged")
     if gather("cycle"):
         _write_csv(out_root / "cycle_stats.csv", (*CSV_COLUMNS, *image_tags), gather("cycle"))
+        _write_csv(out_root / "cycle_extra.csv", (*EXTRA_COLUMNS, *image_tags), gather("extra"))
         _write_csv(
             out_root / "merge_sweep.csv", (*MERGE_SWEEP_COLUMNS, "sam_preset"), gather("sweep")
         )
@@ -455,8 +482,8 @@ def main() -> int:
         json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
     log.info(
-        f"-> {out_root.as_posix()}/ cycle_stats.csv, merge_sweep.csv, g3_stats.csv,"
-        " freedom.csv, freedom_curve.csv, gate_summary.json"
+        f"-> {out_root.as_posix()}/ cycle_stats.csv, cycle_extra.csv, merge_sweep.csv,"
+        " g3_stats.csv, freedom.csv, freedom_curve.csv, gate_summary.json"
     )
     if failed:
         log.error(f"실패 {len(failed)}건:")

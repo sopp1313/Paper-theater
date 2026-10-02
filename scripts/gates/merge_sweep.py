@@ -44,8 +44,11 @@ def main() -> int:
 
     out_dir = CFG.data_out_dir
     if args.all:
+        # ``__`` 가 붙은 폴더는 <image_id>__<tag> 실험 폴더라 뺀다 (g3_supports.find_image_ids 와 같은 규칙)
         images = sorted(
-            p.name for p in out_dir.iterdir() if (p / "labels.npy").exists()
+            p.name
+            for p in out_dir.iterdir()
+            if "__" not in p.name and (p / "labels.npy").exists()
         )
     else:
         images = args.images

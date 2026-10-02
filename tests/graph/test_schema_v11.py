@@ -24,7 +24,7 @@ def vertex(rid: int, **kw) -> Vertex:
 
 
 def cyclic_graph() -> RegionGraph:
-    """handoff-week2.md 의 example_01 에 지운 간선, 분할 정점, 미정 쌍을 더한 것.
+    """example_01 에 지운 간선, 분할 정점, 미정 쌍을 더한 것.
 
     adj 순환 0→1→2→0, nonadj 가 있어야 닫히는 순환 3→4→5→3, 순환 밖 6.
     지운 6→2 는 살아 있으면 {0,1,2,6} 순환을 만들지만 계산에서 빠져야 한다.
