@@ -33,11 +33,25 @@ def _run(raw: Path, out: Path, *extra: str, taus=("0.05", "0.5")) -> subprocess.
     )
 
 
+def _params(preset: str) -> dict:
+    """regions.json 의 params — 프리셋 값을 save_result 가 쓰는 키 이름으로."""
+    from paper_theater.config import CFG
+
+    v = CFG.pixel.sam_preset(preset)
+    return {
+        "points_per_side": v["points_per_side"],
+        "pred_iou_thresh": v["pred_iou_thresh"],
+        "stability_score_thresh": v["stability_score_thresh"],
+        "min_region_area_px": v["min_area"],
+    }
+
+
 def _place(out: Path, name: str, labels, depth) -> None:
     for preset in PRESETS:
         folder = out / preset / name
         folder.mkdir(parents=True)
         np.save(folder / "labels.npy", labels)
+        (folder / "regions.json").write_text(json.dumps({"params": _params(preset)}), encoding="utf-8")
     shared = out / "_shared" / name
     shared.mkdir(parents=True)
     np.savez(shared / "depth.npz", depth=depth)
@@ -179,3 +193,29 @@ def test_ids_rejects_unknown_image(tmp_path):
     proc = _run(raw, out, "--ids", "toy,nope")
     assert proc.returncode == 2
     assert "nope" in proc.stderr
+
+
+def test_stale_labels_params_are_refused_not_resegmented(tmp_path):
+    raw, out = _prepare(tmp_path, ("toy",))
+    regions = out / "week3" / "toy" / "regions.json"
+    regions.write_text(
+        json.dumps({"params": {**_params("week3"), "min_region_area_px": 1000}}), encoding="utf-8"
+    )
+    proc = _run(raw, out)
+    log = (out / "g1_batch.log").read_text(encoding="utf-8")
+    assert "min_region_area_px: 라벨 1000 ≠ week3 프리셋 400" in log
+    assert "실패 (segment)" in log
+    assert not (out / "week3" / "toy" / "g1_stats.json").exists()  # 통계도, 재분할도 없다
+    assert (out / "default" / "toy" / "g1_stats.json").exists()  # 다른 프리셋은 그대로
+    _, cycle = _csv(out / "cycle_stats.csv")
+    assert {r["sam_preset"] for r in cycle} == {"default"}
+    assert json.loads((out / "gate_summary.json").read_text(encoding="utf-8"))["is_judged"] is False
+    assert proc.returncode == 1
+
+
+def test_missing_regions_json_cannot_be_checked(tmp_path):
+    raw, out = _prepare(tmp_path, ("toy",))
+    (out / "default" / "toy" / "regions.json").unlink()
+    _run(raw, out)
+    log = (out / "g1_batch.log").read_text(encoding="utf-8")
+    assert "regions.json 이 없다" in log and "실패 (segment)" in log

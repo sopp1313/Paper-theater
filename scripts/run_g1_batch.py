@@ -92,9 +92,72 @@ def _setup_log(path: Path) -> None:
     log.addHandler(sh)
 
 
+class StaleLabelsError(RuntimeError):
+    """재사용하려던 labels.npy 가 현재 프리셋과 같은 SAM 설정으로 만든 것이라는 보장이 없다."""
+
+
+# sam_preset() 의 인자 이름 → regions.json params 의 키 (config 튜플 순서: pps, iou, stability, area)
+PRESET_PARAM_KEYS = {
+    "points_per_side": "points_per_side",
+    "pred_iou_thresh": "pred_iou_thresh",
+    "stability_score_thresh": "stability_score_thresh",
+    "min_area": "min_region_area_px",
+}
+PARAM_TOL = 1e-6  # 실수 비교 허용 오차. JSON 왕복·반올림 차이로 오탐이 나지 않게 한다
+
+
+def check_labels_params(out: Path, preset: str) -> None:
+    """재사용할 labels.npy 의 SAM 설정이 프리셋 값과 같은지 regions.json 으로 확인한다.
+
+    다르거나 대조할 수 없으면 경고를 내고 ``StaleLabelsError`` 를 던진다. 자동으로 다시
+    분할하지 않는다 — 호출한 쪽은 그 사진을 실패로 세어 판정에서 뺀다.
+    """
+    from paper_theater.config import CFG
+
+    path = out / "regions.json"
+    problem = None
+    params = None
+    if not path.exists():
+        problem = "regions.json 이 없다"
+    else:
+        try:
+            params = json.loads(path.read_text(encoding="utf-8")).get("params")
+        except (OSError, ValueError) as e:
+            problem = f"regions.json 을 읽지 못했다 ({type(e).__name__}: {e})"
+        else:
+            if not isinstance(params, dict):
+                problem = "regions.json 에 params 가 없다"
+    if problem:
+        msg = f"{out.as_posix()}: {problem} — 라벨의 SAM 설정을 대조할 수 없다"
+    else:
+        diffs = []
+        for arg, expected in CFG.pixel.sam_preset(preset).items():
+            key = PRESET_PARAM_KEYS[arg]
+            actual = params.get(key)
+            numeric = all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) for v in (actual, expected)
+            )
+            same = abs(actual - expected) <= PARAM_TOL if numeric else actual == expected
+            if not same:
+                diffs.append(f"{key}: 라벨 {actual!r} ≠ {preset} 프리셋 {expected!r}")
+        if not diffs:
+            return
+        msg = f"{out.as_posix()}: 라벨이 {preset} 프리셋과 다른 SAM 설정으로 만들어졌다 — " + "; ".join(
+            diffs
+        )
+    log.warning(f"  경고: {msg}")
+    raise StaleLabelsError(
+        f"{msg}. 판정에서 제외한다. 이 폴더의 labels.npy 를 지우고 다시 돌릴 것 (자동 재분할 안 함)"
+    )
+
+
 def run_segment(img: Path, out: Path, preset: str, *, preview: bool) -> float | None:
-    """labels.npy 가 없을 때만 분할한다. 돌렸으면 걸린 시간 [s]."""
+    """labels.npy 가 없을 때만 분할한다. 돌렸으면 걸린 시간 [s].
+
+    있으면 재사용하되, 같은 폴더 regions.json 의 설정이 프리셋과 다르면 멈춘다.
+    """
     if (out / "labels.npy").exists():
+        check_labels_params(out, preset)
         return None
     import numpy as np
     from PIL import Image
