@@ -27,7 +27,7 @@ w 는 순환 해소 비용이다 (2026-09-30 확정, graph/from_relation.py ``ed
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import networkx as nx
 
@@ -49,6 +49,9 @@ class GreedyAssignment:
     """``sheet[u] < sheet[v]`` 를 어긴 간선 전부 (dropped 포함). (u, v) 순."""
     violated_w: float
     """어긴 간선의 w 합."""
+    dag: nx.DiGraph = field(compare=False, repr=False)
+    """1 에서 남은 DAG (접기 전). 자유도(``bounds.freedom``)는 이 위에서 계산한다 —
+    순환이 있는 원 그래프에서는 위상 정렬이 없어 계산할 수 없다."""
 
 
 def greedy_assign(
@@ -84,6 +87,7 @@ def greedy_assign(
         dropped=tuple(dropped),
         violated=violated,
         violated_w=sum((w[e] for e in violated), 0.0),
+        dag=dag,
     )
 
 
