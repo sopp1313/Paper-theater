@@ -1,5 +1,6 @@
 {
   "schema_version": "1.1",
+  "image_id": "graph_v11_sample",
   "image": {
     "width": 1024,
     "height": 768
@@ -90,8 +91,8 @@
       "depth_max": 0.73,
       "touches_frame": true,
       "split_from": null,
-      "scc_id_adj": 1,
-      "scc_id_all": 2
+      "scc_id_adj": null,
+      "scc_id_all": null
     },
     {
       "region_id": 8,
@@ -101,8 +102,8 @@
       "depth_max": 0.75,
       "touches_frame": true,
       "split_from": null,
-      "scc_id_adj": 1,
-      "scc_id_all": 2
+      "scc_id_adj": null,
+      "scc_id_all": null
     },
     {
       "region_id": 9,
@@ -235,8 +236,8 @@
       "type": "adj",
       "boundary_len": 140,
       "deleted": false,
-      "in_cycle_adj": true,
-      "in_cycle_all": true
+      "in_cycle_adj": false,
+      "in_cycle_all": false
     },
     {
       "u": 8,
@@ -244,9 +245,9 @@
       "w": 0.45,
       "type": "adj",
       "boundary_len": 140,
-      "deleted": false,
-      "in_cycle_adj": true,
-      "in_cycle_all": true
+      "deleted": true,
+      "in_cycle_adj": false,
+      "in_cycle_all": false
     },
     {
       "u": 0,
