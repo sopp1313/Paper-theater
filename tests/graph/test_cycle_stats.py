@@ -1,6 +1,6 @@
 """순환 통계 (Y2-2 ~ Y2-6) — 정답을 아는 두 표본으로 검증한다.
 
-- ``example_01_graph.json`` — docs/handoff-week2.md 의 예시. 기대 CSV 두 줄이 문서에 있다
+- ``example_01_graph.json`` — 기대 CSV 두 줄이 아래 테스트에 있는 예시
 - toy 장면 (``tests/fixtures/``) — 의도한 순환 ``[3, 4, 5]`` (손이 머그를 감싼 장면)
 """
 
@@ -16,10 +16,10 @@ from paper_theater.graph.cycle_stats import (
     CSV_COLUMNS,
     ESTIMATION,
     EXTRA_COLUMNS,
-    MERGE_SWEEP_COLUMNS,
     G1_MIN_PCT,
-    GRANULARITY,
+    MERGE_SWEEP_COLUMNS,
     MIN_SCC,
+    REGION_DEPTH_VARIATION,
     CycleInvariantError,
     classify_cycles,
     cycle_row,
@@ -78,12 +78,12 @@ def test_criteria_are_the_ones_in_gates_md():
 
 
 # ---------------------------------------------------------------------------
-# CSV 한 줄 — handoff 예시를 그대로 재현한다
+# CSV 한 줄 — example_01 의 기대 두 줄을 그대로 재현한다
 # ---------------------------------------------------------------------------
 
 
 def test_handoff_example_rows(example):
-    """docs/handoff-week2.md ② 끝의 기대 CSV 두 줄."""
+    """example_01 의 기대 CSV 두 줄."""
     assert cycle_rows(example) == [
         {
             "image_id": "example_01",
@@ -232,31 +232,35 @@ def test_boundary_filter_removes_every_adjacent_edge(toy):
 # ---------------------------------------------------------------------------
 
 
-def test_cause_is_granularity_only_above_tau():
+def test_cause_is_region_depth_variation_only_above_tau():
     # 영역 1 의 범위가 0.25, 나머지는 0
     g = graph(3, TRIANGLE, {0: (0.5, 0.5), 1: (0.25, 0.5), 2: (0.5, 0.5)})
     assert classify_cycles(g, "adj", 0.25)[0]["cause"] == ESTIMATION  # 같으면 "이하"
-    assert classify_cycles(g, "adj", 0.2)[0]["cause"] == GRANULARITY
+    assert classify_cycles(g, "adj", 0.2)[0]["cause"] == REGION_DEPTH_VARIATION
     assert classify_cycles(g, "adj", 0.2)[0]["max_range"] == 0.25
+    # max_range 를 낸 영역 1 은 100 화소 중 10 화소다. 면적으로 분류가 갈리지는 않는다
+    assert classify_cycles(g, "adj", 0.2)[0]["max_range_area_pct"] == 10.0
+    assert extra_row(g, "adj", 0.2)["scc_max_range_area_pct"] == "10.0"
 
 
 def test_no_tau_leaves_cause_columns_empty(example):
     assert classify_cycles(example, "adj", None) == []
     row = extra_row(example, "adj", None)
-    assert row["n_granularity"] is None
+    assert row["n_region_depth_variation"] is None
     assert row["n_estimation"] is None
     assert row["scc_causes"] is None
+    assert row["scc_max_range_area_pct"] is None
 
 
-def test_toy_genuine_cycle_is_classified_as_granularity(toy):
-    """진짜 순환도 입도 기인으로 분류된다 — 범위 필터와 같은 한계다.
+def test_toy_genuine_cycle_is_classified_as_region_depth_variation(toy):
+    """진짜 순환도 영역 내부 깊이 변화 기인으로 분류된다 — 범위 필터와 같은 한계다.
 
     Y2-5 분류는 "영역 하나에 깊이가 여럿인가" 를 볼 뿐, 순환이 진짜인지는 모른다.
     보고서에 원인 비율을 적을 때 이 한계를 같이 적어야 한다.
     """
     g, _ = toy
-    assert [c["cause"] for c in classify_cycles(g, "adj", 0.1)] == [GRANULARITY]
-    assert extra_row(g, "adj", 0.1)["scc_causes"] == GRANULARITY
+    assert [c["cause"] for c in classify_cycles(g, "adj", 0.1)] == [REGION_DEPTH_VARIATION]
+    assert extra_row(g, "adj", 0.1)["scc_causes"] == REGION_DEPTH_VARIATION
 
 
 # ---------------------------------------------------------------------------

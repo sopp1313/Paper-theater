@@ -4,9 +4,8 @@
 간선 범위(adj / all)는 ``cycles.scope_graph`` 하나로 정한다 — JSON 의 ``scc_id_*``,
 뷰의 ``scc.ts``, 여기 CSV 가 같은 규칙을 쓰므로 J2-4 대조에서 기준 차이가 생기지 않는다.
 
-CSV 열 정의는 ``docs/handoff-week2.md`` 「② 순환 통계 CSV」를 그대로 따른다
-(:data:`CSV_COLUMNS`). 원인 분류와 최소 시트 수는 그 정의에 없는 열이라
-:data:`EXTRA_COLUMNS` 로 따로 낸다.
+CSV 열 정의는 ``docs/constants.md`` 「순환 통계 CSV 열」에 있다 (:data:`CSV_COLUMNS`).
+원인 분류와 최소 시트 수는 :data:`EXTRA_COLUMNS` 로 따로 낸다.
 
 G1 기준은 ``docs/gates.md`` 에 고정돼 있다 — 인접 간선, 크기 3 이상 SCC 를
 포함한 이미지 비율 10 % 이상.
@@ -49,7 +48,7 @@ CSV_COLUMNS = (
     "has_scc_ge3",
     "has_cycle_ge3",
 )
-"""handoff-week2.md 의 cycle_stats.csv 열. 순서도 같다."""
+"""cycle_stats.csv 열 (docs/constants.md 「순환 통계 CSV 열」). 순서도 같다."""
 
 EXTRA_COLUMNS = (
     "image_id",
@@ -57,14 +56,20 @@ EXTRA_COLUMNS = (
     "min_sheets",
     "longest_path",
     "cause_tau",
-    "n_granularity",
+    "n_region_depth_variation",
     "n_estimation",
     "scc_causes",
+    "scc_max_range_area_pct",
 )
-"""cycle_extra.csv 열 (Y2-5, Y2-6). handoff 열 정의를 건드리지 않으려고 따로 둔다."""
+"""cycle_extra.csv 열 (Y2-5, Y2-6). docs/constants.md 「순환 통계 CSV 열」."""
 
-GRANULARITY = "granularity"
-"""입도 기인 — 성분 안에 내부 깊이 범위가 τ 를 넘는 영역이 있다."""
+REGION_DEPTH_VARIATION = "region_depth_variation"
+"""영역 내부 깊이 변화 기인 — 성분 안에 내부 깊이 범위가 τ 를 넘는 영역이 있다.
+
+분할 입도 문제라고 단정하지 않는다. 범위 필터와 같은 기준이라 진짜 물체(합성 표본의
+손바닥, 범위 0.505, 면적 8.3 %)도 분할 실패(p041 영역 5, 범위 0.569, 면적 52.3 %)도
+여기에 들어간다. 둘을 가른 것은 면적이라 ``max_range_area_pct`` 를 함께 기록한다.
+"""
 
 ESTIMATION = "estimation"
 """추정 오류 기인 — 성분 안 모든 영역의 내부 깊이 범위가 τ 이하다."""
@@ -182,8 +187,10 @@ def cycle_rows(g: RegionGraph) -> list[dict[str, Any]]:
 def classify_cycles(g: RegionGraph, scope: EdgeScope, tau: float | None) -> list[dict[str, Any]]:
     """순환 성분마다 원인. tau 가 None 이면 분류하지 않고 빈 목록.
 
-    성분 안에 내부 깊이 범위가 τ 를 **넘는** 영역이 하나라도 있으면 입도 기인
-    (한 영역에 깊이가 여럿이라 이웃마다 다르게 비교됐다), 없으면 추정 오류 기인.
+    성분 안에 내부 깊이 범위가 τ 를 **넘는** 영역이 하나라도 있으면 영역 내부 깊이 변화
+    기인 (한 영역에 깊이가 여럿이라 이웃마다 다르게 비교됐을 수 있다), 없으면 추정 오류 기인.
+    ``max_range_area_pct`` 는 max_range 를 낸 영역이 이미지에서 차지하는 비율 [%] 이다.
+    면적으로 분류를 나누지는 않는다 (근거 표본이 둘뿐) — 기록만 한다.
     τ 는 병합 기준과 같은 값을 쓴다 (merge.py — 병합 후 범위 ≤ τ).
     범위는 정확한 백분위다. merge.py 는 히스토그램 근사라 병합 영역이 여기서 τ 를 살짝 넘을 수 있다.
     """
@@ -191,13 +198,16 @@ def classify_cycles(g: RegionGraph, scope: EdgeScope, tau: float | None) -> list
         return []
     out = []
     for c in cyclic_components(scope_graph(g, scope)):
-        widest = max(region_depth_range(g, rid) for rid in c)
+        widest_id = max(c, key=lambda rid: region_depth_range(g, rid))
+        widest = region_depth_range(g, widest_id)
+        area = g.nx.nodes[widest_id]["vertex"].area
         out.append(
             {
                 "members": c,
                 "size": len(c),
                 "max_range": round(widest, 5),
-                "cause": GRANULARITY if widest > tau else ESTIMATION,
+                "max_range_area_pct": round(100 * area / (g.width * g.height), 2),
+                "cause": REGION_DEPTH_VARIATION if widest > tau else ESTIMATION,
             }
         )
     return out
@@ -213,9 +223,14 @@ def extra_row(g: RegionGraph, scope: EdgeScope, tau: float | None) -> dict[str, 
         "min_sheets": sheets,
         "longest_path": max(sheets - 1, 0),
         "cause_tau": tau,
-        "n_granularity": None if tau is None else sum(c["cause"] == GRANULARITY for c in causes),
+        "n_region_depth_variation": None
+        if tau is None
+        else sum(c["cause"] == REGION_DEPTH_VARIATION for c in causes),
         "n_estimation": None if tau is None else sum(c["cause"] == ESTIMATION for c in causes),
         "scc_causes": None if tau is None else "|".join(c["cause"] for c in causes),
+        "scc_max_range_area_pct": None
+        if tau is None
+        else "|".join(str(c["max_range_area_pct"]) for c in causes),
     }
 
 
@@ -294,7 +309,7 @@ MERGE_SWEEP_COLUMNS = (
     "t0_s",
     "t1_s",
 )
-"""merge_sweep.csv 열 (Y2-7, Y2-8). handoff-week2.md 「τ 스윕 CSV」와 순서가 같다.
+"""merge_sweep.csv 열 (Y2-7, Y2-8). 열 뜻은 ``merge_comparison`` 과 아래 설명에 있다.
 
 **참고 표다.** G1 판정값은 병합 전 그래프(τ 없음, adj)로 고정돼 있고, 이 표로
 판정용 τ 를 고르지 않는다 (docs/gates.md G1).

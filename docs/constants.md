@@ -163,11 +163,70 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 ## 최적화 파라미터 (제안서 3.1~3.2)
 
 `config.OptimizationSpec`. 간선 가중치 w의 정의는 `graph/from_relation.py` `edge_weight`
-와 `docs/handoff-week2.md` 「간선 가중치 w」에 있다.
+에 있다.
 
 | 이름 | 값 | 근거 |
 | --- | --- | --- |
 | `edge_weight_eps` (ε) | 1e-3 | 간선 가중치 w = ε·\|Δd\| 계수 (비인접, confidence 없는 인접). 인접은 w = boundary_len × confidence. 2026-09-30 확정 |
+
+## 순환 통계 CSV 열 (Y2-2 ~ Y2-6)
+
+정본은 `graph/cycle_stats.py` 의 `CSV_COLUMNS` · `EXTRA_COLUMNS` 와 각 값을 계산하는
+`cycle_row` · `extra_row` · `classify_cycles` 다. 열이 바뀌면 코드와 이 절을 함께 고친다.
+두 파일 모두 이미지 × 간선 범위(`edge_scope`)마다 한 줄이고, 배치(`scripts/run_g1_batch.py`)가
+모든 이미지를 모아 `data/out/` 에 쓴다. 배치가 끝에 붙이는 열은 아래 「배치가 붙이는 열」.
+
+간선 범위는 `graph/cycles.py` `scope_graph` 하나로 정한다. 살아 있는(deleted 가 아닌) 간선만 보고
+방향 미정 쌍은 애초에 없다. 순환 성분은 **크기 2 이상이거나 self-loop 가 있는 SCC** 이고,
+성분 순서는 최솟값 오름차순이다 (JSON `scc_id_*` 번호와 같다).
+
+### cycle_stats.csv (`CSV_COLUMNS`)
+
+| 열 | 뜻 |
+| --- | --- |
+| `image_id` | 사진 ID |
+| `edge_scope` | `adj` 인접 간선만 (**G1 판정값**), `all` 비인접 포함 (참고값) |
+| `n_vertices` | 그래프의 영역(정점) 수. 간선 범위와 무관하다 |
+| `n_edges` | 그 범위의 살아 있는 간선 수 |
+| `n_scc_ge2` | 순환 성분 수 (크기 2 이상 또는 self-loop) |
+| `n_scc_ge3` | 그중 크기 `MIN_SCC`(3) 이상인 성분 수 |
+| `max_scc_size` | 가장 큰 SCC 의 크기. 순환이 없어도 정점이 있으면 1, 정점이 없으면 0 |
+| `scc_sizes` | 순환 성분 크기를 `;` 로 이은 것 (성분 순서). 순환이 없으면 빈 칸 |
+| `scc_members` | 성분마다 region_id 를 `,` 로, 성분끼리 `\|` 로 이은 것. 순환이 없으면 빈 칸 |
+| `has_scc_ge3` | 크기 3 이상 SCC 가 있으면 1, 아니면 0 (**G1 판정은 `adj` 줄의 이 열**) |
+| `has_cycle_ge3` | 길이 3 이상 순환이 있으면 1, 아니면 0. SCC 와 따로 구해 서로 검산하며 어긋나면 `CycleInvariantError` |
+
+### cycle_extra.csv (`EXTRA_COLUMNS`)
+
+G1 에 함께 기록할 값 (`docs/gates.md` G1). 원인 분류는 τ 마다 따로 내므로 배치는 스윕 τ
+마다 `adj` / `all` 두 줄씩, 병합 전 그래프 기준으로 쓴다. 판정값이 아니라 참고값이다.
+
+| 열 | 뜻 |
+| --- | --- |
+| `image_id`, `edge_scope` | 위와 같다 |
+| `min_sheets` | 순환 성분을 한 시트로 축약한 뒤 필요한 최소 시트 수 (최장 경로 + 1, 빈 그래프면 0) |
+| `longest_path` | `max(min_sheets - 1, 0)` |
+| `cause_tau` | 원인 분류에 쓴 τ. 분류하지 않았으면 빈 칸 |
+| `n_region_depth_variation` | 영역 내부 깊이 변화 기인 성분 수. `cause_tau` 가 없으면 빈 칸 |
+| `n_estimation` | 추정 오류 기인 성분 수. `cause_tau` 가 없으면 빈 칸 |
+| `scc_causes` | 성분마다 원인을 `\|` 로 이은 것 (성분 순서, `cycle_stats.csv` 의 `scc_members` 와 같다). `cause_tau` 가 없으면 빈 칸 |
+| `scc_max_range_area_pct` | 성분마다 `max_range` 를 낸 영역의 면적이 이미지 전체에서 차지하는 비율 [%] 를 `\|` 로 이은 것 (소수 둘째 자리). `cause_tau` 가 없으면 빈 칸 |
+
+**원인 분류.** 성분 안에 내부 깊이 범위(p90 − p10)가 τ 를 **넘는** 영역이 하나라도 있으면
+`region_depth_variation`(영역 내부 깊이 변화 기인), 없으면 `estimation`(추정 오류 기인).
+범위가 정확히 τ 이면 `estimation` 이다. 범위는 정확한 백분위이고 병합(`pixel/merge.py`)은
+히스토그램 근사라 병합 영역이 여기서 τ 를 살짝 넘을 수 있다.
+
+이 분류는 **분할 입도 문제라고 단정하지 않는다.** 깊이 범위 필터와 같은 기준이라 실제 물체도
+들어간다 — 합성 표본의 손바닥(범위 0.505, 면적 8.3 %)과 p041 영역 5(범위 0.569, 분할 실패,
+면적 52.3 %)가 모두 `region_depth_variation` 이고, 둘을 가른 것은 면적이었다. 그래서
+`scc_max_range_area_pct` 를 함께 기록하고, 면적으로 분류를 나누는 임계값은 두지 않는다
+(근거 표본이 둘뿐). 보고서에 원인 비율을 적을 때 이 한계를 같이 적는다.
+
+### 배치가 붙이는 열
+
+`scripts/run_g1_batch.py` 가 두 CSV 끝에 `sam_preset`, `category`, `judged` 를 붙인다.
+`category` 는 사진 폴더 `SOURCES.csv` 의 `type`(없으면 빈 칸), `judged` 는 판정 표본이면 1.
 
 ## 미정 상수
 

@@ -155,7 +155,7 @@ def test_deep_graph_does_not_recurse():
 # ---------------------------------------------------------------------------
 
 _ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE_01 = _ROOT / "tests" / "fixtures" / "example_01_graph.json"  # handoff-week2.md 예시
+EXAMPLE_01 = _ROOT / "tests" / "fixtures" / "example_01_graph.json"  # 순환 통계 기대값을 아는 예시
 SAMPLE_V11 = _ROOT / "web" / "public" / "dummy" / "graph_v11_sample.json"
 
 
