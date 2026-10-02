@@ -9,11 +9,25 @@ features.boundary_len_px`` 를 가진다. 이렇게 옮긴다.
 - ``kind`` "adjacent" → "adj", "nonadjacent" → "nonadj"
 - ``boundary_len`` adj 는 ``features.boundary_len_px``, nonadj 는 None
 - ``confidence`` 는 원값 그대로 ``Edge.confidence`` / ``Undecided.confidence``
+- ``w`` 는 :func:`edge_weight` 로 계산한다 (아래)
 
-**w 정의 미확정 (팀 확인 필요).** 지금은 임시로 ``w = confidence`` 이고,
-confidence 가 None 이면 ``missing_w`` (기본 0.0) 를 쓴다. nonadj 는 confidence 가
-항상 None 이라 w = 0.0 이 된다 — 순환을 끊을 때 보수적 간선이 먼저 잘린다.
-w 가 솔버 가중치로 확정되면 여기만 고친다.
+간선 가중치 w (2026-09-30 확정)
+------------------------------
+w 는 간선을 어겼을 때(삭제·역전)의 기대 피해이고, 순환 해소는 w 합을 최소화한다.
+단위 px, ``w >= 0``, 상한 없음.
+
+- 인접: ``w = boundary_len × confidence`` — 틀린 가림이 보이는 경계 길이 × 관계가 맞을
+  확률. confidence 임시식(L2-11, ``x = |Δd|·L``)에 이미 L 이 들어 있어 경계 길이가 두 번
+  반영되는데, **의도한 것이다** (긴 경계일수록 확신도 크고 피해도 크다).
+- 인접인데 confidence 가 None: ``w = ε × |Δd|``, |Δd| 는 두 정점의 ``depth_repr`` 차.
+  relation 의 band_median 은 경계 밴드 값이라 대표 깊이가 아니므로 쓰지 않는다.
+  from_relation 호출마다 개수를 경고 로그로 남긴다.
+- 비인접: ``w = ε × |Δd|``, |Δd| 는 ``band_median_a/b`` 차. 비인접 간선의 band_median 은
+  영역 전체 중앙값이라 (pixel/relation.py ``nonadjacent_edges``) ``depth_repr`` 과 같다.
+  없으면 ``depth_repr`` 로 계산한다.
+
+ε 는 ``CFG.optimization.edge_weight_eps`` (1e-3). 인접보다 먼저 끊되 깊이 차가 큰
+관계는 더 보존한다. from_relation 과 graph_from_labels 둘 다 이 함수 하나를 거친다.
 
 깊이 규약
 ---------
@@ -31,12 +45,20 @@ relation 의 방향과 대조한다. 규약이 한쪽에서만 바뀌거나 깨�
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import logging
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING
 
+from paper_theater.config import CFG
 from paper_theater.graph import structures
 from paper_theater.graph.structures import Edge, RegionGraph, Undecided, Vertex
 
+if TYPE_CHECKING:
+    import numpy as np
+
 _KIND = {"adjacent": "adj", "nonadjacent": "nonadj"}
+
+log = logging.getLogger(__name__)
 
 
 class DepthConventionError(ValueError):
@@ -76,6 +98,53 @@ def _boundary_len(edge: dict, kind: str) -> int | None:
     return length
 
 
+def edge_weight(
+    edge: dict,
+    kind: str,
+    boundary_len: int | None,
+    depth_repr: Mapping[int, float],
+    eps: float | None = None,
+) -> float:
+    """relation 간선 하나의 w (모듈 설명 「간선 가중치 w」). ``depth_repr`` 은 region_id → 대표 깊이."""
+    eps = CFG.optimization.edge_weight_eps if eps is None else eps
+    a, b = int(edge["a"]), int(edge["b"])
+    conf = edge.get("confidence")
+    if kind == "adj":
+        if conf is not None:
+            return float(boundary_len * conf)
+        # band_median 은 경계 밴드 값이라 쓰지 않는다
+        return float(eps * abs(depth_repr[a] - depth_repr[b]))
+    ma, mb = edge.get("band_median_a"), edge.get("band_median_b")
+    if ma is None or mb is None:
+        ma, mb = depth_repr[a], depth_repr[b]
+    return float(eps * abs(ma - mb))
+
+
+def vertices_from_labels(labels: np.ndarray, depth: np.ndarray) -> list[Vertex]:
+    """라벨맵과 깊이맵으로 정점을 만든다. from_relation 에 그대로 넘긴다.
+
+    깊이 통계는 ``segment.region_meta`` 와 같은 값이다 (depth.json "regions" 와 일치).
+
+    - ``depth_repr`` 중앙값
+    - ``depth_min`` / ``depth_max`` **p10 / p90** — 극값이 아니다. 그래서
+      ``depth_max - depth_min`` 이 merge.py 의 τ 와 같은 정의의 내부 깊이 범위다
+      (순환 원인 분류 Y2-5 가 이 값을 τ 와 비교한다).
+    """
+    from paper_theater.pixel.segment import region_meta
+
+    return [
+        Vertex(
+            region_id=r["id"],
+            depth_repr=r["depth_median"],
+            area=r["area_px"],
+            depth_min=r["depth_p10"],
+            depth_max=r["depth_p90"],
+            touches_frame=r["touches_image_border"],
+        )
+        for r in region_meta(labels, depth=depth)
+    ]
+
+
 def from_relation(
     edges: Iterable[dict],
     vertices: Iterable[Vertex],
@@ -83,7 +152,6 @@ def from_relation(
     image_id: str,
     width: int,
     height: int,
-    missing_w: float = 0.0,
 ) -> RegionGraph:
     """relation 간선 목록과 정점으로 RegionGraph 를 만든다.
 
@@ -94,6 +162,8 @@ def from_relation(
     g = RegionGraph(width, height, image_id)
     for v in vertices:
         g.add_vertex(v)
+    depth_repr = {v.region_id: v.depth_repr for v in g.vertices}
+    n_adj_no_conf = 0
 
     for edge in edges:
         a, b, direction = int(edge["a"]), int(edge["b"]), edge["direction"]
@@ -110,6 +180,49 @@ def from_relation(
             raise ValueError(f"edge {a}-{b}: direction must be -1, 0 or 1, got {direction!r}")
         _check_depth_convention(edge)
         u, v = (a, b) if direction == 1 else (b, a)
-        w = conf if conf is not None else missing_w
+        w = edge_weight(edge, kind, length, depth_repr)
+        if kind == "adj" and conf is None:
+            n_adj_no_conf += 1
         g.add_edge(Edge(u, v, w, kind, length, confidence=conf))
+    if n_adj_no_conf:
+        log.warning(
+            "%s: confidence 가 없는 인접 간선 %d개 — w = ε·|Δd| (depth_repr) 로 계산",
+            image_id,
+            n_adj_no_conf,
+        )
     return g
+
+
+def graph_from_labels(
+    labels: np.ndarray,
+    depth: np.ndarray,
+    *,
+    image_id: str,
+    boundary: dict[str, np.ndarray] | None = None,
+    relation_edges: Iterable[dict] | None = None,
+    nonadjacent: bool = True,
+) -> RegionGraph:
+    """라벨맵·깊이맵 → RegionGraph. 계측기(scripts/gates)가 쓰는 한 줄짜리 입구.
+
+    ``relation_edges`` 를 주면 (relation.json 의 ``edges``) 그대로 쓰고, 없으면
+    ``pixel.relation`` 으로 인접 (+ 비인접) 간선을 새로 만든다. ``boundary`` 가
+    없으면 라벨맵에서 센다 (``adjacency.boundary_by_key``).
+    """
+    if relation_edges is None:
+        from paper_theater.graph.adjacency import boundary_by_key
+        from paper_theater.pixel.relation import adjacent_edges, nonadjacent_edges
+
+        if boundary is None:
+            boundary = boundary_by_key(labels)
+        relation_edges = list(adjacent_edges(labels, depth, boundary))
+        if nonadjacent:
+            # 인접 쌍 키를 넘겨야 비인접 검사가 인접 쌍을 다시 만들지 않는다 (L2-10)
+            relation_edges += nonadjacent_edges(labels, depth, set(boundary))
+    height, width = labels.shape
+    return from_relation(
+        relation_edges,
+        vertices_from_labels(labels, depth),
+        image_id=image_id,
+        width=width,
+        height=height,
+    )

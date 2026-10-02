@@ -99,3 +99,16 @@ def boundary_pixels(labelmap: np.ndarray) -> dict[tuple[int, int], np.ndarray]:
     return {
         (int(lo[s]), int(hi[s])): g for s, g in zip(starts, groups) if g.size
     }
+
+
+def boundary_by_key(labelmap: np.ndarray) -> dict[str, np.ndarray]:
+    """``"{a}-{b}"`` → 양쪽 경계 화소의 고유 좌표 (N, 2) int32 (row, col), a < b.
+
+    ``pixel.relation.load_boundary`` 가 돌려주는 것과 같은 꼴이다. boundary.npz 가
+    없을 때 라벨맵에서 바로 만든다 (tests/fixtures/toy_boundary.npz 와 같은 정의).
+    """
+    out = {}
+    for (u, v), coords in boundary_pixels(labelmap).items():
+        both_sides = np.concatenate([coords[:, :2], coords[:, 2:]], axis=0)
+        out[f"{u}-{v}"] = np.unique(both_sides, axis=0).astype(np.int32)
+    return out

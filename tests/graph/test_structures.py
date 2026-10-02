@@ -65,7 +65,7 @@ def test_vertex_validation(kw):
     "args",
     [
         (1, 1, 0.5, "adj", 10),
-        (0, 1, 1.5, "adj", 10),
+        (0, 1, float("nan"), "adj", 10),
         (0, 1, -0.1, "adj", 10),
         (0, 1, 0.5, "adj", None),
         (0, 1, 0.5, "adj", 0),
@@ -75,6 +75,11 @@ def test_vertex_validation(kw):
 def test_edge_validation(args):
     with pytest.raises(ValueError):
         Edge(*args)
+
+
+def test_edge_w_has_no_upper_bound():
+    # w 는 px 단위 순환 해소 비용 (2026-09-30). 경계 340px × 신뢰도 0.87
+    assert Edge(0, 1, 340 * 0.87, "adj", 340, confidence=0.87).w == pytest.approx(295.8)
 
 
 def test_add_vertex_duplicate():
@@ -243,9 +248,12 @@ def test_validate_rejects_missing_and_extra():
             schema.validate(bad)
 
 
-def test_validate_rejects_out_of_range():
+def test_validate_rejects_negative_w_only():
+    # w 는 px 단위 순환 해소 비용이라 상한이 없다 (2026-09-30). 음수만 거부한다
     data = schema.to_dict(make_graph())
-    data["edges"][0]["w"] = 1.5
+    data["edges"][0]["w"] = 296.0
+    schema.validate(data)
+    data["edges"][0]["w"] = -0.1
     with pytest.raises(jsonschema.ValidationError):
         schema.validate(data)
 
