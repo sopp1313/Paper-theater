@@ -4,8 +4,12 @@ import networkx as nx
 import pytest
 
 from paper_theater.graph.bounds import (
+    condensed_freedom,
+    condensed_levels,
+    condensed_min_sheets,
     earliest_levels,
     freedom,
+    freedom_curve,
     latest_levels,
     longest_path_length,
     min_sheets,
@@ -204,3 +208,74 @@ def test_deep_chain_does_not_recurse():
     g = chain(20_000)
     assert min_sheets(g) == 20_000
     assert freedom(g, 20_000)[0] == 1
+
+
+# ---------------------------------------------------------------------------
+# SCC 축약 후 수준 (g3_supports.compute_layers 가 쓴다)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("n,density,seed", [(0, 0.0, 0), (1, 0.0, 0), (12, 0.3, 1), (30, 0.2, 7)])
+def test_condensed_levels_equal_earliest_levels_on_dag(n, density, seed):
+    g = random_dag(n, density, seed)
+    assert condensed_levels(g) == earliest_levels(g)
+    assert condensed_min_sheets(g) == min_sheets(g)
+
+
+def test_condensed_levels_put_a_cycle_on_one_level():
+    # 0 → {1, 2, 3 순환} → 4
+    g = nx.DiGraph([(0, 1), (1, 2), (2, 3), (3, 1), (3, 4)])
+    assert condensed_levels(g) == {0: 0, 1: 1, 2: 1, 3: 1, 4: 2}
+    assert condensed_min_sheets(g) == 3
+
+
+def test_condensed_levels_keep_isolated_vertices_at_zero():
+    g = nx.DiGraph([(0, 1), (1, 0)])
+    g.add_node(5)
+    assert condensed_levels(g) == {0: 0, 1: 0, 5: 0}
+    assert condensed_min_sheets(g) == 1
+
+
+def test_condensed_levels_on_injected_cycles_never_raise():
+    g, _ = inject_cycles(random_dag(20, 0.3, 3), 4, 3)
+    levels = condensed_levels(g)
+    assert sorted(levels) == list(range(20))
+    assert condensed_min_sheets(g) == max(levels.values()) + 1
+
+
+def test_condensed_freedom_equals_freedom_on_dags():
+    for g in dags():
+        k = min_sheets(g) + 2
+        assert condensed_freedom(g, k) == freedom(g, k)
+
+
+def test_condensed_freedom_shares_value_inside_a_cycle():
+    g = chain(4)
+    g.add_edge(2, 1)  # 1-2 순환
+    f = condensed_freedom(g, 4)
+    assert f[1] == f[2]
+    assert f == {0: 2, 1: 2, 2: 2, 3: 2}
+    with pytest.raises(ValueError):
+        freedom(g, 4)
+
+
+def test_freedom_curve_runs_from_min_sheets_to_k_max():
+    g = chain(3)
+    rows = freedom_curve(g, 5)
+    assert [r["k"] for r in rows] == [3, 4, 5]
+    assert rows[0] == {"k": 3, "mean_freedom": 1.0, "n_fixed": 3}
+    assert rows[-1]["mean_freedom"] == 3.0 and rows[-1]["n_fixed"] == 0
+
+
+def test_freedom_curve_is_empty_when_k_max_too_small_or_graph_empty():
+    assert freedom_curve(chain(5), 3) == []
+    assert freedom_curve(nx.DiGraph(), 5) == []
+
+
+def test_freedom_curve_condensed_accepts_cycles():
+    g = chain(3)
+    g.add_edge(2, 0)
+    rows = freedom_curve(g, 3, condensed=True)
+    assert [r["k"] for r in rows] == [1, 2, 3]
+    with pytest.raises(ValueError):
+        freedom_curve(g, 3)

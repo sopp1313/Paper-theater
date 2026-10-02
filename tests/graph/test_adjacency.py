@@ -180,3 +180,22 @@ def test_build_adjacency_speed():
     t0 = time.perf_counter()
     build_adjacency(lm)
     assert time.perf_counter() - t0 < 2.0
+
+
+def test_boundary_by_key_matches_toy_fixture():
+    """relation 이 받는 꼴의 경계가 tests/fixtures/toy_boundary.npz 와 화소 단위로 같다.
+
+    다르면 간선 수와 경계 길이가 달라져 G1 숫자가 통째로 흔들린다.
+    """
+    from pathlib import Path
+
+    from paper_theater.graph.adjacency import boundary_by_key
+
+    fix = Path(__file__).resolve().parents[1] / "fixtures"
+    got = boundary_by_key(np.load(fix / "toy_labels.npy"))
+    want = np.load(fix / "toy_boundary.npz")
+    assert set(got) == set(want.files)
+    for key in want.files:
+        theirs = np.unique(want[key].astype(np.int32), axis=0)
+        assert got[key].dtype == np.int32
+        assert np.array_equal(got[key], theirs), key
