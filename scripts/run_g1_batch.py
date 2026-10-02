@@ -28,8 +28,8 @@
 그리고 모든 이미지를 모아 (모든 CSV 끝에 sam_preset 열, 이미지 단위 CSV 는 category
 열 — 폴더의 SOURCES.csv ``type``, 없으면 빈 칸 — 과 judged 열 — 판정 표본이면 1)
 
-    cycle_stats.csv    handoff-week2.md ② (G1 판정은 adj 줄의 has_scc_ge3)
-    cycle_extra.csv    최소 시트 수와 순환 원인 분류 — 이미지 × τ(스윕) × 범위 (참고값)
+    cycle_stats.csv    열 정의는 docs/constants.md 「순환 통계 CSV 열」 (G1 판정은 adj 줄의 has_scc_ge3)
+    cycle_extra.csv    최소 시트 수와 순환 원인 분류 — 이미지 × τ(스윕) × 범위 (참고값, 같은 절)
     merge_sweep.csv    Y2-7 / Y2-8 참고 표
     g3_stats.csv       G3 — 이미지 × τ(raw, 0.05) 줄 (graph/supports.py)
     freedom.csv        Y3-1 — 이미지 × τ × 방법(A_adj 판정, B_all 참고) 줄 (graph/freedom_stats.py)

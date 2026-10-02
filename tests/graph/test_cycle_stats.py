@@ -1,6 +1,6 @@
 """순환 통계 (Y2-2 ~ Y2-6) — 정답을 아는 두 표본으로 검증한다.
 
-- ``example_01_graph.json`` — docs/handoff-week2.md 의 예시. 기대 CSV 두 줄이 문서에 있다
+- ``example_01_graph.json`` — 기대 CSV 두 줄이 아래 테스트에 있는 예시
 - toy 장면 (``tests/fixtures/``) — 의도한 순환 ``[3, 4, 5]`` (손이 머그를 감싼 장면)
 """
 
@@ -78,12 +78,12 @@ def test_criteria_are_the_ones_in_gates_md():
 
 
 # ---------------------------------------------------------------------------
-# CSV 한 줄 — handoff 예시를 그대로 재현한다
+# CSV 한 줄 — example_01 의 기대 두 줄을 그대로 재현한다
 # ---------------------------------------------------------------------------
 
 
 def test_handoff_example_rows(example):
-    """docs/handoff-week2.md ② 끝의 기대 CSV 두 줄."""
+    """example_01 의 기대 CSV 두 줄."""
     assert cycle_rows(example) == [
         {
             "image_id": "example_01",
