@@ -38,7 +38,7 @@
   (54장은 사물 20 / 인물 14 / 풍경 10 / 실내 10 으로 쏠려 있다)
 - SAM 설정: **`default` 와 `week3` 두 프리셋 모두에서 기준을 넘어야 통과다.** 분할 설정을
   무엇으로 고르느냐가 판정을 바꾸지 않게 하려는 것이다. `week3` 는 3주차 잠정 판정의
-  명령줄 값(pps 48 · pred_iou 0.80 · stability 0.88 · min_area 1000,
+  명령줄 값(pps 48 · pred_iou 0.80 · stability 0.88 · min_area 400,
   `config.PixelSpec.sam_preset_week3`)이고 `default` 는 config 기본값이다.
   `python scripts/run_g1_batch.py` (기본 `--sam-preset both`) 가 두 프리셋을
   `data/out/<preset>/<id>/` 에 따로 돌린다 (깊이는 프리셋과 무관해 `data/out/_shared/<id>/` 에
@@ -116,7 +116,7 @@
   두 값을 모두 적는다
 - SAM 설정 (G1 과 같다): **`default` 와 `week3` 두 프리셋 모두에서 기준을 넘어야 통과다.** 분할 설정을
   무엇으로 고르느냐가 판정을 바꾸지 않게 하려는 것이다. `week3` 는 3주차 잠정 판정의
-  명령줄 값(pps 48 · pred_iou 0.80 · stability 0.88 · min_area 1000,
+  명령줄 값(pps 48 · pred_iou 0.80 · stability 0.88 · min_area 400,
   `config.PixelSpec.sam_preset_week3`)이고 `default` 는 config 기본값이다.
   `python scripts/run_g1_batch.py` (기본 `--sam-preset both`) 가 두 프리셋을
   `data/out/<preset>/<id>/` 에 따로 돌린다 (깊이는 프리셋과 무관해 `data/out/_shared/<id>/` 에

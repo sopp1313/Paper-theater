@@ -280,13 +280,15 @@ class PixelSpec:
     )
     """L1-8 세 조합 — (points_per_side, pred_iou_thresh, stability_score_thresh,
     min_region_area_px). A 는 기본값, B 는 p001 에서 61영역이 나온 조합, C 는 점을
-    늘리고 흡수 기준을 키운 조합이다.
+    늘리고 흡수 기준을 키운 조합이다. C 는 week3 프리셋과 앞의 세 값이 같지만
+    min_area 가 1000 으로 다른, 별개의 스윕 후보다.
     """
 
-    sam_preset_week3: tuple[int, float, float, int] = (48, 0.80, 0.88, 1000)
+    sam_preset_week3: tuple[int, float, float, int] = (48, 0.80, 0.88, 400)
     """week3 프리셋 — (points_per_side, pred_iou_thresh, stability_score_thresh,
     min_region_area_px). 3주차 G1·G3 잠정 판정(origin/docs/gates-week3 「재현 방법」)에
-    쓴 명령줄 값이다. **기본값이 아니다.** 게이트 판정은 default 와 week3 두 프리셋
+    쓴 명령줄 값이다. **기본값이 아니다** — 기본값과 다른 것은 앞의 세 값뿐이고
+    min_region_area_px 는 기본값 400 그대로다. 게이트 판정은 default 와 week3 두 프리셋
     모두로 낸다 (docs/gates.md).
     """
 
