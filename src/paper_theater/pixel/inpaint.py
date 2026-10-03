@@ -2,8 +2,27 @@
 
 담당: 이윤교 · 작업 항목: 4절
 
-지금 있는 것은 ``fill_confidence`` **인터페이스 스텁** 하나다 (4~6주차 체크리스트 C-2).
-인페인팅(L4-2)과 채움 신뢰도 실물(L4-3)은 4주차에 채운다.
+지금 있는 것은 화소별 채움 신뢰도(L4-3)다. 인페인팅(L4-2)은 아직 없다.
+채움 신뢰도는 인페인팅 결과를 쓰지 않으므로 LaMa 없이 계산된다.
+
+채움 신뢰도
+-----------
+    c(p) = exp(-d(p) / τ_c) · (1 - H(p))          (config.py PlacementSpec)
+
+- ``d(p)``: p 에서 가장 가까운 영역 경계까지의 거리 [px]. 경계에 접한 화소는 0.
+  band.py 와 같은 4-인접 경계, 등방 거리다.
+- ``H(p)``: p 에 채워질 그림이 속한 영역의 질감 복잡도, [0, 1].
+  p 에서 가장 가까운 경계 건너편 영역의 값이다. a 가 b 를 가릴 때 a 안쪽의 p 에는
+  b 의 그림을 지어내서 채우므로, 믿을 수 있는 정도는 b 의 질감에 달려 있다.
+
+**임시인 것 두 가지** (2026-10-04)
+- ``τ_c`` 는 아직 TBD 다. 정해질 때까지 최대 띠 폭 × ``fill_tau_c_fallback_band_ratio``
+  를 쓴다 (θ=20° 에서 약 42 px).
+- ``H`` 는 제안서에 정의가 없어 "영역 안쪽 평균 기울기 크기 ÷ 사진 전체 기울기
+  크기의 99 백분위수" 로 잡았다. 정의가 정해지면 ``region_texture`` 만 바꾸면 된다.
+
+경계가 가림 경계인지는 보지 않는다. 시그니처가 라벨맵만 받기 때문이고, 가리는
+쪽이 아닌 화소의 값은 쓰이지 않는다 (채울 일이 없다).
 상수는 paper_theater.config 에서 가져온다. 코드에 숫자를 직접 쓰지 않는다.
 """
 
@@ -11,36 +30,17 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["fill_confidence"]
+from paper_theater.config import CFG, is_tbd
+
+__all__ = [
+    "boundary_distance",
+    "fill_confidence",
+    "region_texture",
+    "resolve_tau_c_px",
+]
 
 
-def fill_confidence(image: np.ndarray, labelmap: np.ndarray) -> np.ndarray:
-    """화소별 채움 신뢰도 맵. 지금은 **스텁** — 전 화소 1.
-
-    실물(L4-3)이 오기 전에 깊이 배치 쪽(J4-4, 최악 노출 결함 면적)이 호출할 수 있게
-    시그니처만 고정해 둔 것이다. 실물이 와도 ``fill_confidence(image, labelmap) -> c_map``
-    시그니처와 아래 보장 · 오류 조건은 유지한다.
-
-    입력
-        image: 작업 해상도의 원본 사진 (H×W×3, uint8, RGB). 고치지 않는다.
-        labelmap: 영역 라벨맵 (정수 H×W, L1-6 출력 계약). 고치지 않는다.
-
-    출력
-        ``c_map``: float32 H×W. 화소마다 "여기를 인페인팅으로 채웠을 때 믿을 수 있는
-        정도" 다. 1 이 가장 믿을 만하고 0 이 가장 못 믿는다.
-
-    보장
-        - 모양은 ``labelmap`` 과 같고 값은 [0, 1] 안이다. NaN 이 없다.
-        - 입력 배열은 바뀌지 않는다.
-
-    오류
-        ValueError: ``image`` 가 H×W×3 이 아닐 때, ``labelmap`` 이 2 차원 정수 배열이
-            아닐 때, 둘의 H×W 가 다를 때.
-
-    더미 동작
-        전 화소 ``c = 1`` (C-2 표). 실물은 가림 경계에서 멀어질수록 감쇠한다
-        (감쇠 상수 ``CFG.placement.fill_confidence_tau_c``, J3-10 값).
-    """
+def _check_inputs(image: np.ndarray, labelmap: np.ndarray) -> None:
     if image.ndim != 3 or image.shape[2] != 3:
         raise ValueError(f"image 는 H×W×3 이어야 한다: shape={image.shape}")
     if labelmap.ndim != 2 or not np.issubdtype(labelmap.dtype, np.integer):
@@ -49,4 +49,113 @@ def fill_confidence(image: np.ndarray, labelmap: np.ndarray) -> np.ndarray:
         )
     if image.shape[:2] != labelmap.shape:
         raise ValueError(f"사진 {image.shape[:2]} 과 라벨맵 {labelmap.shape} 크기가 다르다")
-    return np.ones(labelmap.shape, np.float32)
+
+
+def resolve_tau_c_px(tau_c_px: float | None = None) -> tuple[float, bool]:
+    """감쇠 상수 τ_c [px] 와 "임시값인가". 인자 > config 확정값 > 임시값 순이다."""
+    if tau_c_px is not None:
+        tau = float(tau_c_px)
+        if not np.isfinite(tau) or tau <= 0:
+            raise ValueError(f"τ_c 는 양수여야 한다: {tau_c_px}")
+        return tau, False
+    decided = CFG.placement.fill_confidence_tau_c
+    if not is_tbd(decided):
+        return float(decided), False
+    return CFG.max_exposure_band_px * CFG.pixel.fill_tau_c_fallback_band_ratio, True
+
+
+def boundary_distance(labelmap: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """화소마다 (가장 가까운 영역 경계까지 거리 [px], 그 경계 건너편 영역 id).
+
+    경계 화소는 4-인접 이웃 중 라벨이 다른 것이 있는 화소다 (거리 0).
+    영역이 하나뿐이라 경계가 없으면 거리는 전부 inf, 건너편 id 는 전부 -1 이다.
+    """
+    from scipy import ndimage
+
+    lab = np.asarray(labelmap)
+    across = np.full(lab.shape, -1, dtype=np.int64)
+    diff_h = lab[:, :-1] != lab[:, 1:]
+    diff_v = lab[:-1, :] != lab[1:, :]
+    across[:, :-1][diff_h] = lab[:, 1:][diff_h]
+    across[:, 1:][diff_h] = lab[:, :-1][diff_h]
+    across[:-1, :][diff_v] = lab[1:, :][diff_v]
+    across[1:, :][diff_v] = lab[:-1, :][diff_v]
+
+    boundary = np.zeros(lab.shape, dtype=bool)
+    boundary[:, :-1] |= diff_h
+    boundary[:, 1:] |= diff_h
+    boundary[:-1, :] |= diff_v
+    boundary[1:, :] |= diff_v
+    if not boundary.any():
+        return np.full(lab.shape, np.inf, dtype=np.float32), across
+
+    dist, (rows, cols) = ndimage.distance_transform_edt(~boundary, return_indices=True)
+    return dist.astype(np.float32), across[rows, cols]
+
+
+def region_texture(image: np.ndarray, labelmap: np.ndarray) -> dict[int, float]:
+    """영역 id → 질감 복잡도 H ∈ [0, 1]. **임시 정의** (모듈 설명 참고).
+
+    영역 안쪽(경계 화소 제외) 기울기 크기의 평균을 사진 전체 기울기 크기의
+    ``fill_texture_ref_percentile`` 백분위수로 나눈다. 경계 화소를 빼는 것은
+    영역 사이의 윤곽선이 질감으로 세어지지 않게 하려는 것이다. 안쪽 화소가 없는
+    영역은 전체 화소로 잰다.
+    """
+    import cv2
+
+    _check_inputs(image, labelmap)
+    gray = np.asarray(image, dtype=np.float32).mean(axis=2)
+    grad = np.hypot(cv2.Sobel(gray, cv2.CV_32F, 1, 0), cv2.Sobel(gray, cv2.CV_32F, 0, 1))
+    ref = float(np.percentile(grad, CFG.pixel.fill_texture_ref_percentile))
+
+    dist, _ = boundary_distance(labelmap)
+    interior = dist > 0
+    ids, inverse = np.unique(labelmap, return_inverse=True)
+    inverse = inverse.reshape(labelmap.shape)
+    n = ids.size
+    sum_in = np.bincount(inverse[interior], weights=grad[interior], minlength=n)
+    cnt_in = np.bincount(inverse[interior], minlength=n)
+    sum_all = np.bincount(inverse.ravel(), weights=grad.ravel(), minlength=n)
+    cnt_all = np.bincount(inverse.ravel(), minlength=n)
+    mean = np.where(cnt_in > 0, sum_in / np.maximum(cnt_in, 1), sum_all / cnt_all)
+    h = np.zeros(n) if ref <= 0 else np.clip(mean / ref, 0.0, 1.0)
+    return {int(i): float(v) for i, v in zip(ids, h, strict=True)}
+
+
+def fill_confidence(
+    image: np.ndarray, labelmap: np.ndarray, *, tau_c_px: float | None = None
+) -> np.ndarray:
+    """화소별 채움 신뢰도 맵 ``c(p) = exp(-d(p)/τ_c) · (1 - H(p))``.
+
+    입력
+        image: 작업 해상도의 원본 사진 (H×W×3, uint8, RGB). 고치지 않는다.
+        labelmap: 영역 라벨맵 (정수 H×W, L1-6 출력 계약). 고치지 않는다.
+        tau_c_px: 감쇠 상수 [px]. 안 주면 config 확정값, 그것도 없으면 임시값
+            (``resolve_tau_c_px``).
+
+    출력
+        ``c_map``: float32 H×W. 화소마다 "여기를 인페인팅으로 채웠을 때 믿을 수 있는
+        정도" 다. 1 이 가장 믿을 만하고 0 이 가장 못 믿는다.
+
+    보장
+        - 모양은 ``labelmap`` 과 같고 값은 [0, 1] 안이다. NaN 이 없다.
+        - 입력 배열은 바뀌지 않는다.
+        - 경계에서 멀어질수록 작아진다 (같은 건너편 영역 기준).
+        - 영역이 하나뿐이면 (경계가 없으면) 전 화소 0 이다. 채울 곳이 없다.
+
+    오류
+        ValueError: ``image`` 가 H×W×3 이 아닐 때, ``labelmap`` 이 2 차원 정수 배열이
+            아닐 때, 둘의 H×W 가 다를 때, ``tau_c_px`` 가 양수가 아닐 때.
+    """
+    _check_inputs(image, labelmap)
+    tau, _ = resolve_tau_c_px(tau_c_px)
+    dist, other = boundary_distance(labelmap)
+    if not np.isfinite(dist).any():
+        return np.zeros(labelmap.shape, np.float32)
+
+    texture = region_texture(image, labelmap)
+    ids = np.fromiter(texture.keys(), dtype=np.int64)
+    values = np.fromiter(texture.values(), dtype=np.float64)
+    h = values[np.searchsorted(ids, other)]
+    c = np.exp(-dist.astype(np.float64) / tau) * (1.0 - h)
+    return np.clip(c, 0.0, 1.0).astype(np.float32)
