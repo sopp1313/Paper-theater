@@ -4,11 +4,12 @@
     python scripts/run_depth.py data/raw/p001_landscape_own.jpg
     python scripts/run_depth.py --tag loose  <이미지>     segment 결과 폴더에 붙인다
     python scripts/run_depth.py --compare <이미지>        세 업샘플 방식 비교 (L1-10, L1-11)
+    python scripts/run_depth.py --uncertainty <이미지>    화소별 불확실도도 잰다 (L4-1)
     python scripts/run_depth.py --all
 
 산출: ``data/out/<image_id>[__tag]/`` 에
 
-    depth.npz            float32, [0,1], 클수록 멂 (키 'depth')
+    depth.npz            float32, [0,1], 클수록 멂 (키 'depth'). --uncertainty 면 'uncertainty' 도
     depth.json           메타 + 방향 확인값
     depth_preview.png    원본 | 깊이 (밝을수록 멂)  ← L1-3 육안 확인
 
@@ -42,6 +43,11 @@ def main() -> int:
         help="joint_bilateral 은 비교군(L1-11), naive_blur 는 ablation(L1-10)",
     )
     ap.add_argument("--compare", action="store_true", help="세 방식을 한 미리보기에 나란히")
+    ap.add_argument(
+        "--uncertainty",
+        action="store_true",
+        help="화소별 불확실도도 잰다 (L4-1, tta_std). 추론이 변환 수만큼 늘어난다",
+    )
     ap.add_argument("--tag", default=None, help="산출 폴더 꼬리표. run_segment 의 --tag 와 맞출 것")
     args = ap.parse_args()
 
@@ -76,7 +82,7 @@ def main() -> int:
         f"{'클수록 가깝다' if near else '클수록 멀다'} → 저장: 클수록 멂"
     )
     for p in paths:
-        res = estimate_depth(p, method=args.upsample)
+        res = estimate_depth(p, method=args.upsample, uncertainty=args.uncertainty)
         out_dir = CFG.data_out_dir / (res.image_id + (f"__{args.tag}" if args.tag else ""))
         lab_p = out_dir / "labels.npy"
         labels = np.load(lab_p) if lab_p.exists() else None
@@ -105,6 +111,12 @@ def main() -> int:
             )
         )
 
+        if res.uncertainty is not None:
+            us = res.meta["uncertainty_stats"]
+            print(
+                f"  불확실도 중앙값 {us['median']:.4f} · 90% {us['p90']:.4f} · 최대 {us['max']:.4f}"
+                f" ({res.meta['timing_s']['uncertainty']}s) → depth.npz 의 'uncertainty'"
+            )
         if regs is not None:
             print(f"  depth.json 에 영역별 깊이 통계 넣음 ({len(regs)}개 영역)")
             if args.compare:
