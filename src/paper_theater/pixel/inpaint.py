@@ -22,7 +22,8 @@ def fill_confidence(image: np.ndarray, labelmap: np.ndarray) -> np.ndarray:
     시그니처와 아래 보장 · 오류 조건은 유지한다.
 
     입력
-        image: 작업 해상도의 원본 사진 (H×W×3, uint8, RGB). 고치지 않는다.
+        image: 작업 해상도의 원본 사진 (H×W×3, RGB). uint8 이 기본이고 실수 배열도
+            받는다. 고치지 않는다.
         labelmap: 영역 라벨맵 (정수 H×W, L1-6 출력 계약). 고치지 않는다.
 
     출력
