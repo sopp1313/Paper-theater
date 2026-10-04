@@ -31,6 +31,7 @@ IMAGE_EXT = {".jpg", ".jpeg", ".png"}
 
 
 def main() -> int:
+    """인자를 읽어 사진마다 깊이(와 선택 시 불확실도)를 추정하고 저장한다."""
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -114,7 +115,8 @@ def main() -> int:
         if res.uncertainty is not None:
             unc_stats = res.meta["uncertainty_stats"]
             print(
-                f"  불확실도 중앙값 {unc_stats['median']:.4f} · 90% {unc_stats['p90']:.4f} · 최대 {unc_stats['max']:.4f}"
+                f"  불확실도 중앙값 {unc_stats['median']:.4f} · 90% {unc_stats['p90']:.4f}"
+                f" · 최대 {unc_stats['max']:.4f}"
                 f" ({res.meta['timing_s']['uncertainty']}s) → depth.npz 의 'uncertainty'"
             )
         if regs is not None:

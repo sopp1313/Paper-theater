@@ -230,6 +230,7 @@ def infer_raw(img_rgb: np.ndarray) -> np.ndarray:
 
 
 def _parse_gamma(name: str) -> float:
+    """'gamma_<양수>' 꼴 이름에서 감마 값을 읽는다. 꼴이 다르면 ValueError."""
     try:
         gamma = float(name.split("_", 1)[1])
     except (IndexError, ValueError):
@@ -446,7 +447,10 @@ def save_preview(res: DepthResult, path: Path, extra: dict[str, np.ndarray] | No
         # 값이 작아 그대로 그리면 새까맣다. 99 백분위를 흰색으로 맞추고 그 값을 적는다 (L2-2)
         white_level = max(float(np.percentile(res.uncertainty, 99)), 1e-6)
         panels.append(
-            (f"uncertainty (white = {white_level:.3f})", gray(np.clip(res.uncertainty / white_level, 0, 1)))
+            (
+                f"uncertainty (white = {white_level:.3f})",
+                gray(np.clip(res.uncertainty / white_level, 0, 1)),
+            )
         )
     h = res.image.shape[0]
     gap = np.full((h, 8, 3), 255, np.uint8)
