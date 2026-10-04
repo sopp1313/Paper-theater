@@ -273,6 +273,21 @@ class PixelSpec:
     경계 길이가 부푼다.
     """
 
+    fill_tau_c_fallback_band_ratio: float = 1.0 / 3.0
+    """τ_c 가 정해지기 전까지 쓰는 **임시** 감쇠 상수 = 최대 띠 폭 × 이 비율 (L4-3).
+
+    ``placement.fill_confidence_tau_c`` 가 TBD 인 동안에만 쓴다. 1/3 이면 띠 끝
+    (가림 경계에서 T_mm·tanθ/s px) 에서 exp(-3) ≈ 0.05 가 된다. 근거가 있는 값이
+    아니라 "띠 끝에서 거의 0" 이 되도록 잡은 자리 표시값이다.
+    """
+
+    fill_texture_ref_percentile: float = 99.0
+    """질감 복잡도 H 의 정규화 기준 (L4-3, **임시 정의**).
+
+    사진 전체 기울기 크기의 이 백분위수를 1 로 본다. 제안서가 H(p) 를 정의하지
+    않아 영역 안쪽 평균 기울기 크기로 임시로 잡았다 (pixel/inpaint.py).
+    """
+
     sam_sweep: tuple[tuple[int, float, float, int], ...] = (
         (32, 0.88, 0.95, 400),
         (32, 0.80, 0.88, 400),
