@@ -20,6 +20,7 @@ from paper_theater.pixel.split import (
     compute_depth_range,
     is_split_needed,
     split_labels,
+    split_mask,
     split_region,
 )
 
@@ -43,7 +44,7 @@ def two_slab(cut: int = 28, near: float = 0.20, far: float = 0.80, noise: float 
 def test_cuts_at_the_depth_step():
     """절단선이 깊이가 바뀌는 자리에 그어져야 한다. 이 모듈의 존재 이유다."""
     depth, mask = two_slab(cut=28)
-    _near, far = split_region(depth, mask, smooth_weight=1.0)
+    _near, far = split_mask(depth, mask, smooth_weight=1.0)
     cut_cols = np.array([int(np.argmax(far[row])) for row in range(H)])
     assert cut_cols.min() == 28 and cut_cols.max() == 28
 
@@ -52,7 +53,7 @@ def test_split_makes_each_part_depth_coherent():
     """자른 뒤 두 조각 모두 τ 안에 들어와야 한다."""
     depth, mask = two_slab()
     assert compute_depth_range(depth, mask) > 0.5
-    near, far = split_region(depth, mask, smooth_weight=1.0)
+    near, far = split_mask(depth, mask, smooth_weight=1.0)
     assert compute_depth_range(depth, near) < 0.05
     assert compute_depth_range(depth, far) < 0.05
 
@@ -60,14 +61,14 @@ def test_split_makes_each_part_depth_coherent():
 def test_near_part_is_the_closer_one():
     """돌려주는 순서는 (가까운 쪽, 먼 쪽) 이다. 깊이는 클수록 멀다."""
     depth, mask = two_slab()
-    near, far = split_region(depth, mask, smooth_weight=1.0)
+    near, far = split_mask(depth, mask, smooth_weight=1.0)
     assert np.median(depth[near]) < np.median(depth[far])
 
 
 def test_parts_partition_the_mask():
     """두 조각은 서로소이고 합이 원래 마스크다. 화소가 새거나 겹치면 안 된다."""
     depth, mask = two_slab()
-    near, far = split_region(depth, mask, smooth_weight=1.0)
+    near, far = split_mask(depth, mask, smooth_weight=1.0)
     assert not (near & far).any()
     assert np.array_equal(near | far, mask)
 
@@ -76,7 +77,7 @@ def test_cut_position_follows_the_step():
     """계단 위치를 옮기면 절단선도 따라와야 한다."""
     for cut in (16, 40):
         depth, mask = two_slab(cut=cut)
-        _near, far = split_region(depth, mask, smooth_weight=1.0)
+        _near, far = split_mask(depth, mask, smooth_weight=1.0)
         cut_cols = np.array([int(np.argmax(far[row])) for row in range(H)])
         assert cut_cols.min() == cut and cut_cols.max() == cut, cut
 
@@ -89,7 +90,7 @@ def test_cut_position_follows_the_step():
 def test_flat_depth_is_not_split():
     """깊이가 한 값이면 자를 이유가 없다."""
     depth = np.full((H, W), 0.5, np.float32)
-    assert split_region(depth, np.ones((H, W), bool), smooth_weight=1.0) is None
+    assert split_mask(depth, np.ones((H, W), bool), smooth_weight=1.0) is None
 
 
 def test_too_small_region_is_not_split():
@@ -97,14 +98,14 @@ def test_too_small_region_is_not_split():
     depth, _ = two_slab()
     mask = np.zeros((H, W), bool)
     mask[:4, :10] = True  # 40 px
-    assert split_region(depth, mask, smooth_weight=1.0) is None
+    assert split_mask(depth, mask, smooth_weight=1.0) is None
 
 
 def test_thin_part_is_not_split():
     """조각이 min_region_width_px 보다 가늘면 자르지 않는다. 제조 제약이다."""
     depth = np.full((H, W), 0.80, np.float32)
     depth[:, :2] = 0.20  # 폭 2 px 짜리 띠가 생길 자리
-    assert split_region(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area_px=1) is None
+    assert split_mask(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area_px=1) is None
 
 
 def test_min_width_is_a_manufacturing_constraint():
@@ -112,11 +113,11 @@ def test_min_width_is_a_manufacturing_constraint():
     depth = np.full((H, W), 0.80, np.float32)
     depth[:, :3] = 0.20
     assert (
-        split_region(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area_px=1, min_width_px=1)
+        split_mask(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area_px=1, min_width_px=1)
         is not None
     )
     assert (
-        split_region(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area_px=1, min_width_px=8)
+        split_mask(depth, np.ones((H, W), bool), smooth_weight=1.0, min_area_px=1, min_width_px=8)
         is None
     )
 
@@ -128,9 +129,9 @@ def test_smooth_weight_is_required_and_must_be_positive():
     자르게 되므로 거부한다."""
     depth, _ = two_slab()
     with pytest.raises(TypeError):
-        split_region(depth, np.ones((H, W), bool))  # type: ignore[call-arg]
+        split_mask(depth, np.ones((H, W), bool))  # type: ignore[call-arg]
     with pytest.raises(ValueError):
-        split_region(depth, np.ones((H, W), bool), smooth_weight=0.0)
+        split_mask(depth, np.ones((H, W), bool), smooth_weight=0.0)
 
 
 def test_reject_is_measured_on_4connected_pieces_not_on_the_half():
@@ -145,16 +146,16 @@ def test_reject_is_measured_on_4connected_pieces_not_on_the_half():
     depth[:30, 40:] = 0.80  # 24 x 30 = 720 px
     depth[60:, :6] = 0.80  # 6 x 4  =  24 px  ← 이 조각이 최소 면적 미만
     mask = np.ones((H, W), bool)
-    assert split_region(depth, mask, smooth_weight=1.0, min_area_px=100, min_width_px=1) is None
+    assert split_mask(depth, mask, smooth_weight=1.0, min_area_px=100, min_width_px=1) is None
     # 작은 덩어리를 빼면 같은 장면이 잘린다 — 거부 이유가 그 조각이었다는 뜻이다
     depth[60:, :6] = 0.20
-    assert split_region(depth, mask, smooth_weight=1.0, min_area_px=100, min_width_px=1) is not None
+    assert split_mask(depth, mask, smooth_weight=1.0, min_area_px=100, min_width_px=1) is not None
 
 
 def test_split_labels_rejects_nonpositive_smooth_weight_even_when_nothing_splits():
     """쪼갤 영역이 하나도 없어도 잘못된 무게는 거부한다.
 
-    ``split_region`` 까지 가지 않는 사진이면 검사를 통과해버린다. 그러면 같은
+    ``split_mask`` 까지 가지 않는 사진이면 검사를 통과해버린다. 그러면 같은
     호출이 사진에 따라 되기도 하고 안 되기도 한다.
     """
     flat = np.full((H, W), 0.5, np.float32)
@@ -174,7 +175,7 @@ def test_an_empty_half_is_not_a_split():
     # 깊이가 거의 고른 잡음뿐이라 자료항으로 버는 것이 없는데 평활항은 비싸다
     depth = (0.5 + RNG.normal(0, 0.01, (H, W))).astype(np.float32)
     mask = np.ones((H, W), bool)
-    assert split_region(depth, mask, smooth_weight=1e7, min_area_px=1, min_width_px=1) is None
+    assert split_mask(depth, mask, smooth_weight=1e7, min_area_px=1, min_width_px=1) is None
 
 
 def test_pieces_are_cropped_to_their_bounding_box():
@@ -311,7 +312,7 @@ def test_small_minority_region_is_split():
     """
     depth = np.full((H, W), 0.80, np.float32)
     depth[:, :3] = 0.20  # 전체의 4.7 %
-    got = split_region(
+    got = split_mask(
         depth, np.ones((H, W), bool), smooth_weight=1.0, min_area_px=1, min_width_px=1
     )
     assert got is not None
@@ -341,3 +342,32 @@ def test_neighbor_pairs_refuse_pixels_outside_the_mask():
     node_index = np.array([[0, 1], [2, -1]], np.int64)  # 마스크 안인데 번호가 없다
     with pytest.raises(AssertionError):
         split_mod._collect_neighbor_pairs(np.zeros((2, 2)), mask, node_index)
+
+
+
+# ---------------------------------------------------------------------------
+# split_region — 인터페이스 스텁 (C-2). 실물(L5-1)이 와도 깨지면 안 되는 것만 단언한다
+# ---------------------------------------------------------------------------
+
+
+def test_split_region_stub_returns_none_and_keeps_inputs():
+    """더미 동작: None 을 돌려주고 입력을 바꾸지 않는다."""
+    labels = np.zeros((H, W), np.int32)
+    labels[:, W // 2 :] = 1
+    depth = np.full((H, W), 0.5, np.float32)
+    labels_before, depth_before = labels.copy(), depth.copy()
+    assert split_region(labels, 0, depth) is None  # 더미: 분할 불가 → 호출 쪽은 병합
+    assert np.array_equal(labels, labels_before)
+    assert np.array_equal(depth, depth_before)
+
+
+def test_split_region_rejects_bad_input():
+    """모양, 자료형이 맞지 않거나 없는 region_id 면 ValueError 를 낸다."""
+    labels = np.zeros((H, W), np.int32)
+    depth = np.zeros((H, W), np.float32)
+    with pytest.raises(ValueError):
+        split_region(labels, 7, depth)  # 없는 영역
+    with pytest.raises(ValueError):
+        split_region(labels, 0, depth[:-1])  # 크기가 다르다
+    with pytest.raises(ValueError):
+        split_region(labels.astype(np.float32), 0, depth)  # 정수 라벨맵이 아니다

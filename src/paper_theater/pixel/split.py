@@ -39,7 +39,11 @@ L2-6(SLIC 세분)과 다르다. 저쪽은 정점 수가 모자랄 때 **아무 �
 
 입출력
 ------
-``split_region`` 은 영역 하나를 bool 마스크 두 장으로 나눈다.
+``split_region`` 은 다른 도메인이 부르는 **인터페이스**다 (4~6주차 체크리스트 C-2).
+라벨맵과 영역 번호를 받아 새 라벨맵과 절단선의 가시 길이를 돌려준다. 지금은 스텁이고
+실물은 L5-1 이다.
+``split_mask`` 는 그 아래에서 영역 하나를 bool 마스크 두 장으로 나눈다 (L3-9 구현.
+2026-10-04 에 ``split_region`` 에서 이름을 바꿨다 — 인터페이스와 이름이 겹쳐서다).
 ``split_labels`` 는 라벨맵 전체를 훑어 **계약을 지킨 새 라벨맵**을 만든다 —
 0..N-1 연속, 한 라벨 = 4-연결 단일 성분, 빈틈 없음 (L1-6 출력 계약).
 저장 형식은 ``paper_theater.io`` 가 확정한 ``labels`` / ``new_ids`` /
@@ -58,6 +62,7 @@ __all__ = [
     "is_gain_enough",
     "is_split_needed",
     "split_labels",
+    "split_mask",
     "split_region",
 ]
 
@@ -117,7 +122,7 @@ def _estimate_two_levels(depths: np.ndarray, num_rounds: int = 12) -> tuple[floa
 def _find_pieces(mask: np.ndarray) -> list[tuple[tuple[slice, slice], np.ndarray]]:
     """마스크의 4-연결 성분. ``(자른 구간, 그 안의 bool 마스크)`` 목록.
 
-    **이것이 최종 라벨이 될 단위다.** ``split_region`` 이 돌려주는 반쪽은 여러
+    **이것이 최종 라벨이 될 단위다.** ``split_mask`` 이 돌려주는 반쪽은 여러
     조각으로 끊어져 있을 수 있고, ``split_labels`` 가 끝에서 :func:`components4`
     로 그것을 나눈다. 그러므로 면적·폭·이득 검사를 반쪽 통째로 하면 계약이
     출력에서 깨진다 — 반쪽은 400 px 를 넘는데 그 안의 한 조각은 20 px 일 수 있다.
@@ -173,7 +178,7 @@ def _collect_neighbor_pairs(
     return first_nodes, second_nodes, np.concatenate(step_parts).astype(np.float64)
 
 
-def split_region(
+def split_mask(
     depth_map: np.ndarray,
     mask: np.ndarray,
     *,
@@ -264,6 +269,57 @@ def split_region(
     return near, far
 
 
+def split_region(
+    labelmap: np.ndarray, region_id: int, depth: np.ndarray
+) -> tuple[np.ndarray, float] | None:
+    """영역 하나를 둘로 나눈 새 라벨맵과 절단선의 가시 길이. 지금은 **스텁** — 항상 ``None``.
+
+    실물(L5-1)이 오기 전에 순환 처리 쪽(Y6-5)이 호출할 수 있게 시그니처만 고정해 둔
+    것이다. 실물이 와도 ``split_region(labelmap, region_id, depth)`` 시그니처와 아래
+    보장 · 오류 조건은 유지한다.
+
+    입력
+        labelmap: 영역 라벨맵 (정수 H×W). L1-6 출력 계약을 지킨 것 — 0..N-1 연속,
+            한 라벨 = 4-연결 단일 성분, 빈틈 없음. 고치지 않는다.
+        region_id: 나눌 영역의 라벨. ``labelmap`` 에 있어야 한다.
+        depth: 깊이맵 (H×W, [0, 1], 클수록 멀다). ``labelmap`` 과 크기가 같아야 한다.
+
+    출력
+        나눌 수 없으면 ``None``. 부르는 쪽은 병합으로 처리한다.
+
+        나눌 수 있으면 ``(new_labelmap, cut_visible_len)``.
+
+        - ``new_labelmap``: ``labelmap`` 과 같은 모양 · dtype 의 새 배열. ``region_id`` 의
+          화소만 바뀐다. 가까운 쪽 조각이 ``region_id`` 를 물려받고 나머지 조각은
+          N, N+1, ... 을 새로 받는다 (N = 나누기 전 라벨 수). 계약(연속 · 4-연결 단일
+          성분 · 빈틈 없음)을 지킨다.
+        - ``cut_visible_len``: 절단선 중 관람자에게 보이는 길이 [px]. 분할 비용이다
+          (Y6-5 가 그대로 쓴다). 0 이상.
+
+    보장
+        - 입력 배열은 바뀌지 않는다.
+        - 돌려준 조각은 모두 ``min_region_area_px`` · ``min_region_width_px`` 와 재료
+          최소 폭(Y3-12 검사기)을 지킨다. 못 지키면 ``None`` 이다 (L5-2).
+
+    오류
+        ValueError: ``labelmap`` 이 2 차원 정수 배열이 아닐 때, ``depth`` 와 크기가 다를 때,
+            ``region_id`` 가 ``labelmap`` 에 없을 때.
+
+    더미 동작
+        입력만 검사하고 항상 ``None`` 을 돌려준다 (C-2 표: "분할 불가 반환 → 호출 쪽은
+        병합으로 처리").
+    """
+    if labelmap.ndim != 2 or not np.issubdtype(labelmap.dtype, np.integer):
+        raise ValueError(
+            f"labelmap 은 2 차원 정수 배열이어야 한다: shape={labelmap.shape}, dtype={labelmap.dtype}"
+        )
+    if depth.shape != labelmap.shape:
+        raise ValueError(f"라벨맵 {labelmap.shape} 과 깊이맵 {depth.shape} 크기가 다르다")
+    if not (labelmap == region_id).any():
+        raise ValueError(f"region_id {region_id} 가 라벨맵에 없다")
+    return None
+
+
 def is_gain_enough(before: float, after: float, min_gain: float) -> bool:
     """깊이 범위가 충분히 줄었는가. ``split_labels`` 의 이득 판정 그 자체다.
 
@@ -292,7 +348,7 @@ def split_labels(
     가 ``orig_ids[i]`` 에서 갈라져 나왔다는 뜻이다. 쪼개지지 않은 영역도 번호가
     바뀔 수 있으므로 표에 모두 들어간다.
 
-    ``smooth_weight`` — 기본값이 없다. 위 :func:`split_region` 설명을 보라.
+    ``smooth_weight`` — 기본값이 없다. 위 :func:`split_mask` 설명을 보라.
 
     ``min_gain`` — 자른 뒤 **각 4-연결 성분의 깊이 범위 중 가장 큰 것**이 원래 범위의 이
     비율보다 **엄격히 작아야** 자른 것을 받아들인다. 딱 걸친 값은 받지 않는다 —
@@ -307,7 +363,7 @@ def split_labels(
     if label_map.shape != depth_map.shape:
         raise ValueError(f"라벨맵 {label_map.shape} 과 깊이맵 {depth_map.shape} 크기가 다르다")
     if smooth_weight <= 0:
-        # split_region 이 같은 검사를 하지만 거기까지 못 갈 수 있다. 쪼갤 영역이
+        # split_mask 이 같은 검사를 하지만 거기까지 못 갈 수 있다. 쪼갤 영역이
         # 하나도 없는 사진이면 잘못된 값이 조용히 통과한다.
         raise ValueError(f"평활항 무게는 양수여야 한다: {smooth_weight}")
 
@@ -321,7 +377,7 @@ def split_labels(
             mask = current == region_id
             if not is_split_needed(depth_map, mask, max_range=max_range):
                 continue
-            halves = split_region(depth_map, mask, smooth_weight=smooth_weight)
+            halves = split_mask(depth_map, mask, smooth_weight=smooth_weight)
             if halves is None:
                 continue
             near, far = halves
