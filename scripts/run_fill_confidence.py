@@ -3,7 +3,7 @@
 
     python scripts/run_fill_confidence.py p021_indoor_cc0
     python scripts/run_fill_confidence.py p021_indoor_cc0 p023_indoor_cc0 --labels-dir tau_0.05
-    python scripts/run_fill_confidence.py p021_indoor_cc0 --tau_px-c 30
+    python scripts/run_fill_confidence.py p021_indoor_cc0 --tau-c 30
 
 입력: ``data/raw/<사진>`` 과 ``data/out/<폴더>/<labels-dir>/labels.npy``
 산출: 같은 ``<labels-dir>`` 폴더에
@@ -36,7 +36,7 @@ def main() -> int:
         default="tau_0.05",
         help="라벨맵이 있는 하위 폴더. '.' 이면 병합 전 라벨맵 (기본 tau_0.05)",
     )
-    ap.add_argument("--tau_px-c", type=float, default=None, help="감쇠 상수 [px]. 기본은 config")
+    ap.add_argument("--tau-c", type=float, default=None, help="감쇠 상수 [px]. 기본은 config")
     args = ap.parse_args()
 
     import numpy as np
