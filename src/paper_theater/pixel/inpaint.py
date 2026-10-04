@@ -35,8 +35,8 @@ def fill_confidence(image: np.ndarray, labelmap: np.ndarray) -> np.ndarray:
         - 입력 배열은 바뀌지 않는다.
 
     오류
-        ValueError: ``image`` 가 H×W×3 이 아닐 때, ``labelmap`` 이 2 차원 정수 배열이
-            아닐 때, 둘의 H×W 가 다를 때.
+        ValueError: ``image`` 가 H×W×3 이 아니거나 숫자형(정수 · 실수)이 아닐 때,
+            ``labelmap`` 이 2 차원 정수 배열이 아닐 때, 둘의 H×W 가 다를 때.
 
     더미 동작
         전 화소 ``c = 1`` (C-2 표). 실물은 가림 경계에서 멀어질수록 감쇠한다
@@ -44,6 +44,9 @@ def fill_confidence(image: np.ndarray, labelmap: np.ndarray) -> np.ndarray:
     """
     if image.ndim != 3 or image.shape[2] != 3:
         raise ValueError(f"image 는 H×W×3 이어야 한다: shape={image.shape}")
+    is_numeric = np.issubdtype(image.dtype, np.integer) or np.issubdtype(image.dtype, np.floating)
+    if not is_numeric:
+        raise ValueError(f"image 는 정수 또는 실수 배열이어야 한다: dtype={image.dtype}")
     if labelmap.ndim != 2 or not np.issubdtype(labelmap.dtype, np.integer):
         raise ValueError(
             f"labelmap 은 2 차원 정수 배열이어야 한다: shape={labelmap.shape}, dtype={labelmap.dtype}"
