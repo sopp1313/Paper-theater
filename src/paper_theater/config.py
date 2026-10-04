@@ -354,11 +354,27 @@ class PixelSpec:
     )
     """τ — 병합 깊이 범위 상한. 상대 깊이 단위 (0~1 정규화)."""
 
-    depth_uncertainty_method: Any = Tbd(
-        "depth_uncertainty_method",
-        due="3주차 (L2-1a)",
-        note="(a) 입력 미세 변환 추론 분산 / (b) guidedFilter 전후 잔차 중 하나.",
-    )
+    depth_uncertainty_method: Literal["tta_std", "guided_residual"] = "tta_std"
+    """화소별 깊이 불확실도 산출 방식 (L2-1a, 2026-10-04 확정). 구현은 L4-1.
+
+    "tta_std" (채택)
+        입력을 ``depth_uncertainty_variants`` 로 조금씩 바꿔 추론하고, 변환을 되돌린 뒤
+        정규화 · 업샘플까지 거친 깊이맵들의 화소별 표준편차.
+    "guided_residual" (기각, 비교용으로 이름만 남긴다)
+        guidedFilter 전후 잔차 ``|depth − 선형 업샘플|``.
+
+    주석 10장 인접 쌍 1,263개에서 "경계 밴드의 불확실도 평균이 방향 오류를 가려내는가" 를
+    AUC 로 쟀다 (근거 표는 docs/constants.md 「깊이 불확실도 방식」).
+    guided_residual 은 깊이 차와 상관 0.82 라 깊이 경계 세기의 대용일 뿐이었고 AUC 가
+    0.5 아래였다. tta_std 는 깊이 차와 상관 0.14 로 독립적이고 AUC 0.58~0.64 였다.
+    """
+
+    depth_uncertainty_variants: tuple[str, ...] = ("identity", "hflip", "gamma_0.85", "gamma_1.15")
+    """tta_std 에 쓰는 입력 변환. 추론 횟수 = 길이 (4 회, CPU 2 코어에서 회당 약 1.4 s).
+
+    hflip 은 추론 뒤 다시 뒤집는다. gamma_x 는 ``255·(v/255)^x`` 밝기 변환이다.
+    L2-1a 근거 측정에 쓴 조합 그대로다. 바꾸면 근거 표를 다시 잰다.
+    """
 
 
 # ---------------------------------------------------------------------------
