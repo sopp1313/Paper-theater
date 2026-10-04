@@ -89,7 +89,7 @@ def main() -> int:
                 "p90": float(np.percentile(c_map, 90)),
                 "frac_below_0.05": float((c_map < 0.05).mean()),
             },
-            "compute_region_texture": {str(k): round(v, 4) for k, v in texture.items()},
+            "region_texture": {str(k): round(v, 4) for k, v in texture.items()},
         }
         (out_dir / "c_map.json").write_text(
             json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
