@@ -273,14 +273,6 @@ class PixelSpec:
     경계 길이가 부푼다.
     """
 
-    fill_tau_c_fallback_band_ratio: float = 1.0 / 3.0
-    """τ_c 가 정해지기 전까지 쓰는 **임시** 감쇠 상수 = 최대 띠 폭 × 이 비율 (L4-3).
-
-    ``placement.fill_confidence_tau_c`` 가 TBD 인 동안에만 쓴다. 1/3 이면 띠 끝
-    (가림 경계에서 T_mm·tanθ/s px) 에서 exp(-3) ≈ 0.05 가 된다. 근거가 있는 값이
-    아니라 "띠 끝에서 거의 0" 이 되도록 잡은 자리 표시값이다.
-    """
-
     fill_texture_ref_percentile: float = 99.0
     """질감 복잡도 H 의 정규화 기준 (L4-3, **임시 정의**).
 
@@ -466,12 +458,12 @@ class PlacementSpec:
     )
     """E — 허용 노출 면적 [mm²]."""
 
-    fill_confidence_tau_c: Any = Tbd(
-        "fill_confidence_tau_c",
-        due="3주차 표본",
-        note="c(p) = exp(-d(p)/τ_c)·(1 - H(p)) 의 경계 거리 감쇠 상수 [px].",
-    )
-    """τ_c — 채움 신뢰도 경계 거리 감쇠 상수 [px]."""
+    fill_confidence_tau_c_mm: float = 1.44
+    """τ_c — 채움 신뢰도 경계 거리 감쇠 상수 [mm]. c(p) = exp(-d(p)/τ_c)·(1 - H(p)).
+
+    mm 로 잰 값이라 mm 로 둔다 (정아람, 2026-10-04). px 로 쓸 때는
+    ``CFG.fill_confidence_tau_c_px`` 를 가져다 쓴다.
+    """
 
     slot_clearance_mm: float = 0.5
     """슬롯 여유. 슬롯 폭 = 시트 두께 + 이 값 (제안서 5절 기본 +0.5mm)."""
@@ -546,6 +538,11 @@ class Config:
         한정하고, 이 결과 한 번으로 3.3의 모든 간격 후보 신뢰도를 계산한다.
         """
         return self.nonadjacent_radius_px
+
+    @property
+    def fill_confidence_tau_c_px(self) -> float:
+        """채움 신뢰도 감쇠 상수 τ_c 를 픽셀로 [px]. 작업 해상도에서 약 9.96 px."""
+        return self.output.mm_to_px(self.placement.fill_confidence_tau_c_mm)
 
     @property
     def g_min_px(self) -> float:

@@ -50,7 +50,7 @@ def main() -> int:
     )
     from paper_theater.pixel.segment import resize_long_side
 
-    tau_px, is_provisional = resolve_tau_c_px(args.tau_c)
+    tau_px = resolve_tau_c_px(args.tau_c)
     num_failed = 0
     for folder in args.folders:
         out_dir = CFG.data_out_dir / folder / args.labels_dir
@@ -78,7 +78,7 @@ def main() -> int:
             "contract": {"shape": list(c_map.shape), "dtype": "float32", "range": [0.0, 1.0]},
             "formula": "c(p) = exp(-d(p)/tau_c) * (1 - H(p))",
             "tau_c_px": tau_px,
-            "tau_c_provisional": is_provisional,
+            "tau_c_mm": CFG.output.px_to_mm(tau_px),
             "texture_definition": "영역 안쪽 평균 기울기 크기 / 사진 전체 기울기 크기의 "
             f"{CFG.pixel.fill_texture_ref_percentile:g} 백분위수 (임시 정의)",
             "texture_provisional": True,
@@ -106,7 +106,7 @@ def main() -> int:
 
         stats = meta["stats"]
         print(
-            f"{folder}: tau_c={tau_px:.1f}px{' (임시)' if is_provisional else ''} "
+            f"{folder}: tau_c={tau_px:.2f}px "
             f"mean={stats['mean']:.3f} median={stats['median']:.3f} "
             f"<0.05: {stats['frac_below_0.05']:.1%}"
         )

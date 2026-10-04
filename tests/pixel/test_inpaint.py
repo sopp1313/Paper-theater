@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from paper_theater.config import CFG, is_tbd
+from paper_theater.config import CFG
 from paper_theater.pixel.inpaint import (
     compute_boundary_distance,
     compute_region_texture,
@@ -96,18 +96,11 @@ def test_boundary_distance_handles_noncontiguous_ids():
     assert c[H // 2, 7] == pytest.approx(1.0)
 
 
-def test_resolve_tau_c_prefers_argument_then_config_then_fallback():
-    """τ_c 는 인자, config 확정값, 임시값 순으로 고른다."""
-    assert resolve_tau_c_px(5.0) == (5.0, False)
-    tau, provisional = resolve_tau_c_px()
-    if is_tbd(CFG.placement.fill_confidence_tau_c):
-        assert provisional
-        assert tau == pytest.approx(
-            CFG.max_exposure_band_px * CFG.pixel.fill_tau_c_fallback_band_ratio
-        )
-    else:
-        assert not provisional
-        assert tau == pytest.approx(float(CFG.placement.fill_confidence_tau_c))
+def test_resolve_tau_c_prefers_argument_then_config():
+    """τ_c 는 인자를 주면 그 값, 안 주면 config 의 mm 값을 px 로 바꾼 값이다."""
+    assert resolve_tau_c_px(5.0) == 5.0
+    expected_px = CFG.output.mm_to_px(CFG.placement.fill_confidence_tau_c_mm)
+    assert resolve_tau_c_px() == pytest.approx(expected_px)
 
 
 def test_fill_confidence_accepts_float_image():

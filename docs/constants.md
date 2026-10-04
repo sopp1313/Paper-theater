@@ -172,6 +172,16 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 다른 조합은 재지 않았다. AUC 0.6 안팎은 약한 신호이므로 가중치는 0 으로 두고
 9~10주차 학습에서 정한다. 3인 주석(40장)이 끝나면 이 표를 다시 잰다.
 
+## 채움 신뢰도 (L4-3)
+
+`c(p) = exp(-d(p)/τ_c) · (1 - H(p))`. `d` 는 가장 가까운 영역 경계까지의 거리 [px],
+`H` 는 경계 건너편 영역의 질감 복잡도다 (`pixel/inpaint.py`).
+
+| 상수 | 값 | 비고 |
+| --- | --- | --- |
+| `placement.fill_confidence_tau_c_mm` | 1.44 mm | 2026-10-04 확정 (정아람). mm 로 저장하고 쓸 때 `CFG.fill_confidence_tau_c_px` 로 바꾼다 |
+| `pixel.fill_texture_ref_percentile` | 99 | **임시**. `H` 의 정규화 기준. 제안서에 `H` 정의가 없어 영역 안쪽 평균 기울기 크기 ÷ 사진 전체 기울기 크기의 이 백분위수로 잡았다 |
+
 ## 관계 신뢰도 가중치 (제안서 2.3)
 
 2주차에는 두 특징만 쓴다. 나머지 둘은 4주차 항목이므로 **가중치 0으로 두고
@@ -271,7 +281,6 @@ G1 에 함께 기록할 값 (`docs/gates.md` G1). 원인 분류는 τ 마다 따
 | `τ` (`merge_depth_range_tau`) | 인접 영역 병합 후 허용 깊이 범위 상한 | 2주차 | L2-4에서 3~4값 스윕 |
 | `w_min` (`min_sheet_width_mm`) | 재료 최소 폭 | 3주차 | 손 절단 표본 1호에서 실측 |
 | `E` (`allowed_exposure_mm2`) | 허용 노출 면적 | 3주차 | 손 절단 표본 1호, 간격별 노출 면적 실측 |
-| `τ_c` (`fill_confidence_tau_c`) | 채움 신뢰도 경계 거리 감쇠 상수 | 3주차 | 표본에서 확정 |
 | `potrace_backend` | 벡터화 백엔드 | 0-11e | 정아람 J1-9 |
 
 목적 함수 가중치 λ_d, λ_s, λ_c, λ_w 는 제안서가 값을 정해두지 않았고 시트
@@ -289,6 +298,7 @@ G1 에 함께 기록할 값 (`docs/gates.md` G1). 원인 분류는 τ 마다 따
 | `CFG.nonadjacent_radius_px` | `T_mm·tanθ / s` | 125.9 px |
 | `CFG.max_exposure_band_px` | 같은 식 | 125.9 px |
 | `CFG.g_min_px` | `g_min / s` | 20.8 px |
+| `CFG.fill_confidence_tau_c_px` | `τ_c / s` | 9.96 px |
 | `CFG.w_f_px` | `w_f / s` | 34.6 px |
 | `CFG.max_sheets_by_thickness` | `T_mm // g_min + 1` | 17 |
 

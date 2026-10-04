@@ -15,11 +15,12 @@
   p 에서 가장 가까운 경계 건너편 영역의 값이다. a 가 b 를 가릴 때 a 안쪽의 p 에는
   b 의 그림을 지어내서 채우므로, 믿을 수 있는 정도는 b 의 질감에 달려 있다.
 
-**임시인 것 두 가지** (2026-10-04)
-- ``τ_c`` 는 아직 TBD 다. 정해질 때까지 최대 띠 폭 × ``fill_tau_c_fallback_band_ratio``
-  를 쓴다 (θ=20° 에서 약 42 px).
-- ``H`` 는 제안서에 정의가 없어 "영역 안쪽 평균 기울기 크기 ÷ 사진 전체 기울기
-  크기의 99 백분위수" 로 잡았다. 정의가 정해지면 ``compute_region_texture`` 만 바꾸면 된다.
+상수 (2026-10-04)
+- ``τ_c`` 는 1.44 mm 로 정해졌다 (``placement.fill_confidence_tau_c_mm``). px 로는
+  ``CFG.fill_confidence_tau_c_px`` (작업 해상도에서 약 9.96 px) 를 쓴다.
+- ``H`` 는 **임시 정의**다. 제안서에 정의가 없어 "영역 안쪽 평균 기울기 크기 ÷ 사진
+  전체 기울기 크기의 99 백분위수" 로 잡았다. 정해지면 ``compute_region_texture`` 만
+  바꾸면 된다.
 
 경계가 가림 경계인지는 보지 않는다. 시그니처가 라벨맵만 받기 때문이고, 가리는
 쪽이 아닌 화소의 값은 쓰이지 않는다 (채울 일이 없다).
@@ -30,7 +31,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from paper_theater.config import CFG, is_tbd
+from paper_theater.config import CFG
 
 __all__ = [
     "compute_boundary_distance",
@@ -55,17 +56,14 @@ def _check_inputs(image: np.ndarray, labelmap: np.ndarray) -> None:
         raise ValueError(f"사진 {image.shape[:2]} 과 라벨맵 {labelmap.shape} 크기가 다르다")
 
 
-def resolve_tau_c_px(tau_c_px: float | None = None) -> tuple[float, bool]:
-    """감쇠 상수 τ_c [px] 와 "임시값인가". 인자 > config 확정값 > 임시값 순이다."""
-    if tau_c_px is not None:
-        tau_px = float(tau_c_px)
-        if not np.isfinite(tau_px) or tau_px <= 0:
-            raise ValueError(f"τ_c 는 양수여야 한다: {tau_c_px}")
-        return tau_px, False
-    decided = CFG.placement.fill_confidence_tau_c
-    if not is_tbd(decided):
-        return float(decided), False
-    return CFG.max_exposure_band_px * CFG.pixel.fill_tau_c_fallback_band_ratio, True
+def resolve_tau_c_px(tau_c_px: float | None = None) -> float:
+    """감쇠 상수 τ_c [px]. 인자를 주면 그 값, 안 주면 config 의 mm 값을 px 로 바꾼 값."""
+    if tau_c_px is None:
+        return CFG.fill_confidence_tau_c_px
+    tau_px = float(tau_c_px)
+    if not np.isfinite(tau_px) or tau_px <= 0:
+        raise ValueError(f"τ_c 는 양수여야 한다: {tau_c_px}")
+    return tau_px
 
 
 def compute_boundary_distance(labelmap: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -135,8 +133,8 @@ def fill_confidence(
         image: 작업 해상도의 원본 사진 (H×W×3, RGB). uint8 이 기본이고 실수 배열도
             받는다. 질감은 사진 전체 기준으로 정규화하므로 값 범위와 무관하다. 고치지 않는다.
         labelmap: 영역 라벨맵 (정수 H×W, L1-6 출력 계약). 고치지 않는다.
-        tau_c_px: 감쇠 상수 [px]. 안 주면 config 확정값, 그것도 없으면 임시값
-            (``resolve_tau_c_px``).
+        tau_c_px: 감쇠 상수 [px]. 안 주면 config 의 mm 값을 px 로 바꿔 쓴다
+            (``CFG.fill_confidence_tau_c_px``).
 
     출력
         ``c_map``: float32 H×W. 화소마다 "여기를 인페인팅으로 채웠을 때 믿을 수 있는
@@ -154,7 +152,7 @@ def fill_confidence(
             ``tau_c_px`` 가 양수가 아닐 때.
     """
     _check_inputs(image, labelmap)
-    tau_px, _ = resolve_tau_c_px(tau_c_px)
+    tau_px = resolve_tau_c_px(tau_c_px)
     dist_px, other = compute_boundary_distance(labelmap)
     if not np.isfinite(dist_px).any():
         return np.zeros(labelmap.shape, np.float32)

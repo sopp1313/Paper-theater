@@ -69,7 +69,6 @@ def test_known_tbd_set():
         CFG.pixel.merge_depth_range_tau,
         CFG.optimization.min_sheet_width_mm,
         CFG.placement.allowed_exposure_mm2,
-        CFG.placement.fill_confidence_tau_c,
     }
     names = {t.name for t in pending if is_tbd(t)}
     assert names == {
@@ -77,8 +76,13 @@ def test_known_tbd_set():
         "merge_depth_range_tau",
         "min_sheet_width_mm",
         "allowed_exposure_mm2",
-        "fill_confidence_tau_c",
     }
+
+
+def test_fill_confidence_tau_c_decided_in_mm():
+    """τ_c 는 mm 로 저장하고 (1.44 mm) 쓸 때 px 로 바꾼다."""
+    assert CFG.placement.fill_confidence_tau_c_mm == pytest.approx(1.44)
+    assert CFG.fill_confidence_tau_c_px == pytest.approx(1.44 / CFG.s_mm_per_px)
 
 
 def test_depth_uncertainty_method_decided():
