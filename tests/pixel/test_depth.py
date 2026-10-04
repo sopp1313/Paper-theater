@@ -10,11 +10,14 @@ import pytest
 from paper_theater.pixel.depth import (
     UPSAMPLE_METHODS,
     DepthResult,
+    apply_variant,
+    estimate_uncertainty,
     guided_radius,
     normalize_far,
     region_depth_stats,
     save_depth,
     sharpness_stats,
+    undo_variant,
     upsample,
 )
 
@@ -147,3 +150,99 @@ def test_save_depth_keeps_segment_file_untouched(tmp_path):
     doc = json.loads((tmp_path / "depth.json").read_text(encoding="utf-8"))
     assert [r["id"] for r in doc["regions"]] == [0, 1]
     assert reg_p.read_bytes() == before
+
+
+# ---------------------------------------------------------------------------
+# 불확실도 (L4-1) — 모델 없이. infer_raw 를 가짜로 바꿔 계산 경로만 본다
+# ---------------------------------------------------------------------------
+
+
+def _img(h=24, w=32, seed=0):
+    return np.random.default_rng(seed).integers(0, 256, (h, w, 3), dtype=np.uint8)
+
+
+def test_variant_hflip_roundtrip():
+    img = _img()
+    assert np.array_equal(apply_variant(img, "hflip"), img[:, ::-1])
+    raw = np.arange(12, dtype=np.float32).reshape(3, 4)
+    assert np.array_equal(undo_variant(undo_variant(raw, "hflip"), "hflip"), raw)
+    assert np.array_equal(undo_variant(raw, "gamma_0.85"), raw)  # 기하가 안 바뀐다
+    assert np.array_equal(undo_variant(raw, "identity"), raw)
+
+
+def test_variant_gamma_darkens_or_brightens_and_keeps_input():
+    img = _img()
+    before = img.copy()
+    dark, bright = apply_variant(img, "gamma_1.15"), apply_variant(img, "gamma_0.85")
+    assert dark.dtype == np.uint8 and dark.shape == img.shape
+    assert dark.mean() < img.mean() < bright.mean()
+    assert np.array_equal(img, before)
+    assert apply_variant(img, "identity") is not img
+
+
+@pytest.mark.parametrize("name", ["vflip", "gamma_", "gamma_x", "gamma_-1", "gamma_0"])
+def test_variant_rejects_unknown(name):
+    with pytest.raises(ValueError):
+        apply_variant(_img(), name)
+    with pytest.raises(ValueError):
+        undo_variant(np.zeros((2, 2), np.float32), name)
+
+
+def _fake_model(monkeypatch, fn):
+    from paper_theater.pixel import depth as depth_mod
+
+    calls = []
+
+    def fake(img_rgb):
+        calls.append(img_rgb.copy())
+        return fn(img_rgb).astype(np.float32)
+
+    monkeypatch.setattr(depth_mod, "infer_raw", fake)
+    return calls
+
+
+def test_uncertainty_is_zero_when_model_ignores_variants(monkeypatch):
+    # 입력과 무관하게 같은 좌우 대칭 장면을 내는 모델 → 변환해도 깊이가 같다 → 0
+    scene = np.tile(np.abs(np.arange(16) - 7.5)[None, :], (12, 1)) + 1.0
+    calls = _fake_model(monkeypatch, lambda img: scene)
+    img = _img()
+    u = estimate_uncertainty(img, method="naive_blur")
+    assert u.shape == img.shape[:2] and u.dtype == np.float32
+    assert np.allclose(u, 0.0, atol=1e-6)
+    assert len(calls) == 4, "변환 수만큼 추론한다"
+
+
+def test_uncertainty_positive_when_variants_disagree_and_base_raw_saves_one_call(monkeypatch):
+    # 밝기에 따라 한쪽 절반의 깊이가 바뀌는 모델 → gamma 변환에서 흔들린다
+    def model(img):
+        raw = np.ones((12, 16))
+        raw[:, 8:] += img.mean() / 255.0 * 5
+        raw[0, 0] = 0.0  # 범위가 0 이 되지 않게
+        return raw
+
+    calls = _fake_model(monkeypatch, model)
+    img = _img()
+    base = model(img).astype(np.float32)
+    u = estimate_uncertainty(img, method="naive_blur", base_raw=base)
+    assert len(calls) == 3, "identity 는 base_raw 를 쓴다"
+    assert np.isfinite(u).all() and u.min() >= 0.0
+    assert u.max() > 0.0
+
+
+def test_uncertainty_needs_two_variants(monkeypatch):
+    _fake_model(monkeypatch, lambda img: np.ones((4, 4)))
+    with pytest.raises(ValueError):
+        estimate_uncertainty(_img(), method="naive_blur", variants=("identity",))
+
+
+def test_save_depth_writes_uncertainty_only_when_measured(tmp_path):
+    depth = np.linspace(0, 1, 24, dtype=np.float32).reshape(4, 6)
+    img = np.zeros((4, 6, 3), np.uint8)
+    save_depth(DepthResult("a", depth, img, depth, {"image_id": "a"}), tmp_path / "a")
+    assert "uncertainty" not in np.load(tmp_path / "a" / "depth.npz").files
+    unc = np.full((4, 6), 0.01, np.float32)
+    save_depth(DepthResult("b", depth, img, depth, {"image_id": "b"}, unc), tmp_path / "b")
+    z = np.load(tmp_path / "b" / "depth.npz")
+    assert np.array_equal(z["uncertainty"], unc)
+    assert z["uncertainty"].dtype == np.float32
+
