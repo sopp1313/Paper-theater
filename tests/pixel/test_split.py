@@ -351,6 +351,7 @@ def test_neighbor_pairs_refuse_pixels_outside_the_mask():
 
 
 def test_split_region_stub_returns_none_and_keeps_inputs():
+    """더미 동작: None 을 돌려주고 입력을 바꾸지 않는다."""
     labels = np.zeros((H, W), np.int32)
     labels[:, W // 2 :] = 1
     depth = np.full((H, W), 0.5, np.float32)
@@ -361,6 +362,7 @@ def test_split_region_stub_returns_none_and_keeps_inputs():
 
 
 def test_split_region_rejects_bad_input():
+    """모양, 자료형이 맞지 않거나 없는 region_id 면 ValueError 를 낸다."""
     labels = np.zeros((H, W), np.int32)
     depth = np.zeros((H, W), np.float32)
     with pytest.raises(ValueError):

@@ -11,6 +11,7 @@ H, W = 12, 16
 
 
 def test_fill_confidence_contract():
+    """출력 계약: 모양, 자료형, 값 범위를 지키고 입력을 바꾸지 않는다."""
     image = np.zeros((H, W, 3), np.uint8)
     labels = np.zeros((H, W), np.int32)
     image_before, labels_before = image.copy(), labels.copy()
@@ -24,17 +25,20 @@ def test_fill_confidence_contract():
 
 
 def test_fill_confidence_stub_is_all_ones():
+    """더미 동작: 전 화소 1.0 을 돌려준다."""
     c = fill_confidence(np.zeros((H, W, 3), np.uint8), np.zeros((H, W), np.int32))
     assert (c == 1.0).all()  # 더미 동작. 실물(L4-3)이 오면 이 테스트는 지운다
 
 
 def test_fill_confidence_accepts_float_image():
+    """실수 사진도 받는다."""
     labels = np.zeros((H, W), np.int32)
     c = fill_confidence(np.zeros((H, W, 3), np.float32), labels)  # uint8 이 아니어도 받는다
     assert c.shape == (H, W) and c.dtype == np.float32
 
 
 def test_fill_confidence_rejects_bad_input():
+    """모양이나 자료형이 맞지 않으면 ValueError 를 낸다."""
     image = np.zeros((H, W, 3), np.uint8)
     labels = np.zeros((H, W), np.int32)
     with pytest.raises(ValueError):
