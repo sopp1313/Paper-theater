@@ -43,3 +43,7 @@ def test_fill_confidence_rejects_bad_input():
         fill_confidence(image, labels[:-1])  # 크기가 다르다
     with pytest.raises(ValueError):
         fill_confidence(image, labels.astype(np.float32))  # 정수 라벨맵이 아니다
+    with pytest.raises(ValueError):
+        fill_confidence(image.astype(str), labels)  # 숫자형 사진이 아니다
+    with pytest.raises(ValueError):
+        fill_confidence(image.astype(bool), labels)  # bool 도 받지 않는다
