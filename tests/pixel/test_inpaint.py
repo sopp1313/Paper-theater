@@ -37,7 +37,7 @@ def test_fill_confidence_contract():
     c = fill_confidence(image, labels)
     assert c.shape == (H, W)
     assert c.dtype == np.float32
-    assert np.isfinite(c).all()
+    assert np.isfinite(c).all()  # 사진이 작아 전 화소가 띠 안이다
     assert c.min() >= 0.0 and c.max() <= 1.0
     assert np.array_equal(image, image_before)
     assert np.array_equal(labels, labels_before)
@@ -74,10 +74,30 @@ def test_fill_confidence_uses_texture_of_the_region_across():
     assert all(0.0 <= v <= 1.0 for v in texture.values())
 
 
-def test_fill_confidence_single_region_is_all_zero():
-    """영역이 하나뿐이면 전 화소 0 이다."""
+def test_fill_confidence_single_region_is_all_nan():
+    """영역이 하나뿐이면 전 화소 NaN 이다."""
     c = fill_confidence(_flat(), np.zeros((H, W), np.int32))
-    assert (c == 0.0).all()  # 경계가 없으면 채울 곳도 없다
+    assert np.isnan(c).all()  # 경계가 없으면 채울 곳도 없다
+
+
+def test_fill_confidence_outside_band_is_nan():
+    """경계에서 띠 폭보다 먼 화소는 NaN, 띠 안은 [0, 1] 이다."""
+    c = fill_confidence(_flat(), _two_regions(), tau_c_px=4.0, band_px=2.0)
+    row = c[H // 2]
+    assert np.isfinite(row[5:11]).all()  # 경계 화소(7, 8)와 거리 2 이내
+    assert np.isnan(row[:5]).all() and np.isnan(row[11:]).all()
+    inside = c[np.isfinite(c)]
+    assert inside.min() >= 0.0 and inside.max() <= 1.0
+
+
+def test_fill_confidence_default_band_is_max_exposure_band():
+    """띠 폭을 안 주면 config 의 최대 띠 폭을 쓴다."""
+    width = int(CFG.max_exposure_band_px) + 40
+    labels = np.zeros((4, width), np.int32)
+    labels[:, :1] = 1  # 경계는 열 0 과 1 사이
+    c = fill_confidence(np.full((4, width, 3), 128, np.uint8), labels)
+    last_inside = 1 + int(CFG.max_exposure_band_px)  # 열 1 이 거리 0
+    assert np.isfinite(c[0, last_inside]) and np.isnan(c[0, last_inside + 1])
 
 
 def test_boundary_distance_and_across_id():
@@ -130,3 +150,5 @@ def test_fill_confidence_rejects_bad_input():
         fill_confidence(image.astype(bool), labels)  # bool 도 받지 않는다
     with pytest.raises(ValueError):
         fill_confidence(image, labels, tau_c_px=0.0)  # τ_c 는 양수
+    with pytest.raises(ValueError):
+        fill_confidence(image, labels, band_px=-1.0)  # 띠 폭은 음수일 수 없다

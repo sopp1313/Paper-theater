@@ -125,7 +125,11 @@ def compute_region_texture(image: np.ndarray, labelmap: np.ndarray) -> dict[int,
 
 
 def fill_confidence(
-    image: np.ndarray, labelmap: np.ndarray, *, tau_c_px: float | None = None
+    image: np.ndarray,
+    labelmap: np.ndarray,
+    *,
+    tau_c_px: float | None = None,
+    band_px: float | None = None,
 ) -> np.ndarray:
     """화소별 채움 신뢰도 맵 ``c(p) = exp(-d(p)/τ_c) · (1 - H(p))``.
 
@@ -135,31 +139,40 @@ def fill_confidence(
         labelmap: 영역 라벨맵 (정수 H×W, L1-6 출력 계약). 고치지 않는다.
         tau_c_px: 감쇠 상수 [px]. 안 주면 config 의 mm 값을 px 로 바꿔 쓴다
             (``CFG.fill_confidence_tau_c_px``).
+        band_px: 채울 수 있는 띠의 폭 [px]. 경계에서 이보다 먼 화소는 NaN 이다.
+            안 주면 최대 띠 폭 ``CFG.max_exposure_band_px`` 를 쓴다.
 
     출력
         ``c_map``: float32 H×W. 화소마다 "여기를 인페인팅으로 채웠을 때 믿을 수 있는
-        정도" 다. 1 이 가장 믿을 만하고 0 이 가장 못 믿는다.
+        정도" 다. 1 이 가장 믿을 만하고 0 이 가장 못 믿는다. **띠 바깥은 NaN** 이다.
 
     보장
-        - 모양은 ``labelmap`` 과 같고 값은 [0, 1] 안이다. NaN 이 없다.
+        - 모양은 ``labelmap`` 과 같다. NaN 이 아닌 값은 [0, 1] 안이다.
+        - 경계에서 ``band_px`` 보다 먼 화소는 NaN 이다. 어떤 간격으로 쌓아도 드러나지
+          않아 채울 일이 없는 자리이고, "신뢰도 0" 과 구분하려는 것이다. 평균을 낼
+          때는 ``np.nanmean`` 을 쓰거나 ``np.isfinite`` 로 걸러야 한다.
+        - 영역이 하나뿐이면 (경계가 없으면) 전 화소 NaN 이다. 채울 곳이 없다.
         - 입력 배열은 바뀌지 않는다.
         - 경계에서 멀어질수록 작아진다 (같은 건너편 영역 기준).
-        - 영역이 하나뿐이면 (경계가 없으면) 전 화소 0 이다. 채울 곳이 없다.
 
     오류
         ValueError: ``image`` 가 H×W×3 이 아니거나 숫자형(정수 · 실수)이 아닐 때,
             ``labelmap`` 이 2 차원 정수 배열이 아닐 때, 둘의 H×W 가 다를 때,
-            ``tau_c_px`` 가 양수가 아닐 때.
+            ``tau_c_px`` 가 양수가 아닐 때, ``band_px`` 가 음수일 때.
     """
     _check_inputs(image, labelmap)
     tau_px = resolve_tau_c_px(tau_c_px)
+    band_px = CFG.max_exposure_band_px if band_px is None else float(band_px)
+    if not band_px >= 0:
+        raise ValueError(f"띠 폭은 음수일 수 없다: {band_px}")
     dist_px, other = compute_boundary_distance(labelmap)
     if not np.isfinite(dist_px).any():
-        return np.zeros(labelmap.shape, np.float32)
+        return np.full(labelmap.shape, np.nan, np.float32)
 
     texture = compute_region_texture(image, labelmap)
     ids = np.fromiter(texture.keys(), dtype=np.int64)
     values = np.fromiter(texture.values(), dtype=np.float64)
     h = values[np.searchsorted(ids, other)]
-    c = np.exp(-dist_px.astype(np.float64) / tau_px) * (1.0 - h)
-    return np.clip(c, 0.0, 1.0).astype(np.float32)
+    c = np.clip(np.exp(-dist_px.astype(np.float64) / tau_px) * (1.0 - h), 0.0, 1.0)
+    c[dist_px > band_px] = np.nan
+    return c.astype(np.float32)

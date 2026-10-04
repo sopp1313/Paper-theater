@@ -8,7 +8,7 @@
 입력: ``data/raw/<사진>`` 과 ``data/out/<폴더>/<labels-dir>/labels.npy``
 산출: 같은 ``<labels-dir>`` 폴더에
 
-    c_map.npy          float32 H×W, [0, 1]. 1 이 가장 믿을 만하다
+    c_map.npy          float32 H×W, [0, 1]. 1 이 가장 믿을 만하다. 띠 바깥은 NaN
     c_map.json         쓴 τ_c, 임시값 여부, H 정의, 통계, 영역별 H
     c_map_preview.png  원본 | c_map (밝을수록 믿을 만함)
 
@@ -75,7 +75,13 @@ def main() -> int:
         meta = {
             "photo": raws[0].name,
             "labels": str(labels_path.relative_to(CFG.data_out_dir)),
-            "contract": {"shape": list(c_map.shape), "dtype": "float32", "range": [0.0, 1.0]},
+            "contract": {
+                "shape": list(c_map.shape),
+                "dtype": "float32",
+                "range": [0.0, 1.0],
+                "outside_band": "NaN",
+            },
+            "band_px": CFG.max_exposure_band_px,
             "formula": "c(p) = exp(-d(p)/tau_c) * (1 - H(p))",
             "tau_c_px": tau_px,
             "tau_c_mm": CFG.output.px_to_mm(tau_px),
@@ -83,11 +89,12 @@ def main() -> int:
             f"{CFG.pixel.fill_texture_ref_percentile:g} 백분위수 (임시 정의)",
             "texture_provisional": True,
             "stats": {
-                "mean": float(c_map.mean()),
-                "median": float(np.median(c_map)),
-                "p10": float(np.percentile(c_map, 10)),
-                "p90": float(np.percentile(c_map, 90)),
+                "mean": float(np.nanmean(c_map)),
+                "median": float(np.nanmedian(c_map)),
+                "p10": float(np.nanpercentile(c_map, 10)),
+                "p90": float(np.nanpercentile(c_map, 90)),
                 "frac_below_0.05": float((c_map < 0.05).mean()),
+                "frac_outside_band": float(np.isnan(c_map).mean()),
             },
             "region_texture": {str(k): round(v, 4) for k, v in texture.items()},
         }
@@ -95,7 +102,8 @@ def main() -> int:
             json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
         )
 
-        gray = np.repeat((c_map * 255).astype(np.uint8)[:, :, None], 3, axis=2)
+        shown = np.nan_to_num(c_map, nan=0.0)  # 띠 바깥은 검게 그린다
+        gray = np.repeat((shown * 255).astype(np.uint8)[:, :, None], 3, axis=2)
         gap = np.full((image.shape[0], 8, 3), 255, np.uint8)
         tiles = []
         for name, im in (("image", image), (f"c_map tau_c={tau_px:.1f}px", gray)):
