@@ -273,6 +273,13 @@ class PixelSpec:
     경계 길이가 부푼다.
     """
 
+    fill_texture_ref_percentile: float = 99.0
+    """질감 복잡도 H 의 정규화 기준 (L4-3, **임시 정의**).
+
+    사진 전체 기울기 크기의 이 백분위수를 1 로 본다. 제안서가 H(p) 를 정의하지
+    않아 영역 안쪽 평균 기울기 크기로 임시로 잡았다 (pixel/inpaint.py).
+    """
+
     sam_sweep: tuple[tuple[int, float, float, int], ...] = (
         (32, 0.88, 0.95, 400),
         (32, 0.80, 0.88, 400),
@@ -451,12 +458,12 @@ class PlacementSpec:
     )
     """E — 허용 노출 면적 [mm²]."""
 
-    fill_confidence_tau_c: Any = Tbd(
-        "fill_confidence_tau_c",
-        due="3주차 표본",
-        note="c(p) = exp(-d(p)/τ_c)·(1 - H(p)) 의 경계 거리 감쇠 상수 [px].",
-    )
-    """τ_c — 채움 신뢰도 경계 거리 감쇠 상수 [px]."""
+    fill_confidence_tau_c_mm: float = 1.44
+    """τ_c — 채움 신뢰도 경계 거리 감쇠 상수 [mm]. c(p) = exp(-d(p)/τ_c)·(1 - H(p)).
+
+    mm 로 잰 값이라 mm 로 둔다 (정아람, 2026-10-04). px 로 쓸 때는
+    ``CFG.fill_confidence_tau_c_px`` 를 가져다 쓴다.
+    """
 
     slot_clearance_mm: float = 0.5
     """슬롯 여유. 슬롯 폭 = 시트 두께 + 이 값 (제안서 5절 기본 +0.5mm)."""
@@ -531,6 +538,11 @@ class Config:
         한정하고, 이 결과 한 번으로 3.3의 모든 간격 후보 신뢰도를 계산한다.
         """
         return self.nonadjacent_radius_px
+
+    @property
+    def fill_confidence_tau_c_px(self) -> float:
+        """채움 신뢰도 감쇠 상수 τ_c 를 픽셀로 [px]. 작업 해상도에서 약 9.96 px."""
+        return self.output.mm_to_px(self.placement.fill_confidence_tau_c_mm)
 
     @property
     def g_min_px(self) -> float:
