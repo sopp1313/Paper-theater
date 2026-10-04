@@ -5,7 +5,8 @@
     python scripts/run_fill_confidence.py p021_indoor_cc0 p023_indoor_cc0 --labels-dir tau_0.05
     python scripts/run_fill_confidence.py p021_indoor_cc0 --tau-c 30
 
-입력: ``data/raw/<사진>`` 과 ``data/out/<폴더>/<labels-dir>/labels.npy``
+입력: ``data/out/<폴더>/<labels-dir>/labels.npy`` 와, 같은 폴더(또는 상위 폴더)
+      ``regions.json`` 의 ``source`` 에 적힌 원본 사진
 산출: 같은 ``<labels-dir>`` 폴더에
 
     c_map.npy          float32 H×W, [0, 1]. 1 이 가장 믿을 만하다. 띠 바깥은 NaN
@@ -26,7 +27,30 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 
+def find_source_image(out_dir: Path, raw_dir: Path) -> Path | None:
+    """라벨맵을 만들 때 쓴 원본 사진의 경로. 못 찾으면 None.
+
+    ``regions.json`` 의 ``source`` 를 본다 (라벨맵 폴더, 없으면 그 상위 폴더).
+    적힌 경로가 이 컴퓨터에 없으면 같은 파일 이름을 ``raw_dir`` 에서 찾는다.
+    분할을 다른 컴퓨터에서 돌렸을 때를 위한 것이다.
+    """
+    for folder in (out_dir, out_dir.parent):
+        meta_path = folder / "regions.json"
+        if not meta_path.exists():
+            continue
+        source = json.loads(meta_path.read_text(encoding="utf-8")).get("source")
+        if not source:
+            return None
+        recorded = Path(source)
+        for candidate in (recorded, raw_dir / recorded.name):
+            if candidate.is_file():
+                return candidate
+        return None
+    return None
+
+
 def main() -> int:
+    """인자를 읽어 폴더마다 채움 신뢰도 맵을 만들고 저장한다. 실패한 폴더가 있으면 1."""
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -55,15 +79,18 @@ def main() -> int:
     for folder in args.folders:
         out_dir = CFG.data_out_dir / folder / args.labels_dir
         labels_path = out_dir / "labels.npy"
-        photo_id = folder.split("__")[0]
-        raws = sorted(p for p in CFG.data_raw_dir.glob(f"{photo_id}.*") if p.is_file())
-        if not labels_path.exists() or not raws:
-            print(f"[건너뜀] {folder}: 라벨맵 또는 원본 사진이 없다 ({labels_path})")
+        if not labels_path.exists():
+            print(f"[건너뜀] {folder}: 라벨맵이 없다 ({labels_path})")
+            num_failed += 1
+            continue
+        source_path = find_source_image(out_dir, CFG.data_raw_dir)
+        if source_path is None:
+            print(f"[건너뜀] {folder}: regions.json 에 적힌 원본 사진을 찾지 못했다")
             num_failed += 1
             continue
 
         labels = np.load(labels_path)
-        image = resize_long_side(np.asarray(Image.open(raws[0]).convert("RGB")))
+        image = resize_long_side(np.asarray(Image.open(source_path).convert("RGB")))
         if image.shape[:2] != labels.shape:
             print(f"[건너뜀] {folder}: 사진 {image.shape[:2]} 과 라벨맵 {labels.shape} 크기가 다르다")
             num_failed += 1
@@ -73,7 +100,7 @@ def main() -> int:
         texture = compute_region_texture(image, labels)
         np.save(out_dir / "c_map.npy", c_map)
         meta = {
-            "photo": raws[0].name,
+            "photo": source_path.name,
             "labels": str(labels_path.relative_to(CFG.data_out_dir)),
             "contract": {
                 "shape": list(c_map.shape),
