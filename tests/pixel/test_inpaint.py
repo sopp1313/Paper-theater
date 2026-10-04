@@ -28,6 +28,12 @@ def test_fill_confidence_stub_is_all_ones():
     assert (c == 1.0).all()  # 더미 동작. 실물(L4-3)이 오면 이 테스트는 지운다
 
 
+def test_fill_confidence_accepts_float_image():
+    labels = np.zeros((H, W), np.int32)
+    c = fill_confidence(np.zeros((H, W, 3), np.float32), labels)  # uint8 이 아니어도 받는다
+    assert c.shape == (H, W) and c.dtype == np.float32
+
+
 def test_fill_confidence_rejects_bad_input():
     image = np.zeros((H, W, 3), np.uint8)
     labels = np.zeros((H, W), np.int32)
