@@ -10,10 +10,10 @@
 산출: 같은 ``<labels-dir>`` 폴더에
 
     c_map.npy          float32 H×W, [0, 1]. 1 이 가장 믿을 만하다. 띠 바깥은 NaN
-    c_map.json         쓴 τ_c, 임시값 여부, H 정의, 통계, 영역별 H
+    c_map.json         쓴 τ_c, 띠 폭, H 정의, 통계(띠 안 화소 기준, 없으면 null), 영역별 H
     c_map_preview.png  원본 | c_map (밝을수록 믿을 만함)
 
-τ_c 와 H 의 정의는 **임시**다 (pixel/inpaint.py 머리말). c_map.json 에 그대로 적힌다.
+H 의 정의는 **임시**다 (pixel/inpaint.py 머리말). 쓴 값은 c_map.json 에 그대로 적힌다.
 """
 
 from __future__ import annotations
@@ -99,6 +99,7 @@ def main() -> int:
         c_map = fill_confidence(image, labels, tau_c_px=tau_px)
         texture = compute_region_texture(image, labels)
         np.save(out_dir / "c_map.npy", c_map)
+        inside = c_map[np.isfinite(c_map)]  # 띠 안 화소. 통계는 이것으로만 낸다
         meta = {
             "photo": source_path.name,
             "labels": str(labels_path.relative_to(CFG.data_out_dir)),
@@ -116,17 +117,17 @@ def main() -> int:
             f"{CFG.pixel.fill_texture_ref_percentile:g} 백분위수 (임시 정의)",
             "texture_provisional": True,
             "stats": {
-                "mean": float(np.nanmean(c_map)),
-                "median": float(np.nanmedian(c_map)),
-                "p10": float(np.nanpercentile(c_map, 10)),
-                "p90": float(np.nanpercentile(c_map, 90)),
-                "frac_below_0.05": float((c_map < 0.05).mean()),
+                "mean": float(inside.mean()) if inside.size else None,
+                "median": float(np.median(inside)) if inside.size else None,
+                "p10": float(np.percentile(inside, 10)) if inside.size else None,
+                "p90": float(np.percentile(inside, 90)) if inside.size else None,
+                "frac_below_0.05": float((inside < 0.05).mean()) if inside.size else None,
                 "frac_outside_band": float(np.isnan(c_map).mean()),
             },
             "region_texture": {str(k): round(v, 4) for k, v in texture.items()},
         }
         (out_dir / "c_map.json").write_text(
-            json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
+            json.dumps(meta, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8"
         )
 
         shown = np.nan_to_num(c_map, nan=0.0)  # 띠 바깥은 검게 그린다
@@ -140,11 +141,14 @@ def main() -> int:
         Image.fromarray(np.hstack([tiles[0], gap, tiles[1]])).save(out_dir / "c_map_preview.png")
 
         stats = meta["stats"]
-        print(
-            f"{folder}: tau_c={tau_px:.2f}px "
-            f"mean={stats['mean']:.3f} median={stats['median']:.3f} "
-            f"<0.05: {stats['frac_below_0.05']:.1%}"
-        )
+        if inside.size:
+            summary = (
+                f"mean={stats['mean']:.3f} median={stats['median']:.3f} "
+                f"<0.05: {stats['frac_below_0.05']:.1%}"
+            )
+        else:
+            summary = "띠 안 화소가 없다 (전부 NaN)"
+        print(f"{folder}: tau_c={tau_px:.2f}px {summary}")
     return 1 if num_failed else 0
 
 
