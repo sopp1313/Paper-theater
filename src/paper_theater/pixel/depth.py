@@ -8,7 +8,8 @@
 - **[0, 1], 클수록 멀다.** 0 이 가장 가깝고 1 이 가장 멀다
 - 이미지별 로그 시차 정규화 (1~99 백분위 클립). 이미지 간 비교는 불가능하다
 - depth.npz 에는 'raw'(모델 원출력)도 들어 있다. 받는 쪽은 'depth' 만 쓰면 된다
-- 불확실도는 아직 없다 (L2-1a). 0 으로 채우지 않고 저장하지 않는다
+- 불확실도는 요청했을 때만 잰다 (``estimate_depth(uncertainty=True)``, L4-1).
+  재지 않았으면 0 으로 채우지 않고 저장하지 않는다. 쟀으면 depth.npz 의 'uncertainty'
 
 왜 pipeline 을 안 쓰나
 ---------------------
@@ -43,10 +44,13 @@ from paper_theater.pixel.segment import resize_long_side
 __all__ = [
     "UPSAMPLE_METHODS",
     "DepthResult",
+    "apply_variant",
     "estimate_depth",
+    "estimate_uncertainty",
     "infer_raw",
     "normalize_far",
     "region_depth_stats",
+    "undo_variant",
     "upsample",
 ]
 
@@ -221,6 +225,84 @@ def infer_raw(img_rgb: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
+# 불확실도 — L4-1 (방식은 L2-1a 에서 tta_std 로 확정, docs/constants.md)
+# ---------------------------------------------------------------------------
+
+
+def _parse_gamma(name: str) -> float:
+    """'gamma_<양수>' 꼴 이름에서 감마 값을 읽는다. 꼴이 다르면 ValueError."""
+    try:
+        gamma = float(name.split("_", 1)[1])
+    except (IndexError, ValueError):
+        raise ValueError(f"gamma 변환 이름은 'gamma_<양수>' 꼴이어야 한다: '{name}'") from None
+    if not gamma > 0:
+        raise ValueError(f"gamma 는 양수여야 한다: '{name}'")
+    return gamma
+
+
+def apply_variant(img_rgb: np.ndarray, name: str) -> np.ndarray:
+    """입력 변환 하나를 사진에 적용한다 (uint8 H×W×3 → 같은 모양의 새 배열).
+
+    - ``identity``    그대로
+    - ``hflip``       좌우 반전. 추론 뒤 :func:`undo_variant` 로 되돌린다
+    - ``gamma_<x>``   밝기 변환 ``255·(v/255)^x``. 기하가 안 바뀌어 되돌릴 것이 없다
+    """
+    if name == "identity":
+        return img_rgb.copy()
+    if name == "hflip":
+        return np.ascontiguousarray(img_rgb[:, ::-1])
+    if name.startswith("gamma_"):
+        gamma = _parse_gamma(name)
+        return np.clip(255.0 * (img_rgb / 255.0) ** gamma, 0, 255).astype(np.uint8)
+    raise ValueError(f"모르는 입력 변환 '{name}'. 있는 것: identity, hflip, gamma_<x>")
+
+
+def undo_variant(raw: np.ndarray, name: str) -> np.ndarray:
+    """변환한 입력으로 얻은 원출력을 원래 화면 좌표로 되돌린다."""
+    if name == "hflip":
+        return np.ascontiguousarray(raw[:, ::-1])
+    if name == "identity" or name.startswith("gamma_"):
+        if name != "identity":
+            _parse_gamma(name)
+        return raw
+    raise ValueError(f"모르는 입력 변환 '{name}'. 있는 것: identity, hflip, gamma_<x>")
+
+
+def estimate_uncertainty(
+    img_rgb: np.ndarray,
+    *,
+    method: Method = "guided_filter",
+    base_raw: np.ndarray | None = None,
+    variants: tuple[str, ...] | None = None,
+) -> np.ndarray:
+    """화소별 깊이 불확실도 (tta_std). float32 H×W, 0 이상. 클수록 못 믿는다.
+
+    입력을 ``variants`` 로 조금씩 바꿔 추론하고, 변환을 되돌린 뒤 **정규화 · 업샘플까지
+    거친** 깊이맵들의 화소별 표준편차다. 단위는 깊이와 같다 ([0, 1] 정규화 깊이).
+    정규화가 이미지별 백분위라 변환마다 범위가 조금씩 달라지는데, 그 흔들림도
+    불확실도에 넣는다 — 받는 쪽이 쓰는 것은 정규화된 깊이이기 때문이다.
+
+    ``base_raw`` 는 ``identity`` 의 원출력이다. 이미 추론했으면 넘겨 한 번을 아낀다.
+    """
+    p = CFG.pixel
+    if p.depth_uncertainty_method != "tta_std":
+        raise NotImplementedError(
+            f"구현된 불확실도 방식은 tta_std 뿐이다: '{p.depth_uncertainty_method}'"
+        )
+    variants = p.depth_uncertainty_variants if variants is None else variants
+    if len(variants) < 2:
+        raise ValueError(f"표준편차를 내려면 변환이 둘 이상이어야 한다: {variants}")
+    depths = []
+    for name in variants:
+        if name == "identity" and base_raw is not None:
+            raw = base_raw
+        else:
+            raw = undo_variant(infer_raw(apply_variant(img_rgb, name)), name)
+        depths.append(upsample(normalize_far(raw), img_rgb, method))
+    return np.std(np.stack(depths), axis=0).astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
 # 한 장 처리
 # ---------------------------------------------------------------------------
 
@@ -232,6 +314,8 @@ class DepthResult:
     image: np.ndarray
     raw: np.ndarray
     meta: dict[str, Any] = field(default_factory=dict)
+    uncertainty: np.ndarray | None = None
+    """화소별 불확실도 (:func:`estimate_uncertainty`). 재지 않았으면 ``None``."""
 
 
 def direction_probe(raw: np.ndarray) -> dict[str, float]:
@@ -246,7 +330,10 @@ def direction_probe(raw: np.ndarray) -> dict[str, float]:
     return {"raw_top_mean": float(raw[:k].mean()), "raw_bottom_mean": float(raw[-k:].mean())}
 
 
-def estimate_depth(image_path: str | Path, *, method: Method = "guided_filter") -> DepthResult:
+def estimate_depth(
+    image_path: str | Path, *, method: Method = "guided_filter", uncertainty: bool = False
+) -> DepthResult:
+    """사진 한 장의 깊이. ``uncertainty=True`` 면 불확실도도 잰다 (추론이 변환 수만큼 는다)."""
     from PIL import Image
 
     image_path = Path(image_path)
@@ -259,6 +346,12 @@ def estimate_depth(image_path: str | Path, *, method: Method = "guided_filter") 
     low = normalize_far(raw)
     depth = upsample(low, img, method)
     p = CFG.pixel
+    uncertainty_map = None
+    uncertainty_time_s = None
+    if uncertainty:
+        uncertainty_start_s = time.perf_counter()
+        uncertainty_map = estimate_uncertainty(img, method=method, base_raw=raw)
+        uncertainty_time_s = time.perf_counter() - uncertainty_start_s
     meta = {
         "image_id": image_path.stem,
         "source": image_path.as_posix(),
@@ -270,7 +363,11 @@ def estimate_depth(image_path: str | Path, *, method: Method = "guided_filter") 
             "range": [0.0, 1.0],
             "direction": "클수록 멀다",
             "normalization": f"이미지별 {p.depth_normalization}, 백분위 {list(p.depth_clip_percentile)} 클립. 이미지 간 비교 불가",
-            "uncertainty": None,
+            "uncertainty": (
+                None
+                if uncertainty_map is None
+                else "float32, 0 이상, 깊이와 같은 단위. 클수록 못 믿는다 (depth.npz 키 'uncertainty')"
+            ),
         },
         "params": {
             "model": CFG.models.depth_model_id,
@@ -287,7 +384,16 @@ def estimate_depth(image_path: str | Path, *, method: Method = "guided_filter") 
         "direction_probe": direction_probe(raw),
         "timing_s": {"inference": round(t_inf, 2), "total": round(time.perf_counter() - t0, 2)},
     }
-    return DepthResult(image_path.stem, depth, img, raw, meta)
+    if uncertainty_map is not None:
+        meta["params"]["uncertainty_method"] = p.depth_uncertainty_method
+        meta["params"]["uncertainty_variants"] = list(p.depth_uncertainty_variants)
+        meta["uncertainty_stats"] = {
+            "median": round(float(np.median(uncertainty_map)), 5),
+            "p90": round(float(np.percentile(uncertainty_map, 90)), 5),
+            "max": round(float(uncertainty_map.max()), 5),
+        }
+        meta["timing_s"]["uncertainty"] = round(uncertainty_time_s, 2)
+    return DepthResult(image_path.stem, depth, img, raw, meta, uncertainty_map)
 
 
 def save_depth(
@@ -298,7 +404,11 @@ def save_depth(
     out.mkdir(parents=True, exist_ok=True)
     # raw 는 모델 원출력(저해상도, 가공 없음). 정규화를 바꿔 다시 돌릴 때와
     # L2-1a 불확실도 실험에 쓴다. 받는 쪽은 'depth' 키만 보면 된다.
-    np.savez_compressed(out / "depth.npz", depth=res.depth, raw=res.raw.astype(np.float32))
+    arrays = {"depth": res.depth, "raw": res.raw.astype(np.float32)}
+    if res.uncertainty is not None:
+        # 재지 않았으면 키를 넣지 않는다. 0 으로 채우면 "쟀고 0 이다" 로 읽힌다
+        arrays["uncertainty"] = res.uncertainty.astype(np.float32)
+    np.savez_compressed(out / "depth.npz", **arrays)
     doc = dict(res.meta)
     if regions is not None:
         doc["regions"] = regions
@@ -333,6 +443,15 @@ def save_preview(res: DepthResult, path: Path, extra: dict[str, np.ndarray] | No
     panels = [("image", res.image), (res.meta["params"]["upsample"], gray(res.depth))]
     for name, d in (extra or {}).items():
         panels.append((name, gray(d)))
+    if res.uncertainty is not None:
+        # 값이 작아 그대로 그리면 새까맣다. 99 백분위를 흰색으로 맞추고 그 값을 적는다 (L2-2)
+        white_level = max(float(np.percentile(res.uncertainty, 99)), 1e-6)
+        panels.append(
+            (
+                f"uncertainty (white = {white_level:.3f})",
+                gray(np.clip(res.uncertainty / white_level, 0, 1)),
+            )
+        )
     h = res.image.shape[0]
     gap = np.full((h, 8, 3), 255, np.uint8)
     row = []
