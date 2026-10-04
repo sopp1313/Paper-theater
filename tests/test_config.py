@@ -67,7 +67,6 @@ def test_known_tbd_set():
     pending = {
         CFG.models.potrace_backend,
         CFG.pixel.merge_depth_range_tau,
-        CFG.pixel.depth_uncertainty_method,
         CFG.optimization.min_sheet_width_mm,
         CFG.placement.allowed_exposure_mm2,
         CFG.placement.fill_confidence_tau_c,
@@ -76,11 +75,17 @@ def test_known_tbd_set():
     assert names == {
         "potrace_backend",
         "merge_depth_range_tau",
-        "depth_uncertainty_method",
         "min_sheet_width_mm",
         "allowed_exposure_mm2",
         "fill_confidence_tau_c",
     }
+
+
+def test_depth_uncertainty_method_decided():
+    """L2-1a (2026-10-04): 입력 변환 추론의 표준편차로 확정. 근거는 docs/constants.md."""
+    assert CFG.pixel.depth_uncertainty_method == "tta_std"
+    assert CFG.pixel.depth_uncertainty_variants[0] == "identity"
+    assert len(CFG.pixel.depth_uncertainty_variants) >= 3
 
 
 def test_potrace_backend_is_not_decided_here():
