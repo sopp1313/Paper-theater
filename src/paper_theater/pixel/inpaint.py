@@ -2,8 +2,23 @@
 
 담당: 이윤교 · 작업 항목: 4절
 
-지금 있는 것은 화소별 채움 신뢰도(L4-3)다. 인페인팅(L4-2)은 아직 없다.
+화소별 채움 신뢰도(L4-3)와 인페인팅(L4-2)이 있다. 쌍별 g* 탐색은 아직 없다.
 채움 신뢰도는 인페인팅 결과를 쓰지 않으므로 LaMa 없이 계산된다.
+
+인페인팅
+--------
+a 가 b 를 가릴 때, b 의 시트는 a 안쪽으로 띠 폭만큼 그림이 더 있어야 한다
+(band.py). 그 자리는 사진에서 a 의 화소가 차지하고 있어 LaMa 로 지어낸다.
+
+- 채우는 자리(``band_mask``)는 ``band.compute_exposure_band`` 가 정한다.
+- LaMa 에는 띠만이 아니라 **앞 영역 전체**를 지운 것으로 넘긴다(``hole_mask``).
+  띠만 지우면 띠 바깥에 남은 앞 물체를 보고 그 물체를 띠 안으로 이어 그린다.
+- 사진 전체가 아니라 띠 둘레만 잘라서 넘긴다. CPU 에서 1024 px 한 장에 20 초쯤
+  걸리므로 영역마다 사진 전체를 넘기면 느리다.
+- 결과에서 띠 자리만 가져다 쓴다. 영역 자체의 화소는 원본 그대로다.
+
+LaMa 는 ``simple-lama-inpainting`` 을 쓴다. 설치 방법은 requirements.txt 에 있다.
+모델을 부르는 자리는 ``inpainter`` 인자로 받으므로 테스트는 LaMa 없이 돈다.
 
 채움 신뢰도
 -----------
@@ -29,16 +44,32 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+
 import numpy as np
 
 from paper_theater.config import CFG
 
 __all__ = [
+    "FillPlan",
+    "Inpainter",
+    "build_fill_plans",
+    "build_region_layers",
     "compute_boundary_distance",
     "compute_region_texture",
     "fill_confidence",
+    "fill_region_band",
+    "load_lama_inpainter",
     "resolve_tau_c_px",
+    "run_inpainter",
 ]
+
+Inpainter = Callable[[np.ndarray, np.ndarray], np.ndarray]
+"""(사진 uint8 H×W×3, 지울 자리 uint8 H×W, 0 또는 255) → 채운 사진 uint8.
+
+돌려주는 사진은 입력보다 아래 · 오른쪽으로 클 수 있다 (LaMa 는 8 의 배수로 덧댄다).
+"""
 
 
 def _check_inputs(image: np.ndarray, labelmap: np.ndarray) -> None:
@@ -176,3 +207,240 @@ def fill_confidence(
     c = np.clip(np.exp(-dist_px.astype(np.float64) / tau_px) * (1.0 - h), 0.0, 1.0)
     c[dist_px > band_px] = np.nan
     return c.astype(np.float32)
+
+
+@dataclass(frozen=True)
+class FillPlan:
+    """뒤 영역 하나를 채우는 데 필요한 것.
+
+    back_id: 그림이 더 필요한 (가려지는) 영역.
+    front_ids: 그 영역을 가리는 영역들. 오름차순.
+    band_mask: 채운 결과를 가져다 쓸 자리. bool H×W. 앞 영역들 안쪽의 띠다.
+    hole_mask: LaMa 에 지운 것으로 넘길 자리. bool H×W. 앞 영역들 전체다.
+    """
+
+    back_id: int
+    front_ids: tuple[int, ...]
+    band_mask: np.ndarray
+    hole_mask: np.ndarray
+
+
+def _check_uint8_image(image: np.ndarray) -> None:
+    """LaMa 에 넘길 사진은 uint8 H×W×3 이어야 한다. 아니면 ValueError."""
+    if image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8:
+        raise ValueError(
+            f"image 는 uint8 H×W×3 이어야 한다: shape={image.shape}, dtype={image.dtype}"
+        )
+
+
+def build_fill_plans(
+    labelmap: np.ndarray,
+    occlusion_pairs: Iterable[tuple[int, int]],
+    *,
+    band_px: float | None = None,
+) -> dict[int, FillPlan]:
+    """(앞 영역, 뒤 영역) 쌍들을 뒤 영역별 채움 계획으로 묶는다.
+
+    입력
+        labelmap: 영역 라벨맵 (정수 H×W). 고치지 않는다.
+        occlusion_pairs: (앞 영역 id, 뒤 영역 id) 정수 쌍. relation.json 의 간선이면
+            ``band.to_occlusion_pairs`` 로 바꿔서 넘긴다. 같은 쌍이 여러 번 와도 된다.
+        band_px: 띠 폭 [px]. 안 주면 최대 띠 폭 ``CFG.max_exposure_band_px``.
+
+    출력
+        뒤 영역 id → ``FillPlan``. 띠가 비는 쌍(맞닿지 않은 쌍)은 빠진다. 가리는
+        영역이 하나도 없는 영역은 키가 없다.
+
+    오류
+        TypeError: 쌍이 정수 두 개가 아닐 때.
+        ValueError: 라벨맵에 없는 id 가 있을 때, 앞과 뒤가 같은 영역일 때,
+            ``labelmap`` 이 2 차원 정수 배열이 아닐 때, ``band_px`` 가 음수일 때.
+    """
+    from paper_theater.pixel.band import compute_exposure_band
+
+    label_map = np.asarray(labelmap)
+    if label_map.ndim != 2 or not np.issubdtype(label_map.dtype, np.integer):
+        raise ValueError(
+            f"labelmap 은 2 차원 정수 배열이어야 한다: shape={label_map.shape}, dtype={label_map.dtype}"
+        )
+    region_ids = {int(i) for i in np.unique(label_map)}
+
+    fronts_by_back: dict[int, set[int]] = {}
+    for index, pair in enumerate(occlusion_pairs):
+        if len(pair) != 2 or not all(isinstance(v, (int, np.integer)) for v in pair):
+            raise TypeError(f"쌍 {index} 는 (앞 영역, 뒤 영역) 정수 두 개여야 한다: {pair!r}")
+        front_id, back_id = int(pair[0]), int(pair[1])
+        missing = [i for i in (front_id, back_id) if i not in region_ids]
+        if missing:
+            raise ValueError(f"쌍 {index} 에 라벨맵에 없는 영역이 있다: {missing}")
+        fronts_by_back.setdefault(back_id, set()).add(front_id)
+
+    plans: dict[int, FillPlan] = {}
+    for back_id in sorted(fronts_by_back):
+        band_mask = np.zeros(label_map.shape, dtype=bool)
+        touching: list[int] = []
+        for front_id in sorted(fronts_by_back[back_id]):
+            band = compute_exposure_band(label_map, front_id, back_id, band_px=band_px)
+            if band.any():
+                band_mask |= band
+                touching.append(front_id)
+        if not touching:
+            continue
+        plans[back_id] = FillPlan(
+            back_id=back_id,
+            front_ids=tuple(touching),
+            band_mask=band_mask,
+            hole_mask=np.isin(label_map, touching),
+        )
+    return plans
+
+
+def run_inpainter(inpainter: Inpainter, image: np.ndarray, hole_mask: np.ndarray) -> np.ndarray:
+    """``inpainter`` 를 한 번 부르고 결과를 입력과 같은 크기로 맞춘다.
+
+    LaMa 는 입력을 8 의 배수로 아래 · 오른쪽에 덧대어 돌려주므로 그만큼 잘라낸다.
+    지우지 않은 화소는 원본 값으로 되돌린다. 지울 자리가 없으면 부르지 않는다.
+
+    출력
+        uint8 H×W×3. 새 배열이다.
+
+    오류
+        ValueError: ``image`` 가 uint8 H×W×3 이 아닐 때, ``hole_mask`` 가 같은 H×W 의
+            bool 배열이 아닐 때, 결과가 입력보다 작거나 채널이 3 이 아닐 때.
+    """
+    _check_uint8_image(image)
+    if hole_mask.dtype != np.bool_ or hole_mask.shape != image.shape[:2]:
+        raise ValueError(
+            f"hole_mask 는 사진과 같은 H×W 의 bool 배열이어야 한다: "
+            f"shape={hole_mask.shape}, dtype={hole_mask.dtype}"
+        )
+    if not hole_mask.any():
+        return image.copy()
+
+    height, width = hole_mask.shape
+    mask_u8 = hole_mask.astype(np.uint8) * 255
+    result = np.asarray(inpainter(np.ascontiguousarray(image), mask_u8))
+    if result.ndim != 3 or result.shape[2] != 3:
+        raise ValueError(f"inpainter 결과가 H×W×3 이 아니다: shape={result.shape}")
+    if result.shape[0] < height or result.shape[1] < width:
+        raise ValueError(f"inpainter 결과 {result.shape[:2]} 가 입력 {(height, width)} 보다 작다")
+    filled = result[:height, :width].astype(np.uint8)
+    filled[~hole_mask] = image[~hole_mask]
+    return filled
+
+
+def _compute_crop_box(mask: np.ndarray, margin_px: int) -> tuple[slice, slice]:
+    """마스크를 감싸는 상자를 ``margin_px`` 만큼 넓힌 것. 사진 밖으로는 나가지 않는다."""
+    rows = np.flatnonzero(mask.any(axis=1))
+    cols = np.flatnonzero(mask.any(axis=0))
+    height, width = mask.shape
+    row_box = slice(max(int(rows[0]) - margin_px, 0), min(int(rows[-1]) + 1 + margin_px, height))
+    col_box = slice(max(int(cols[0]) - margin_px, 0), min(int(cols[-1]) + 1 + margin_px, width))
+    return row_box, col_box
+
+
+def fill_region_band(
+    image: np.ndarray,
+    labelmap: np.ndarray,
+    plan: FillPlan,
+    *,
+    inpainter: Inpainter,
+    context_px: float | None = None,
+) -> np.ndarray:
+    """뒤 영역 하나의 그림 층을 만든다: 영역 자체 + 채운 띠.
+
+    입력
+        image: 작업 해상도의 원본 사진 (uint8 H×W×3, RGB). 고치지 않는다.
+        labelmap: 영역 라벨맵 (정수 H×W). 고치지 않는다.
+        plan: ``build_fill_plans`` 가 만든 계획.
+        inpainter: 채우는 함수 (``Inpainter``). 실제로는 ``load_lama_inpainter()``.
+        context_px: 띠 둘레로 더 잘라 넘길 폭 [px]. LaMa 가 참고할 주변 그림이다.
+            안 주면 최대 띠 폭 ``CFG.max_exposure_band_px``.
+
+    출력
+        uint8 H×W×4 (RGBA). 알파는 영역 자체와 띠에서 255, 나머지에서 0 이다.
+        RGB 는 영역 자체에서 원본, 띠에서 채운 값, 나머지에서 0 이다.
+
+    오류
+        ValueError: 사진 · 라벨맵 · 계획의 모양이 서로 다를 때, ``image`` 가 uint8 이
+            아닐 때, ``context_px`` 가 음수일 때.
+    """
+    _check_uint8_image(image)
+    _check_inputs(image, labelmap)
+    if plan.band_mask.shape != labelmap.shape or plan.hole_mask.shape != labelmap.shape:
+        raise ValueError(
+            f"계획의 마스크 {plan.band_mask.shape} 와 라벨맵 {labelmap.shape} 크기가 다르다"
+        )
+    context_px = CFG.max_exposure_band_px if context_px is None else float(context_px)
+    if not context_px >= 0:
+        raise ValueError(f"둘레 폭은 음수일 수 없다: {context_px}")
+
+    region_mask = np.asarray(labelmap) == plan.back_id
+    layer = np.zeros((*labelmap.shape, 4), dtype=np.uint8)
+    layer[region_mask, :3] = image[region_mask]
+    layer[region_mask, 3] = 255
+    if not plan.band_mask.any():
+        return layer
+
+    row_box, col_box = _compute_crop_box(plan.band_mask, int(np.ceil(context_px)))
+    filled = run_inpainter(inpainter, image[row_box, col_box], plan.hole_mask[row_box, col_box])
+    band_crop = plan.band_mask[row_box, col_box]
+    layer_crop = layer[row_box, col_box]
+    layer_crop[band_crop, :3] = filled[band_crop]
+    layer_crop[band_crop, 3] = 255
+    return layer
+
+
+def build_region_layers(
+    image: np.ndarray,
+    labelmap: np.ndarray,
+    occlusion_pairs: Iterable[tuple[int, int]],
+    *,
+    inpainter: Inpainter,
+    band_px: float | None = None,
+    context_px: float | None = None,
+) -> dict[int, np.ndarray]:
+    """모든 영역의 그림 층. 영역 id → uint8 H×W×4 (``fill_region_band`` 의 출력).
+
+    가리는 영역이 없는 영역은 채울 띠가 없어 영역 자체만 담기고, ``inpainter`` 를
+    부르지 않는다. 인자와 오류는 ``build_fill_plans`` · ``fill_region_band`` 와 같다.
+    """
+    _check_uint8_image(image)
+    _check_inputs(image, labelmap)
+    plans = build_fill_plans(labelmap, occlusion_pairs, band_px=band_px)
+    empty = np.zeros(labelmap.shape, dtype=bool)
+    layers: dict[int, np.ndarray] = {}
+    for region_id in (int(i) for i in np.unique(labelmap)):
+        plan = plans.get(region_id) or FillPlan(region_id, (), empty, empty)
+        layers[region_id] = fill_region_band(
+            image, labelmap, plan, inpainter=inpainter, context_px=context_px
+        )
+    return layers
+
+
+def load_lama_inpainter(device: str | None = None) -> Inpainter:
+    """LaMa 를 불러 ``Inpainter`` 로 돌려준다. 처음 부를 때 가중치를 내려받는다.
+
+    입력
+        device: ``"cpu"`` 또는 ``"cuda"``. 안 주면 ``CFG.resolve_device()``.
+
+    오류
+        RuntimeError: torch 나 ``simple-lama-inpainting`` 이 설치되어 있지 않을 때.
+            설치 방법은 requirements.txt 의 LaMa 항목에 있다.
+    """
+    try:
+        import torch
+        from simple_lama_inpainting import SimpleLama
+    except ImportError as exc:
+        raise RuntimeError(
+            "LaMa 를 불러오지 못했다. requirements.txt 의 LaMa 항목대로 설치할 것: "
+            "pip install simple-lama-inpainting==0.1.2 --no-deps"
+        ) from exc
+
+    lama = SimpleLama(device=torch.device(device or CFG.resolve_device()))
+
+    def _inpaint(image: np.ndarray, mask_u8: np.ndarray) -> np.ndarray:
+        """사진과 지울 자리(0 또는 255)를 LaMa 에 넘기고 결과를 배열로 돌려준다."""
+        return np.asarray(lama(image, mask_u8))
+
+    return _inpaint
