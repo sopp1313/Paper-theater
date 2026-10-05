@@ -35,7 +35,7 @@
     },
     "lama": {
       "kind": "lazy",
-      "note": "simple-lama-inpainting 이 첫 호출 때 자체 캐시로 내려받는다. 4주차에 연결하므로 지금은 받지 않는다 (L3-8).",
+      "note": "simple-lama-inpainting 이 첫 호출 때 torch hub 캐시로 big-lama.pt (약 196 MB)를 내려받는다. 패키지는 requirements.txt 의 안내대로 --no-deps 로 설치한다.",
       "required_for": "src/pixel/inpaint.py (4주차)"
     }
   }

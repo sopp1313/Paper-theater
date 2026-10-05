@@ -17,7 +17,8 @@
 #
 # 버전은 전부 == 로 고정한다. 2026-09-21 이윤교 환경에서 check_env.py 35/35 통과한 조합이다.
 # 올릴 때는 한 사람이 올려서 check_env.py 를 통과시킨 뒤 PR 로 바꾼다.
-# numpy 2.x 는 simple-lama-inpainting(numpy<2 요구)을 뺐기 때문에 가능하다.
+# numpy 2.x 는 simple-lama-inpainting(numpy<2 요구)을 이 파일에 적지 않고
+# --no-deps 로 따로 설치하기 때문에 가능하다. 아래 LaMa 항목 참고.
 #
 # NVIDIA GPU를 쓰게 되는 사람이 생기면 임의로 CUDA 빌드를 깔지 말고
 # 먼저 3인이 합의한다. 합의하면 이 머리말과 src/config.py 를 함께 고친다.
@@ -32,23 +33,26 @@ segment-anything==1.0  # SAM
 huggingface-hub==1.32.0
 timm==1.0.29
 
-# LaMa 인페인팅 — 4주차(L3-8)에 연결한다. 지금은 깔지 않는다.
+# LaMa 인페인팅 — 이 파일로 설치하지 않는다. 아래 명령으로 따로 설치한다.
 #
-#   simple-lama-inpainting 이 opencv-python 을 의존성으로 끌어오는데,
-#   opencv-python 과 opencv-contrib-python 은 같은 cv2/ 디렉터리에 설치된다.
-#   둘이 같이 깔리면 설치 순서에 따라 cv2.ximgproc 이 사라지고,
-#   3인의 환경이 서로 달라진다 (0-12).
+#   simple-lama-inpainting 0.1.2 는 의존성으로 numpy<2, opencv-python<5,
+#   pillow<10 을 요구한다. 그대로 설치하면 numpy 가 1.x 로 내려가고,
+#   opencv-python 이 opencv-contrib-python 과 같은 cv2/ 디렉터리에 깔려
+#   cv2.ximgproc 이 사라진다 (0-12). 3인의 환경이 서로 달라진다.
 #
-#   4주차에 아래 주석을 풀 때는 반드시 이 순서로:
-#     pip install simple-lama-inpainting
-#     pip uninstall -y opencv-python
-#     pip install --force-reinstall opencv-contrib-python
-#     python scripts/check_env.py      ← ximgproc 살아 있는지 확인
+#   그래서 의존성 없이 패키지만 넣는다. 필요한 torch, numpy, cv2, Pillow 는
+#   이 파일이 이미 설치한다.
 #
-#   pip 이 "simple-lama-inpainting requires opencv-python" 경고를 내지만
-#   opencv-contrib-python 이 같은 cv2 모듈을 제공하므로 런타임은 멀쩡하다.
+#     pip install simple-lama-inpainting==0.1.2 --no-deps
+#     python scripts/check_env.py      ← numpy, ximgproc 그대로인지 확인
 #
-# simple-lama-inpainting
+#   2026-10-05 이윤교 환경(numpy 2.4.6, opencv-contrib-python 5.0.0.93,
+#   torch 2.14.0+cpu)에서 이 방법으로 설치해 추론까지 확인했다.
+#   가중치 big-lama.pt (약 196 MB)는 첫 호출 때 torch hub 캐시로 내려받는다.
+#   패키지의 명령줄 도구(simple_lama)는 fire 가 있어야 하지만 쓰지 않는다.
+#
+#   이 줄의 주석을 풀지 않는다. pip install -r 로 설치하면 위 의존성이 따라온다.
+# simple-lama-inpainting==0.1.2
 
 # ---- 영상처리 ----
 # opencv-contrib-python 만 설치한다. opencv-python 을 함께 깔면
