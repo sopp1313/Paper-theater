@@ -79,7 +79,7 @@ z가 확정되면 실제 간격으로 1회 재검사하여, 불필요했던 간�
 | --- | --- | --- |
 | 깊이 추정 | `depth-anything/Depth-Anything-V2-Small-hf` | Small로 시작. 정확도 부족이 관측되면 Base 검토 |
 | 영역 분할 | **SAM `vit_b`** (`sam_vit_b_01ec64.pth`, 375 MB) | 정점 30~80개 목표면 충분하다 |
-| 인페인팅 | `simple-lama-inpainting` | 4주차 연결 (L3-8) |
+| 인페인팅 | `simple-lama-inpainting` 0.1.2 | `--no-deps` 로 설치한다. 방법은 `requirements.txt` |
 | 벡터화 | **미정** | 0-11e = 정아람 J1-9. 벡터화 담당이 정한다 |
 | 추론 장치 | **CPU** | 팀 환경에 NVIDIA GPU 없음 (Intel Iris Xe) |
 
