@@ -11,6 +11,9 @@ a 가 b 를 가릴 때, b 의 시트는 a 안쪽으로 띠 폭만큼 그림이 �
 (band.py). 그 자리는 사진에서 a 의 화소가 차지하고 있어 LaMa 로 지어낸다.
 
 - 채우는 자리(``band_mask``)는 ``band.compute_exposure_band`` 가 정한다.
+- 띠 폭은 하나로 주거나 (앞, 뒤) 쌍마다 따로 줄 수 있다. 안 주면 최대 띠 폭이다.
+  쌍별 간격 상한 g* 가 정해지면 ``band.compute_band_width_px(g*)`` 를 쌍마다 넘긴다
+  (``geometry.place`` 의 ``gstar`` 와 같은 (앞, 뒤) 키).
 - LaMa 에는 띠만이 아니라 **앞 영역 전체**를 지운 것으로 넘긴다(``hole_mask``).
   띠만 지우면 띠 바깥에 남은 앞 물체를 보고 그 물체를 띠 안으로 이어 그린다.
 - 사진 전체가 아니라 띠 둘레만 잘라서 넘긴다. CPU 에서 1024 px 한 장에 20 초쯤
@@ -44,7 +47,7 @@ LaMa 는 ``simple-lama-inpainting`` 을 쓴다. 설치 방법은 requirements.tx
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -215,6 +218,7 @@ class FillPlan:
 
     back_id: 그림이 더 필요한 (가려지는) 영역.
     front_ids: 그 영역을 가리는 영역들. 오름차순.
+    front_band_px: ``front_ids`` 와 같은 순서로, 앞 영역마다 쓴 띠 폭 [px].
     band_mask: 채운 결과를 가져다 쓸 자리. bool H×W. 앞 영역들 안쪽의 띠다.
     hole_mask: LaMa 에 지운 것으로 넘길 자리. bool H×W. 앞 영역들 전체다.
     """
@@ -223,6 +227,7 @@ class FillPlan:
     front_ids: tuple[int, ...]
     band_mask: np.ndarray
     hole_mask: np.ndarray
+    front_band_px: tuple[float, ...] = ()
 
 
 def _check_uint8_image(image: np.ndarray) -> None:
@@ -233,11 +238,28 @@ def _check_uint8_image(image: np.ndarray) -> None:
         )
 
 
+def _resolve_pair_band_px(
+    band_px: float | Mapping[tuple[int, int], float] | None, front_id: int, back_id: int
+) -> float:
+    """(앞, 뒤) 쌍에 쓸 띠 폭 [px]. 하나로 준 값, 쌍별 값, 또는 최대 띠 폭."""
+    if band_px is None:
+        return CFG.max_exposure_band_px
+    if isinstance(band_px, Mapping):
+        if (front_id, back_id) not in band_px:
+            raise ValueError(f"쌍 ({front_id}, {back_id}) 의 띠 폭이 band_px 에 없다")
+        width_px = float(band_px[(front_id, back_id)])
+    else:
+        width_px = float(band_px)
+    if not (np.isfinite(width_px) and width_px >= 0):
+        raise ValueError(f"띠 폭은 0 이상의 유한한 값이어야 한다: {width_px}")
+    return width_px
+
+
 def build_fill_plans(
     labelmap: np.ndarray,
     occlusion_pairs: Iterable[tuple[int, int]],
     *,
-    band_px: float | None = None,
+    band_px: float | Mapping[tuple[int, int], float] | None = None,
 ) -> dict[int, FillPlan]:
     """(앞 영역, 뒤 영역) 쌍들을 뒤 영역별 채움 계획으로 묶는다.
 
@@ -245,7 +267,9 @@ def build_fill_plans(
         labelmap: 영역 라벨맵 (정수 H×W). 고치지 않는다.
         occlusion_pairs: (앞 영역 id, 뒤 영역 id) 정수 쌍. relation.json 의 간선이면
             ``band.to_occlusion_pairs`` 로 바꿔서 넘긴다. 같은 쌍이 여러 번 와도 된다.
-        band_px: 띠 폭 [px]. 안 주면 최대 띠 폭 ``CFG.max_exposure_band_px``.
+        band_px: 띠 폭 [px]. 숫자 하나면 모든 쌍에 그 폭을 쓴다. ``{(앞, 뒤): 폭}``
+            이면 쌍마다 그 폭을 쓴다 (``geometry.place`` 의 ``gstar`` 와 같은 키).
+            안 주면 최대 띠 폭 ``CFG.max_exposure_band_px``.
 
     출력
         뒤 영역 id → ``FillPlan``. 띠가 비는 쌍(맞닿지 않은 쌍)은 빠진다. 가리는
@@ -254,7 +278,8 @@ def build_fill_plans(
     오류
         TypeError: 쌍이 정수 두 개가 아닐 때.
         ValueError: 라벨맵에 없는 id 가 있을 때, 앞과 뒤가 같은 영역일 때,
-            ``labelmap`` 이 2 차원 정수 배열이 아닐 때, ``band_px`` 가 음수일 때.
+            ``labelmap`` 이 2 차원 정수 배열이 아닐 때, 띠 폭이 음수이거나 유한하지
+            않을 때, 쌍별로 준 ``band_px`` 에 어떤 쌍의 폭이 없을 때.
     """
     from paper_theater.pixel.band import compute_exposure_band
 
@@ -279,11 +304,14 @@ def build_fill_plans(
     for back_id in sorted(fronts_by_back):
         band_mask = np.zeros(label_map.shape, dtype=bool)
         touching: list[int] = []
+        widths_px: list[float] = []
         for front_id in sorted(fronts_by_back[back_id]):
-            band = compute_exposure_band(label_map, front_id, back_id, band_px=band_px)
+            width_px = _resolve_pair_band_px(band_px, front_id, back_id)
+            band = compute_exposure_band(label_map, front_id, back_id, band_px=width_px)
             if band.any():
                 band_mask |= band
                 touching.append(front_id)
+                widths_px.append(width_px)
         if not touching:
             continue
         plans[back_id] = FillPlan(
@@ -291,6 +319,7 @@ def build_fill_plans(
             front_ids=tuple(touching),
             band_mask=band_mask,
             hole_mask=np.isin(label_map, touching),
+            front_band_px=tuple(widths_px),
         )
     return plans
 
@@ -397,7 +426,7 @@ def build_region_layers(
     occlusion_pairs: Iterable[tuple[int, int]],
     *,
     inpainter: Inpainter,
-    band_px: float | None = None,
+    band_px: float | Mapping[tuple[int, int], float] | None = None,
     context_px: float | None = None,
 ) -> dict[int, np.ndarray]:
     """모든 영역의 그림 층. 영역 id → uint8 H×W×4 (``fill_region_band`` 의 출력).

@@ -3,6 +3,8 @@
 
     python scripts/run_inpaint.py p021_indoor_cc0
     python scripts/run_inpaint.py p021_indoor_cc0 --band-px 30
+    python scripts/run_inpaint.py p021_indoor_cc0 --gap-mm 3
+    python scripts/run_inpaint.py p021_indoor_cc0 --pair-gap-json gstar.json
     python scripts/run_inpaint.py p021_indoor_cc0 --relation data/out/p021_indoor_cc0/relation.json
     python scripts/run_inpaint.py p021_indoor_cc0 --only 3 7 12
 
@@ -12,9 +14,17 @@
       상위 폴더)의 ``depth.npz`` 로 인접 쌍의 방향을 새로 정한다 (pixel/relation.py).
 산출: ``<labels-dir>/inpaint/`` 에
 
-    layer_<id>.png       영역마다 RGBA. 영역 자체는 원본, 띠는 채운 값, 나머지는 투명
-    inpaint.json         쓴 띠 폭, 둘레 폭, 영역별 앞 영역 · 띠 넓이 · 걸린 시간
+    layer_<id>.png       영역마다 RGBA. 영역 자체는 원본, 띠는 채운 값, 나머지는 투명.
+                         <id> 는 영역 id 를 세 자리로 0 을 채운 것이다 (예: layer_007.png)
+    inpaint.json         쓴 띠 폭, 둘레 폭, 영역별 앞 영역 · 띠 폭 · 띠 넓이 · 걸린 시간
     inpaint_preview.png  띠가 넓은 영역 몇 개. 왼쪽 원본, 오른쪽 층 (빨간 선이 채운 띠)
+
+띠 폭은 넷 중 하나로 정한다. 아무것도 안 주면 최대 띠 폭(약 126 px)이다.
+
+    --band-px 30              모든 쌍에 30 px
+    --gap-mm 3                모든 쌍에 간격 3 mm 에서 드러나는 폭 (gap·tanθ/s)
+    --pair-gap-json 파일      쌍마다 다른 간격 [mm]. {"앞>뒤": 간격} 꼴이고, 쌍별 간격
+                              상한 g* 를 넘길 때 쓴다. 채울 쌍이 빠져 있으면 멈춘다
 
 LaMa 가 설치되어 있어야 한다. 방법은 requirements.txt 의 LaMa 항목에 있다.
 CPU 에서 영역 하나에 수 초 ~ 20 초쯤 걸린다. ``--only`` 로 몇 영역만 먼저 볼 수 있다.
@@ -32,6 +42,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+LAYER_NAME_FORMAT = "layer_{region_id:03d}.png"
 NUM_PREVIEW_TILES = 6
 PREVIEW_BACKGROUND = 128
 PREVIEW_MARGIN_PX = 10
@@ -125,6 +136,29 @@ def build_preview(image, labels, layers: dict, band_area_px: dict[int, int]):
     return Image.fromarray(np.vstack(padded))
 
 
+def load_band_spec(args):
+    """명령줄 인자에서 띠 폭을 정한다. (build_fill_plans 에 넘길 값, 설명 문자열)."""
+    from paper_theater.config import CFG
+    from paper_theater.pixel.band import compute_band_width_px
+
+    if args.band_px is not None:
+        return args.band_px, f"{args.band_px:.1f}px"
+    if args.gap_mm is not None:
+        width_px = compute_band_width_px(args.gap_mm)
+        return width_px, f"{width_px:.1f}px (간격 {args.gap_mm:g}mm)"
+    if args.pair_gap_json is not None:
+        gaps_mm = json.loads(Path(args.pair_gap_json).read_text(encoding="utf-8"))
+        widths_px = {}
+        for key, gap_mm in gaps_mm.items():
+            front_id, back_id = (int(part) for part in key.split(">"))
+            widths_px[(front_id, back_id)] = compute_band_width_px(float(gap_mm))
+        return (
+            widths_px,
+            f"쌍별 간격 {len(widths_px)}쌍 ({Path(args.pair_gap_json).name})",
+        )
+    return CFG.max_exposure_band_px, f"{CFG.max_exposure_band_px:.1f}px (최대)"
+
+
 def main() -> int:
     """인자를 읽어 폴더마다 영역별 그림 층을 만들고 저장한다. 실패한 폴더가 있으면 1."""
     ap = argparse.ArgumentParser(
@@ -136,8 +170,20 @@ def main() -> int:
         default="tau_0.05",
         help="라벨맵이 있는 하위 폴더. '.' 이면 병합 전 라벨맵 (기본 tau_0.05)",
     )
-    ap.add_argument(
+    band_group = ap.add_mutually_exclusive_group()
+    band_group.add_argument(
         "--band-px", type=float, default=None, help="띠 폭 [px]. 기본은 최대 띠 폭"
+    )
+    band_group.add_argument(
+        "--gap-mm",
+        type=float,
+        default=None,
+        help="이 간격 [mm] 에서 드러나는 폭을 쓴다",
+    )
+    band_group.add_argument(
+        "--pair-gap-json",
+        default=None,
+        help='쌍별 간격 [mm] JSON, {"앞>뒤": 간격}. 폴더가 하나일 때만',
     )
     ap.add_argument(
         "--context-px",
@@ -154,6 +200,8 @@ def main() -> int:
     args = ap.parse_args()
     if args.relation and len(args.folders) != 1:
         ap.error("--relation 은 폴더를 하나만 줄 때 쓴다")
+    if args.pair_gap_json and len(args.folders) != 1:
+        ap.error("--pair-gap-json 은 폴더를 하나만 줄 때 쓴다")
 
     import numpy as np
     from PIL import Image
@@ -168,7 +216,7 @@ def main() -> int:
     )
     from paper_theater.pixel.segment import resize_long_side
 
-    band_px = CFG.max_exposure_band_px if args.band_px is None else args.band_px
+    band_px, band_label = load_band_spec(args)
     context_px = (
         CFG.max_exposure_band_px if args.context_px is None else args.context_px
     )
@@ -203,7 +251,12 @@ def main() -> int:
             num_failed += 1
             continue
 
-        plans = build_fill_plans(labels, pairs, band_px=band_px)
+        try:
+            plans = build_fill_plans(labels, pairs, band_px=band_px)
+        except ValueError as exc:
+            print(f"[건너뜀] {folder}: {exc}")
+            num_failed += 1
+            continue
         region_ids = [int(i) for i in np.unique(labels)]
         if args.only is not None:
             unknown = sorted(set(args.only) - set(region_ids))
@@ -217,7 +270,7 @@ def main() -> int:
         num_to_fill = sum(1 for i in region_ids if i in plans)
         print(
             f"{folder}: 영역 {len(region_ids)}개 중 채울 영역 {num_to_fill}개, "
-            f"띠 {band_px:.1f}px, 방향 출처: {pairs_source}"
+            f"띠 {band_label}, 방향 출처: {pairs_source}"
         )
         if inpainter is None and num_to_fill:
             inpainter = load_lama_inpainter()
@@ -236,11 +289,14 @@ def main() -> int:
                 image, labels, plan, inpainter=inpainter, context_px=context_px
             )
             seconds = time.time() - t0
-            Image.fromarray(layer).save(save_dir / f"layer_{region_id:03d}.png")
+            layer_name = LAYER_NAME_FORMAT.format(region_id=region_id)
+            Image.fromarray(layer).save(save_dir / layer_name)
             layers[region_id] = layer
             band_area_px[region_id] = int(plan.band_mask.sum())
             regions_meta[str(region_id)] = {
+                "layer": layer_name,
                 "front_ids": list(plan.front_ids),
+                "front_band_px": [round(w, 2) for w in plan.front_band_px],
                 "band_area_px": band_area_px[region_id],
                 "seconds": round(seconds, 2),
             }
@@ -254,11 +310,14 @@ def main() -> int:
             "photo": source_path.name,
             "labels": str(labels_path.relative_to(CFG.data_out_dir)),
             "contract": {
-                "layer": "layer_<id>.png, RGBA uint8, 라벨맵과 같은 H×W",
+                "layer": "layer_<id>.png, <id> 는 영역 id 를 세 자리로 0 채움 "
+                "(예: layer_007.png). RGBA uint8, 라벨맵과 같은 H×W",
+                "layer_name_format": LAYER_NAME_FORMAT,
                 "alpha": "영역 자체와 띠에서 255, 나머지 0",
                 "rgb": "영역 자체는 원본, 띠는 LaMa 가 채운 값",
             },
-            "band_px": band_px,
+            "band": band_label,
+            "band_px": band_px if isinstance(band_px, float) else None,
             "context_px": context_px,
             "direction_source": pairs_source,
             "model": CFG.models.lama_model_id,
