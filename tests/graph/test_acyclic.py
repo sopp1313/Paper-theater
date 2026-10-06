@@ -159,8 +159,12 @@ def test_assign_errors():
     g = graph(3, [(0, 1, 0.9, "adj"), (1, 2, 0.8, "adj")])
     with pytest.raises(ValueError):
         assign(g, 0)
-    with pytest.raises(ValueError):
-        assign(g, 2)  # 3 장 필요
+    # 3 장 필요해도 K=2 로 해가 나온다 (≤ 계약). 순서 뒤집힘은 없다
+    sheet = assign(g, 2)
+    assert set(sheet) == {0, 1, 2}
+    assert all(0 <= s < 2 for s in sheet.values())
+    for e in g.edges:
+        assert sheet[e.u] <= sheet[e.v]
     cyc = graph(3, CYCLE)
     with pytest.raises(ValueError):
         assign(cyc, 5)
