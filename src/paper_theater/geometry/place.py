@@ -17,7 +17,8 @@ log 목적은 간격이 0 으로 붕괴하지 않게 하는 장벽이기도 하�
 줘도 해는 양수 간격이다.
 
 g*_ab 는 원래 허용 노출 E 에서 이분 탐색으로 정한다 (``CFG.placement.
-allowed_exposure_mm2``, 3주차 TBD). 지금은 호출하는 쪽이 임의 상수를 넣는다 (J2-7).
+allowed_exposure_mm2``, 아직 TBD). 그 전까지는 3주차 실측 전역 상수
+``CFG.placement.gstar_mm`` (5 mm) 를 모든 쌍에 쓴다.
 
 불가능 판정 (J2-8)
 -----------------
@@ -29,6 +30,12 @@ allowed_exposure_mm2``, 3주차 TBD). 지금은 호출하는 쪽이 임의 상�
 - ``g*_ab ≤ 0``                   — g_min = 0 일 때 위 식이 놓치는 경우. 간격 0 을 강제한다
 
 위를 통과하면 양수 간격의 실현 가능해가 있으므로, 남은 실패는 수치 문제다.
+
+인터페이스 (C-2)
+----------------
+팀원이 부르는 입구는 ``place(assignment, graph, consts) -> {sheet: z_mm}`` 이다.
+지금은 **잠정 구현**이다 — g* 가 전역 상수라 쌍별 상한이 모두 같다. 쌍별 g*_ij 가
+와도 시그니처와 오류 조건은 유지한다.
 """
 
 from __future__ import annotations
@@ -38,11 +45,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from paper_theater.config import CFG
+from paper_theater.config import CFG, Config
+from paper_theater.graph.structures import RegionGraph
 
 __all__ = [
     "Placement",
     "PlacementInfeasible",
+    "place",
     "place_sheets",
     "sheet_pairs",
 ]
@@ -184,3 +193,47 @@ def place_sheets(
             )
     z = np.concatenate([[0.0], np.cumsum(gaps)])
     return Placement(z, gaps, float(prob.value), prob.status)
+
+
+def place(
+    assignment: Mapping[int, int],
+    graph: RegionGraph,
+    consts: Config | None = None,
+) -> dict[int, float]:
+    """시트별 z [mm]. 가림 관계가 있는 시트 쌍마다 간격 상한 g* 를 건다.
+
+    입력
+        assignment: region_id → 시트 번호. 0 이 맨 앞. ``assign`` 의 출력 그대로.
+        graph: 배정에 쓴 영역 그래프. 살아 있는 간선 u → v ("u 가 앞") 이
+            시트 쌍 제약이 된다. 삭제 간선과 방향 미정 쌍은 쓰지 않는다.
+        consts: ``output.T_mm``, ``output.g_min_mm``, ``placement.gstar_mm`` 을
+            읽는다. 생략하면 ``CFG``.
+
+    출력
+        시트 번호 → z [mm]. 키는 ``0..K-1`` 전부 (K = 가장 큰 시트 번호 + 1,
+        영역이 없는 시트도 포함). ``z[0] = 0``. 웹 ``place.json`` 의 ``sheetZ`` 와 같다.
+
+    보장
+        - 이웃 시트 간격 ≥ ``g_min_mm``, ``z[K-1] ≤ T_mm``.
+        - 간선 u → v 가 있는 시트 쌍 a < b 마다 ``z[b] − z[a] ≤ gstar_mm``.
+        - 입력은 바뀌지 않는다.
+
+    오류
+        PlacementInfeasible: 시트가 상자에 안 들어가거나 (``(K-1)·g_min > T_mm``),
+            가림 간선이 시트를 건너뛰어 ``(b−a)·g_min > gstar_mm`` 일 때.
+        ValueError: 배정이 비었거나, 시트 번호가 음수이거나, 그래프 정점이
+            배정에 없거나, 간선 u → v 가 ``sheet[u] > sheet[v]`` 일 때.
+    """
+    consts = CFG if consts is None else consts
+    if not assignment:
+        raise ValueError("assignment is empty")
+    if min(assignment.values()) < 0:
+        raise ValueError(f"sheet numbers must be >= 0, got {min(assignment.values())}")
+    missing = [v.region_id for v in graph.vertices if v.region_id not in assignment]
+    if missing:
+        raise ValueError(f"regions {missing} have no sheet")
+
+    pairs = sheet_pairs(assignment, graph.nx.edges, float(consts.placement.gstar_mm))
+    K = max(assignment.values()) + 1
+    p = place_sheets(K, pairs, g_min=consts.output.g_min_mm, T_mm=consts.output.T_mm)
+    return {k: float(z) for k, z in enumerate(p.z_mm)}

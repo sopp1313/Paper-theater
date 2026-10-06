@@ -6,11 +6,14 @@ import pytest
 
 pytest.importorskip("cvxpy")
 
+from paper_theater.config import CFG, Config, OutputSpec, PlacementSpec
 from paper_theater.geometry.place import (
     PlacementInfeasible,
+    place,
     place_sheets,
     sheet_pairs,
 )
+from paper_theater.graph.structures import Edge, RegionGraph, Undecided, Vertex
 from paper_theater.graph.synth import random_dag
 
 TOL = 1e-4
@@ -152,3 +155,98 @@ def test_zero_gmin_does_not_collapse():
 def test_bad_input_raises(K, pairs):
     with pytest.raises(ValueError):
         place_sheets(K, pairs, g_min=3.0, T_mm=50.0)
+
+
+# ---- C-2: place(assignment, graph, consts) -> {sheet: z_mm} ----
+
+
+def make_graph(n, edges=(), undecided=()):
+    g = RegionGraph(width=10, height=10)
+    for rid in range(n):
+        g.add_vertex(Vertex(rid, 0.5, 1, 0.5, 0.5, False))
+    for u, v, *deleted in edges:
+        g.add_edge(Edge(u, v, 1.0, "adj", 1, deleted=bool(deleted)))
+    for a, b in undecided:
+        g.add_undecided(Undecided(a, b, "adj", 1))
+    return g
+
+
+def consts(g_min=3.0, T_mm=50.0, gstar=5.0):
+    return Config(
+        output=OutputSpec(T_mm=T_mm, g_min_mm=g_min),
+        placement=PlacementSpec(gstar_mm=gstar),
+    )
+
+
+def test_place_default_gstar_is_5mm():
+    assert CFG.placement.gstar_mm == 5.0
+
+
+def test_place_returns_dict_keyed_by_every_sheet():
+    # 시트 2 에는 영역이 없지만 키는 0..K-1 전부 있어야 한다
+    z = place({0: 0, 1: 1, 2: 3}, make_graph(3), consts())
+    assert list(z) == [0, 1, 2, 3]
+    assert all(isinstance(v, float) for v in z.values())
+    assert z[0] == 0.0
+
+
+def test_place_without_edges_is_equal_spacing():
+    z = place({0: 0, 1: 1, 2: 2, 3: 3}, make_graph(4), consts())
+    assert list(z.values()) == pytest.approx([0.0, 50 / 3, 100 / 3, 50.0], abs=TOL)
+
+
+def test_place_occluding_pair_is_capped_by_gstar():
+    # 0→1 만 가림 관계. 0-1 간격은 g* = 5 로 묶이고 남은 45 를 1-2 가 가져간다
+    z = place({0: 0, 1: 1, 2: 2}, make_graph(3, [(0, 1)]), consts())
+    assert z[1] - z[0] == pytest.approx(5.0, abs=TOL)
+    assert z[2] == pytest.approx(50.0, abs=TOL)
+
+
+def test_place_ignores_deleted_and_undecided():
+    g = make_graph(3, [(0, 1, True)], undecided=[(1, 2)])
+    z = place({0: 0, 1: 1, 2: 2}, g, consts())
+    assert list(z.values()) == pytest.approx([0.0, 25.0, 50.0], abs=TOL)
+
+
+def test_place_single_sheet():
+    assert place({0: 0, 1: 0}, make_graph(2, [(0, 1)]), consts()) == {0: 0.0}
+
+
+def test_place_uses_cfg_when_consts_omitted():
+    z = place({0: 0, 1: 1}, make_graph(2, [(0, 1)]))
+    assert z[1] == pytest.approx(min(CFG.placement.gstar_mm, CFG.output.T_mm), abs=TOL)
+
+
+def test_place_edge_skipping_a_sheet_is_infeasible():
+    # 0 → 2 는 최소 2·g_min = 6 mm 인데 g* = 5 mm
+    with pytest.raises(PlacementInfeasible, match=r"sheets 0->2"):
+        place({0: 0, 1: 1, 2: 2}, make_graph(3, [(0, 2)]), consts())
+
+
+def test_place_too_many_sheets_is_infeasible():
+    # 3 mm × 17 = 51 > 50
+    assignment = {rid: rid for rid in range(18)}
+    with pytest.raises(PlacementInfeasible, match="do not fit"):
+        place(assignment, make_graph(18), consts())
+
+
+@pytest.mark.parametrize(
+    "assignment,match",
+    [
+        ({}, "empty"),
+        ({0: -1, 1: 0}, ">= 0"),
+        ({0: 0}, "no sheet"),
+        ({0: 1, 1: 0}, "violates order"),
+    ],
+)
+def test_place_bad_input_raises(assignment, match):
+    with pytest.raises(ValueError, match=match):
+        place(assignment, make_graph(2, [(0, 1)]), consts())
+
+
+def test_place_does_not_mutate_inputs():
+    assignment = {0: 0, 1: 1}
+    g = make_graph(2, [(0, 1)])
+    place(assignment, g, consts())
+    assert assignment == {0: 0, 1: 1}
+    assert list(g.nx.edges) == [(0, 1)]
