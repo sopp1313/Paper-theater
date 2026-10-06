@@ -230,6 +230,52 @@ def test_fill_plan_merges_fronts_of_same_back():
     assert np.array_equal(plan.band_mask, expected)
 
 
+def test_fill_plan_records_band_width_per_front():
+    """계획에는 앞 영역마다 쓴 띠 폭이 같은 순서로 남는다. 안 주면 최대 띠 폭이다."""
+    labels = _three_columns()
+    plan = build_fill_plans(labels, [(0, 1), (2, 1)], band_px=1)[1]
+    assert plan.front_band_px == (1.0, 1.0)
+    default = build_fill_plans(labels, [(0, 1)])[1]
+    assert default.front_band_px == (CFG.max_exposure_band_px,)
+
+
+def test_fill_plan_takes_band_width_per_pair():
+    """띠 폭을 (앞, 뒤) 쌍마다 따로 줄 수 있다. 쌍별 간격 상한 g* 를 넘길 때 쓴다."""
+    labels = _three_columns()
+    widths = {(0, 1): 0.0, (2, 1): 2.0}
+    plan = build_fill_plans(labels, [(0, 1), (2, 1)], band_px=widths)[1]
+    assert plan.front_ids == (0, 2)
+    assert plan.front_band_px == (0.0, 2.0)
+    expected = np.zeros((H, W), bool)
+    expected[:, 4:5] = True  # 왼쪽은 폭 0: 경계 화소만
+    expected[:, 11:14] = True  # 오른쪽은 폭 2: 거리 0, 1, 2
+    assert np.array_equal(plan.band_mask, expected)
+
+
+def test_fill_plan_rejects_missing_pair_width():
+    """쌍별로 준 띠 폭에 채울 쌍이 빠져 있으면 조용히 넘어가지 않고 멈춘다."""
+    with pytest.raises(ValueError, match="띠 폭이 band_px 에 없다"):
+        build_fill_plans(_three_columns(), [(0, 1), (2, 1)], band_px={(0, 1): 3.0})
+
+
+@pytest.mark.parametrize("band_px", [-1.0, float("nan"), float("inf"), {(0, 1): -2.0}])
+def test_fill_plan_rejects_bad_band_width(band_px):
+    """띠 폭은 0 이상의 유한한 값이어야 한다."""
+    with pytest.raises(ValueError, match="띠 폭"):
+        build_fill_plans(_two_regions(), [(0, 1)], band_px=band_px)
+
+
+def test_build_region_layers_passes_pair_band_width():
+    """쌍별 띠 폭이 층 생성까지 그대로 전달된다."""
+    image, labels = _gradient(), _three_columns()
+    layers = build_region_layers(
+        image, labels, [(0, 1)], inpainter=FakeInpainter(), band_px={(0, 1): 1.0}, context_px=2
+    )
+    band = np.zeros((H, W), bool)
+    band[:, 3:5] = True
+    assert np.array_equal(layers[1][..., 3] == 255, (labels == 1) | band)
+
+
 def test_fill_plan_skips_pairs_that_do_not_touch():
     """맞닿지 않은 쌍은 띠가 없어 계획에서 빠진다."""
     labels = _three_columns()
