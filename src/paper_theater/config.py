@@ -443,6 +443,18 @@ class OptimizationSpec:
     exact_solve_timeout_s: int = 600
     """장당 10분. G5 기준."""
 
+    exact_solve_threads: int = 1
+    """정확해 풀이의 CBC 스레드 수. 다중 스레드는 같은 입력에 다른 해를 낼 수 있어 1 로 고정한다."""
+
+    exact_solve_seed: int = 0
+    """정확해 풀이의 CBC 난수 시드 (graph/assign_ilp.py)."""
+
+    exact_solve_mip_gap: float = 1e-9
+    """CBC 상대 최적성 간격. 0 이 아닌 것은 w 가 부동소수라서다. 이 안이면 「증명됨」으로 본다."""
+
+    exact_solve_stage2_tol: float = 1e-6
+    """2단계 (동률 정리) 의 「cost ≤ C* + tol」 허용 오차 [px] 의 상한. 쓰는 값은 min(이 값, 양수 w 최솟값/2). 근거는 docs/constants.md."""
+
     min_sheet_width_mm: Any = Tbd(
         "min_sheet_width_mm",
         due="3주차 (손 절단 표본 1호)",
