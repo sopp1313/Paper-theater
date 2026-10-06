@@ -169,6 +169,26 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 | --- | --- | --- |
 | `edge_weight_eps` (ε) | 1e-3 | 간선 가중치 w = ε·\|Δd\| 계수 (비인접, confidence 없는 인접). 인접은 w = boundary_len × confidence. 2026-09-30 확정 |
 
+| `merge_loss_scale` (λ) | 1.0 | 순환 해소(`graph/acyclic.py`)에서 병합 비용 = λ·(내부 깊이 범위 × 내부 가림 경계 길이 px) 의 환산 계수. 삭제 비용 Σw(px)와 단위를 맞춘다. 깊이가 [0, 1] 정규화라 깊이 범위 1.0 = 경계 1 px 당 1 px 손실로 읽힌다. **경험적 근거 없는 관례값이며 결과를 보기 전에 고정했다.** 2026-10-06 확정 |
+
+`merge_loss` / `resolve_cycles` 의 `scale` 인자는 민감도 확인(참고값)용이고 **판정값은 항상 이 값(1.0)** 이다.
+병합 비용이 삭제 비용보다 작을 때만 병합하며 동률은 삭제다. 병합 손실의 경계 길이는 살아 있는 adj 간선만
+세고 nonadj(`boundary_len=None`)와 방향 미정 쌍은 넣지 않는다 (미정 쌍의 길이는 성분별 참고값으로만 기록).
+
+**내부 adj 경계 합이 0 인 성분(nonadj 간선만으로 이룬 순환)은 병합 후보에서 제외하고 삭제로 처리한다 (2026-10-06 확정).**
+병합 손실이 0 이 되어 항상 병합이 이기기 때문이다. 비인접 간선은 보수적 추정이라 먼저 끊는 것이 원래 설계다
+(`graph/from_relation.py` `edge_weight`). 삭제가 강제된 성분은 `ComponentResolution.forced_delete` 가 True 다.
+adj 와 nonadj 가 섞인 순환은 경계 합이 0 보다 크므로 보통 규칙(비용 비교)을 따른다.
+
+### 순환 해소의 간선 범위와 삭제 방식 (2026-10-06 확정)
+
+- **간선 범위.** `resolve_cycles` 의 기본 `scope` 는 `all` 이다. `scope="adj"` 는 adj 성분만 해소하고
+  nonadj 간선은 건드리지 않으며, 그래서 all 범위에 남은 순환(병합 그룹이 아닌 것)은
+  `CycleResolution.unresolved` 에 기록한다. 병합을 고른 성분은 의도한 순환이라 여기에 넣지 않는다.
+- **삭제 방식.** 성분이 비순환이 될 때까지 w 가 가장 낮은 간선부터 지운다 (동률은 (u, v) 오름차순).
+  다 지운 뒤 지운 간선을 w 내림차순으로 다시 넣어 보고, 순환을 닫지 않는 간선은 복원한다.
+  `assign_greedy` 의 「w 내림차순 삽입, 순환을 닫는 간선 버림」과는 **다른 알고리즘이라 결과가 다를 수 있다.**
+
 ## 순환 통계 CSV 열 (Y2-2 ~ Y2-6)
 
 정본은 `graph/cycle_stats.py` 의 `CSV_COLUMNS` · `EXTRA_COLUMNS` 와 각 값을 계산하는

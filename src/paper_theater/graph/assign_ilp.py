@@ -7,7 +7,8 @@
 --------
 최장 경로 레벨링이다. ``bounds.earliest_levels`` 의 가장 앞 수준을 그대로 시트
 번호로 쓴다. 0 이 맨 앞이고, u → v ("u 가 앞") 마다 ``sheet[u] < sheet[v]`` 를
-지킨다. 순환이 있는 그래프는 먼저 ``acyclic.resolve_cycles`` 로 풀어서 넘긴다.
+지킨다. 순환이 있는 그래프는 먼저 ``acyclic.resolve_cycles`` 로 해소한다. 병합을 고른 성분은
+순환이 남으므로 ``acyclic.contract_merge_groups(out, res.merge_groups)`` 로 축약한 그래프를 넘긴다.
 """
 
 from __future__ import annotations
