@@ -14,7 +14,7 @@
 
     layer_<id>.png       영역마다 RGBA. 영역 자체는 원본, 띠는 채운 값, 나머지는 투명
     inpaint.json         쓴 띠 폭, 둘레 폭, 영역별 앞 영역 · 띠 넓이 · 걸린 시간
-    inpaint_preview.png  띠가 넓은 영역 몇 개를 회색 바탕에 얹은 것
+    inpaint_preview.png  띠가 넓은 영역 몇 개. 왼쪽 원본, 오른쪽 층 (빨간 선이 채운 띠)
 
 LaMa 가 설치되어 있어야 한다. 방법은 requirements.txt 의 LaMa 항목에 있다.
 CPU 에서 영역 하나에 수 초 ~ 20 초쯤 걸린다. ``--only`` 로 몇 영역만 먼저 볼 수 있다.
@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 NUM_PREVIEW_TILES = 6
 PREVIEW_BACKGROUND = 128
+PREVIEW_MARGIN_PX = 10
 
 
 def load_occlusion_pairs(labels, out_dir: Path, relation_path: Path | None):
@@ -70,8 +71,12 @@ def load_occlusion_pairs(labels, out_dir: Path, relation_path: Path | None):
     return to_occlusion_pairs(edges), f"depth.npz 로 새로 정함 ({depth_path.name})"
 
 
-def build_preview(layers: dict, band_area_px: dict[int, int]):
-    """띠가 넓은 영역부터 몇 개를 회색 바탕에 얹어 가로로 붙인 그림. 없으면 None."""
+def build_preview(image, labels, layers: dict, band_area_px: dict[int, int]):
+    """띠가 넓은 영역부터 몇 개를 세로로 쌓은 그림. 채운 영역이 없으면 None.
+
+    영역마다 한 줄이고, 왼쪽이 원본, 오른쪽이 그 영역의 층이다. 층은 회색 바탕에
+    얹고, 채운 띠의 테두리를 빨간 선으로 그린다. 둘 다 층이 차지한 범위로 자른다.
+    """
     import numpy as np
     from PIL import Image, ImageDraw
 
@@ -81,21 +86,43 @@ def build_preview(layers: dict, band_area_px: dict[int, int]):
     region_ids = [i for i in region_ids if band_area_px[i] > 0]
     if not region_ids:
         return None
-    tiles = []
+    rows = []
     for region_id in region_ids:
-        layer = layers[region_id].astype(np.float32)
-        alpha = layer[..., 3:4] / 255.0
-        shown = (layer[..., :3] * alpha + PREVIEW_BACKGROUND * (1 - alpha)).astype(
+        layer = layers[region_id]
+        opaque = layer[..., 3] > 0
+        band = opaque & (labels != region_id)
+        row_idx = np.flatnonzero(opaque.any(axis=1))
+        col_idx = np.flatnonzero(opaque.any(axis=0))
+        box = (
+            slice(
+                max(int(row_idx[0]) - PREVIEW_MARGIN_PX, 0),
+                int(row_idx[-1]) + 1 + PREVIEW_MARGIN_PX,
+            ),
+            slice(
+                max(int(col_idx[0]) - PREVIEW_MARGIN_PX, 0),
+                int(col_idx[-1]) + 1 + PREVIEW_MARGIN_PX,
+            ),
+        )
+        shown = np.where(opaque[..., None], layer[..., :3], PREVIEW_BACKGROUND).astype(
             np.uint8
         )
-        tile = Image.fromarray(shown)
+        inner = band.copy()
+        inner[1:, :] &= band[:-1, :]
+        inner[:-1, :] &= band[1:, :]
+        inner[:, 1:] &= band[:, :-1]
+        inner[:, :-1] &= band[:, 1:]
+        shown[band & ~inner] = (255, 0, 0)
+        gap = np.full((shown[box].shape[0], 8, 3), 255, np.uint8)
+        tile = Image.fromarray(np.hstack([image[box], gap, shown[box]]))
         ImageDraw.Draw(tile).text((8, 8), f"region {region_id}", fill=(255, 0, 0))
-        tiles.append(np.asarray(tile))
-    gap = np.full((tiles[0].shape[0], 8, 3), 255, np.uint8)
-    row = [tiles[0]]
-    for tile in tiles[1:]:
-        row += [gap, tile]
-    return Image.fromarray(np.hstack(row))
+        rows.append(np.asarray(tile))
+    width = max(row.shape[1] for row in rows)
+    padded = []
+    for row in rows:
+        canvas = np.full((row.shape[0] + 8, width, 3), 255, np.uint8)
+        canvas[: row.shape[0], : row.shape[1]] = row
+        padded.append(canvas)
+    return Image.fromarray(np.vstack(padded))
 
 
 def main() -> int:
@@ -243,7 +270,7 @@ def main() -> int:
             json.dumps(meta, ensure_ascii=False, indent=2, allow_nan=False),
             encoding="utf-8",
         )
-        preview = build_preview(layers, band_area_px)
+        preview = build_preview(image, labels, layers, band_area_px)
         if preview is not None:
             preview.save(save_dir / "inpaint_preview.png")
         print(
