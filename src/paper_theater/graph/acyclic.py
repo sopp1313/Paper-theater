@@ -1,22 +1,304 @@
-"""순환 해소 인터페이스 스텁 .
-지금은 **더미**다. 실물 순환 해소가 오기 전에 팀원이 호출할 수 있게 시그니처만
-고정해 둔 것이고, 실물이 와도 ``resolve_cycles(graph) -> RegionGraph`` 시그니처와
-"입력은 고치지 않고 DAG 를 새로 돌려준다" 는 보장은 유지한다.
+"""순환 해소 — 간선 삭제 · 병합 중 싼 쪽을 고르는 그리디 근사 (Y4-2, Y4-3, Y4-4).
 
-더미 동작
+담당: 이예은 · 작업 항목: Y4-2 (merge_loss), Y4-3 (resolve_cycles), Y4-4 (merge_all_sccs)
+
+순환 성분(SCC)마다 두 가지 처리의 비용을 재서 낮은 쪽을 고른다 (제안서 3.1).
+
+- 삭제: w 가 낮은 간선부터 지워 성분을 비순환으로 만든다. 비용은 지운 간선의 w 합 [px].
+  다 지운 뒤 다시 넣어도 순환이 생기지 않는 간선은 복원한다.
+- 병합: 간선을 지우지 않고 성분을 남겨 둔다. 남은 SCC 가 곧 병합 그룹이다.
+  비용은 ``λ · 병합 손실`` 이고 병합 손실 = 성분의 내부 깊이 범위 × 내부 가림 경계 길이
+  (깊이 × px). λ 는 ``CFG.optimization.merge_loss_scale`` (1.0) 로 두 단위를 맞춘다.
+
+병합 비용이 삭제 비용보다 **작을 때만** 병합한다 (동률은 삭제 — 정점을 보존한다).
+
+내부 adj 경계 길이 합이 0 인 성분 (nonadj 간선만으로 이룬 순환) 은 병합 후보에서 **제외하고
+삭제로 처리한다** (2026-10-06 확정). 병합 손실이 0 이라 항상 병합이 이기게 되는데, 비인접
+간선은 보수적 추정이라 먼저 끊는 것이 원래 설계이기 때문이다 (``from_relation.edge_weight``,
+ε·|Δd|). 이렇게 삭제가 강제된 성분은 :attr:`ComponentResolution.forced_delete` 가 True 다.
+adj 와 nonadj 가 섞여 경계 합이 0 보다 크면 보통 규칙대로 비용을 비교한다.
+
+간선 범위
 --------
-살아 있는 간선 전부(adj + nonadj)로 잡은 순환 성분(``cycles.cyclic_components``)을
-정점 하나로 병합한다. 간선을 지우는 대신 정점을 합치므로 결과는 항상 DAG 다.
+``scope`` 는 순환을 찾고 지우는 범위다. 기본은 ``"all"`` 이다. ``"adj"`` 는 인접 간선만
+보고 해소하며 nonadj 간선은 건드리지 않는다 — 그래서 all 범위에는 순환이 남을 수 있고,
+그것은 병합을 고른 성분(의도한 순환)과 달리 :attr:`CycleResolution.unresolved` 에 담긴다.
+
+병합 그룹이 있으면 반환 그래프의 살아 있는 간선은 DAG 가 아니다. 순서 제약을 DAG 로
+받는 쪽 (``assign_ilp.assign`` 등) 에는 :func:`contract_merge_groups` 로 그룹을 정점
+하나로 축약해서 넘긴다.
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
+from typing import Literal
 
-from paper_theater.graph.cycles import cyclic_components
+import networkx as nx
+
+from paper_theater.config import CFG
+from paper_theater.graph.bounds import condensed_levels
+from paper_theater.graph.cycles import EdgeScope, cyclic_components, scope_graph
 from paper_theater.graph.structures import Edge, RegionGraph, Vertex
 
-__all__ = ["resolve_cycles"]
+__all__ = [
+    "ComponentResolution",
+    "CycleResolution",
+    "contract_merge_groups",
+    "merge_all_sccs",
+    "merge_loss",
+    "resolve_cycles",
+]
+
+
+# ---------------------------------------------------------------------------
+# 병합 손실 (Y4-2)
+# ---------------------------------------------------------------------------
+
+
+def _check_members(g: RegionGraph, component: Iterable[int]) -> list[int]:
+    members = sorted(set(component))
+    if not members:
+        raise ValueError("component must not be empty")
+    for rid in members:
+        if rid not in g.nx:
+            raise ValueError(f"unknown vertex {rid}")
+    return members
+
+
+def _depth_range(g: RegionGraph, members: Sequence[int]) -> float:
+    """성분 정점들의 max(depth_max) − min(depth_min). 두 값은 p10 / p90 이다."""
+    vs = [g.nx.nodes[rid]["vertex"] for rid in members]
+    return max(v.depth_max for v in vs) - min(v.depth_min for v in vs)
+
+
+def _internal_boundary_len(g: RegionGraph, members: Sequence[int]) -> int:
+    """양 끝이 모두 성분 안인 살아 있는 adj 간선의 boundary_len 합.
+
+    nonadj 는 boundary_len 이 None 이라 빠진다. 방향 미정 쌍과 삭제된 간선은 g.nx 에
+    없으므로 저절로 빠진다 (가림이 확정되지 않았거나 이미 버린 관계다).
+    """
+    inside = set(members)
+    return sum(
+        d["edge"].boundary_len
+        for u, v, d in g.nx.edges(data=True)
+        if u in inside and v in inside and d["edge"].type == "adj"
+    )
+
+
+def _undecided_boundary_len(g: RegionGraph, members: Sequence[int]) -> int:
+    inside = set(members)
+    return sum(
+        p.boundary_len or 0 for p in g.undecided if p.a in inside and p.b in inside
+    )
+
+
+def merge_loss(
+    g: RegionGraph, component: Iterable[int], *, scale: float | None = None
+) -> float:
+    """성분을 한 시트로 병합할 때의 손실 ``scale · 깊이 범위 × 내부 가림 경계 길이``.
+
+    - 깊이 범위: 성분 정점들의 ``max(depth_max) − min(depth_min)``. 두 값은 p10 / p90 이다.
+    - 경계 길이: 양 끝이 모두 성분 안인 살아 있는 adj 간선의 ``boundary_len`` 합 [px].
+      nonadj (boundary_len=None) 와 방향 미정 쌍은 넣지 않는다.
+    - ``scale`` (λ): 기본은 ``CFG.optimization.merge_loss_scale``. 인자로 바꾸는 것은
+      민감도 확인 (참고값) 용이고 판정값은 항상 config 값이다. ``scale=1`` 이면 정의 그대로
+      깊이 × px 다.
+    """
+    lam = CFG.optimization.merge_loss_scale if scale is None else scale
+    members = _check_members(g, component)
+    return lam * _depth_range(g, members) * _internal_boundary_len(g, members)
+
+
+# ---------------------------------------------------------------------------
+# 순환 해소 (Y4-3)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ComponentResolution:
+    """순환 성분 하나에서 무엇을 골랐고 비용이 얼마였는지."""
+
+    members: tuple[int, ...]
+    """성분의 region_id (오름차순)."""
+    choice: Literal["delete", "merge"]
+    deleted: tuple[tuple[int, int], ...]
+    """삭제를 고르면 지운 간선 (u, v) (복원 후 최종, (u, v) 순). 병합이면 빈 튜플."""
+    delete_cost: float
+    """삭제를 골랐을 때의 비용 — 지운 간선의 w 합 [px]. 고르지 않았어도 계산해 둔다."""
+    merge_cost: float
+    """병합을 골랐을 때의 비용 — ``λ · depth_range × boundary_len``."""
+    depth_range: float
+    boundary_len: int
+    """병합 손실의 두 인자. 방향 미정 쌍은 넣지 않았다."""
+    undecided_boundary_len: int
+    """참고값 — 성분 안 방향 미정 쌍의 boundary_len 합. 비용에는 넣지 않았다."""
+    forced_delete: bool = False
+    """내부 adj 경계 합이 0 이라 병합 후보에서 빠지고 삭제가 강제됐는지."""
+
+    @property
+    def cost(self) -> float:
+        """고른 쪽의 비용."""
+        return self.merge_cost if self.choice == "merge" else self.delete_cost
+
+
+@dataclass(frozen=True)
+class CycleResolution:
+    """:func:`resolve_cycles` 의 기록. 성분 순서는 ``cycles.cyclic_components`` 와 같다."""
+
+    scope: EdgeScope
+    scale: float
+    """병합 손실에 쓴 λ."""
+    components: tuple[ComponentResolution, ...]
+    merge_groups: tuple[tuple[int, ...], ...]
+    """병합을 고른 성분. 반환 그래프에 SCC 로 그대로 남아 있다 (의도한 순환)."""
+    deleted: tuple[tuple[int, int], ...]
+    """삭제한 간선 전부 (u, v) 순."""
+    total_cost: float
+    """고른 쪽의 비용 합."""
+    unresolved: tuple[tuple[int, ...], ...]
+    """범위 밖이라 처리하지 않은 순환 성분 — 반환 그래프의 all 범위 SCC 중 병합 그룹이
+    아닌 것. ``scope="all"`` 이면 항상 비어 있다."""
+
+    @property
+    def has_unresolved(self) -> bool:
+        return bool(self.unresolved)
+
+
+def _delete_min_w(
+    sub: nx.DiGraph, w: dict[tuple[int, int], float]
+) -> list[tuple[int, int]]:
+    """sub 를 비순환으로 만들 때까지 w 가 가장 낮은 간선부터 지운다 (동률은 (u, v) 오름차순).
+
+    sub 는 제자리에서 바뀐다. 지운 간선을 지운 순서대로 돌려준다.
+    """
+    removed = []
+    while True:
+        cyc = [(w[e], e) for c in cyclic_components(sub) for e in sub.subgraph(c).edges]
+        if not cyc:
+            return removed
+        _, (u, v) = min(cyc)
+        sub.remove_edge(u, v)
+        removed.append((u, v))
+
+
+def _restore_harmless(
+    sub: nx.DiGraph, removed: list[tuple[int, int]], w: dict[tuple[int, int], float]
+) -> list[tuple[int, int]]:
+    """다시 넣어도 순환이 생기지 않는 간선을 복원한다 (w 내림차순, 동률은 (u, v) 오름차순).
+
+    sub 는 제자리에서 바뀐다. 끝까지 지운 채로 남은 간선을 (u, v) 순으로 돌려준다.
+    """
+    kept_deleted = []
+    for u, v in sorted(removed, key=lambda e: (-w[e], e)):
+        if nx.has_path(sub, v, u):
+            kept_deleted.append((u, v))
+        else:
+            sub.add_edge(u, v)
+    return sorted(kept_deleted)
+
+
+def _resolve_component(
+    g: RegionGraph, sub: nx.DiGraph, members: list[int], lam: float
+) -> ComponentResolution:
+    inside = sub.subgraph(members)
+    w = {(u, v): g.nx.edges[u, v]["edge"].w for u, v in inside.edges}
+    work = nx.DiGraph(inside)  # 사본 — sub 는 건드리지 않는다
+    removed = _delete_min_w(work, w)
+    deleted = _restore_harmless(work, removed, w)
+
+    delete_cost = sum((w[e] for e in deleted), 0.0)
+    depth_range = _depth_range(g, members)
+    boundary = _internal_boundary_len(g, members)
+    merge_cost = lam * depth_range * boundary
+    forced = boundary == 0
+    choice: Literal["delete", "merge"] = (
+        "merge" if not forced and merge_cost < delete_cost else "delete"
+    )
+    return ComponentResolution(
+        members=tuple(members),
+        choice=choice,
+        deleted=tuple(deleted) if choice == "delete" else (),
+        delete_cost=delete_cost,
+        merge_cost=merge_cost,
+        depth_range=depth_range,
+        boundary_len=boundary,
+        undecided_boundary_len=_undecided_boundary_len(g, members),
+        forced_delete=forced,
+    )
+
+
+def resolve_cycles(
+    g: RegionGraph, scope: EdgeScope = "all", *, scale: float | None = None
+) -> tuple[RegionGraph, CycleResolution]:
+    """순환 성분마다 「간선 삭제」와 「병합」 중 비용이 낮은 쪽을 고른다.
+
+    입력
+        g: 순환이 있어도 되는 영역 그래프. 고치지 않는다.
+        scope: 순환을 찾고 지울 간선 범위. ``"adj"`` 면 nonadj 는 건드리지 않는다.
+        scale: λ. 기본은 ``CFG.optimization.merge_loss_scale`` (민감도 확인용 인자).
+
+    출력
+        ``(새 RegionGraph, CycleResolution)``. 새 그래프는 width / height / image_id 와
+        정점 · 방향 미정 쌍이 입력과 같고, 삭제를 고른 성분의 지운 간선은
+        ``replace(e, deleted=True)`` 로 기록한다. 병합을 고른 성분은 간선을 그대로 둔다 —
+        축약하지 않는다 (축약은 :func:`contract_merge_groups`).
+
+    보장
+        - DAG 를 넣으면 간선이 하나도 지워지지 않는다.
+        - 삭제를 고른 성분은 scope 범위에서 비순환이 된다.
+        - 같은 입력이면 같은 결과다 (동률은 (u, v) 오름차순).
+        - 입력 그래프는 바뀌지 않는다.
+    """
+    lam = CFG.optimization.merge_loss_scale if scale is None else scale
+    sub = scope_graph(g, scope)
+    comps = tuple(_resolve_component(g, sub, c, lam) for c in cyclic_components(sub))
+
+    deleted = sorted(e for c in comps for e in c.deleted)
+    dead = set(deleted)
+    out = RegionGraph(g.width, g.height, g.image_id)
+    for v in g.vertices:
+        out.add_vertex(v)
+    for e in g.edges:
+        out.add_edge(replace(e, deleted=True) if (e.u, e.v) in dead else e)
+    for p in g.undecided:
+        out.add_undecided(p)
+
+    merge_groups = tuple(c.members for c in comps if c.choice == "merge")
+    unresolved = tuple(
+        tuple(c)
+        for c in cyclic_components(scope_graph(out, "all"))
+        if tuple(c) not in merge_groups
+    )
+    return out, CycleResolution(
+        scope=scope,
+        scale=lam,
+        components=comps,
+        merge_groups=merge_groups,
+        deleted=tuple(deleted),
+        total_cost=sum((c.cost for c in comps), 0.0),
+        unresolved=unresolved,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 비교군 — SCC 전부 병합 (Y4-4)
+# ---------------------------------------------------------------------------
+
+
+def merge_all_sccs(g: RegionGraph, scope: EdgeScope = "all") -> dict[int, int]:
+    """비교군 「SCC 전부 병합」 — region_id → 시트 수준 (0 이 맨 앞).
+
+    ``bounds.condensed_levels`` 를 scope 범위의 살아 있는 간선 위에서 부르는 얇은 래퍼다.
+    ablation 비교군이라 이후 동작이 바뀌면 안 된다 (tests/graph/test_acyclic.py 의 스냅샷).
+    """
+    return condensed_levels(scope_graph(g, scope))
+
+
+# ---------------------------------------------------------------------------
+# 병합 그룹 축약 — 순서 제약을 DAG 로 받는 쪽 (assign_ilp 등) 에 넘기기 전
+# ---------------------------------------------------------------------------
 
 
 def _merge_vertices(vs: list[Vertex], rid: int) -> Vertex:
@@ -57,61 +339,64 @@ def _merge_edges(es: list[Edge], u: int, v: int) -> Edge:
     return Edge(u, v, w, "adj", boundary_len, confidence=confidence)
 
 
-def resolve_cycles(graph: RegionGraph) -> RegionGraph:
-    """순환을 없앤 새 영역 그래프. 지금은 더미 — 순환 성분을 정점 하나로 병합한다.
+def contract_merge_groups(
+    g: RegionGraph, groups: Iterable[Iterable[int]]
+) -> RegionGraph:
+    """병합 그룹마다 정점 하나로 축약한 새 영역 그래프.
 
-    입력
-        graph: 순환이 있어도 되는 영역 그래프. 고치지 않는다.
+    ``groups`` 는 보통 ``CycleResolution.merge_groups`` 다. 그룹이 살아 있는 간선의 순환을
+    전부 덮으면 결과는 DAG 다 (``scope="adj"`` 에서 ``unresolved`` 가 있으면 덮지 못한다).
 
-    출력
-        새 RegionGraph (width / height / image_id 는 입력과 같다).
+    - 정점: 그룹마다 하나로 병합한다. region_id 는 그룹의 최솟값, area 는 합,
+      depth_min / depth_max 는 최소 / 최대, depth_repr 은 면적 가중 평균,
+      touches_frame 은 하나라도 True 면 True, split_from 은 None. 그룹에 들지 않은
+      정점은 그대로 옮긴다.
+    - 살아 있는 간선: 끝점을 병합 후 id 로 옮기고, 같은 (u, v) 가 된 간선들은 하나로
+      합친다. w 는 합, adj 가 하나라도 있으면 type="adj" 이고 boundary_len 은 adj 간선의
+      합, confidence 는 confidence 가 있는 adj 간선의 boundary_len 가중 평균 (없으면
+      None). 하나뿐이면 id 만 바꾼다. 그룹 내부 간선은 없앤다.
+    - 삭제된 간선 · 방향 미정 쌍: 병합 후 id 로 옮긴다. 그룹 내부가 된 것과 RegionGraph
+      제약 (같은 쌍에 살아 있는 간선, 삭제 간선과 미정 쌍의 공존, 중복) 에 걸리는 것은
+      버린다. 삭제 간선을 미정 쌍보다 먼저 넣는다.
 
-        - 정점: 순환 성분마다 하나로 병합한다. region_id 는 성분의 최솟값, area 는
-          합, depth_min / depth_max 는 최소 / 최대, depth_repr 은 면적 가중 평균,
-          touches_frame 은 하나라도 True 면 True, split_from 은 None.
-          성분에 들지 않은 정점은 그대로 옮긴다.
-        - 살아 있는 간선: 끝점을 병합 후 id 로 옮기고, 같은 (u, v) 가 된 간선들은
-          하나로 합친다. w 는 합, adj 가 하나라도 있으면 type="adj" 이고
-          boundary_len 은 adj 간선의 합, confidence 는 confidence 가 있는 adj 간선의
-          boundary_len 가중 평균 (없으면 None). 하나뿐이면 id 만 바꾼다.
-          성분 내부 간선은 없앤다.
-        - 삭제된 간선 · 방향 미정 쌍: 병합 후 id 로 옮긴다. 성분 내부가 된 것과
-          RegionGraph 제약 (같은 쌍에 살아 있는 간선, 삭제 간선과 미정 쌍의 공존,
-          중복) 에 걸리는 것은 버린다. 삭제 간선을 미정 쌍보다 먼저 넣는다.
-
-    보장
-        - 결과의 ``nx`` 는 DAG 다.
-        - 순환이 없는 입력이면 정점 · 간선 · 미정 쌍이 입력과 같은 값이다.
-        - 입력 그래프는 바뀌지 않는다.
-
-    오류
-        없음. 입력이 RegionGraph 의 불변식을 지키면 항상 성공한다.
+    입력 그래프는 바뀌지 않는다. 그룹이 서로 겹치거나 모르는 정점이 있으면 ValueError,
+    그룹이 순환을 덮지 못해 한 쌍에 양방향 간선이 생겨도 ValueError 다.
     """
-    comps = cyclic_components(graph.nx)
-    to_new = {rid: rid for rid in graph.nx.nodes}
-    for c in comps:
-        for rid in c:
-            to_new[rid] = c[0]  # 성분 내부는 오름차순이라 c[0] 이 최솟값
+    to_new = {rid: rid for rid in g.nx.nodes}
+    seen: set[int] = set()
+    for group in groups:
+        members = _check_members(g, group)
+        if seen.intersection(members):
+            raise ValueError(
+                f"merge groups overlap: {sorted(seen.intersection(members))}"
+            )
+        seen.update(members)
+        for rid in members:
+            to_new[rid] = members[0]  # members 는 오름차순이라 [0] 이 최솟값
 
-    out = RegionGraph(graph.width, graph.height, graph.image_id)
+    out = RegionGraph(g.width, g.height, g.image_id)
 
-    members: dict[int, list[Vertex]] = {}
-    for v in graph.vertices:
-        members.setdefault(to_new[v.region_id], []).append(v)
-    for rid, vs in members.items():
+    by_new: dict[int, list[Vertex]] = {}
+    for v in g.vertices:
+        by_new.setdefault(to_new[v.region_id], []).append(v)
+    for rid, vs in by_new.items():
         out.add_vertex(vs[0] if len(vs) == 1 else _merge_vertices(vs, rid))
 
     live: dict[tuple[int, int], list[Edge]] = {}
     deleted: list[Edge] = []
-    for e in graph.edges:
+    for e in g.edges:
         if e.deleted:
             deleted.append(e)
             continue
         u, v = to_new[e.u], to_new[e.v]
         if u != v:
             live.setdefault((u, v), []).append(e)
-    # 성분을 축약한 그래프는 DAG 라 (u, v) 와 (v, u) 가 함께 생기지 않는다
     for (u, v), es in sorted(live.items()):
+        if (v, u) in live:
+            raise ValueError(
+                f"edges in both directions between {u} and {v} after contraction: "
+                "merge groups do not cover every cycle"
+            )
         out.add_edge(_merge_edges(es, u, v))
 
     def has_live(a: int, b: int) -> bool:
@@ -126,7 +411,7 @@ def resolve_cycles(graph: RegionGraph) -> RegionGraph:
         kept_deleted.add((u, v))
 
     kept_undecided: set[tuple[int, int]] = set()
-    for p in graph.undecided:
+    for p in g.undecided:
         a, b = sorted((to_new[p.a], to_new[p.b]))
         if (
             a == b
