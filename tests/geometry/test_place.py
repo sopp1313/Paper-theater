@@ -178,8 +178,8 @@ def consts(g_min=3.0, T_mm=50.0, gstar=5.0):
     )
 
 
-def test_place_default_gstar_is_5mm():
-    assert CFG.placement.gstar_mm == 5.0
+def test_place_default_gstar_is_7mm():
+    assert CFG.placement.gstar_mm == 7.0
 
 
 def test_place_returns_dict_keyed_by_every_sheet():
@@ -221,6 +221,14 @@ def test_place_edge_skipping_a_sheet_is_infeasible():
     # 0 → 2 는 최소 2·g_min = 6 mm 인데 g* = 5 mm
     with pytest.raises(PlacementInfeasible, match=r"sheets 0->2"):
         place({0: 0, 1: 1, 2: 2}, make_graph(3, [(0, 2)]), consts())
+
+
+def test_place_gstar_7mm_allows_one_skip_but_not_two():
+    # g* = 7: 0 → 2 는 2·g_min = 6 mm 라 되고, 0 → 3 은 9 mm 라 안 된다
+    z = place({0: 0, 1: 1, 2: 2}, make_graph(3, [(0, 2)]), consts(gstar=7.0))
+    assert z[2] - z[0] <= 7.0 + TOL
+    with pytest.raises(PlacementInfeasible, match=r"sheets 0->3"):
+        place({0: 0, 1: 1, 2: 2, 3: 3}, make_graph(4, [(0, 3)]), consts(gstar=7.0))
 
 
 def test_place_too_many_sheets_is_infeasible():

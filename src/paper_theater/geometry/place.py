@@ -17,8 +17,8 @@ log 목적은 간격이 0 으로 붕괴하지 않게 하는 장벽이기도 하�
 줘도 해는 양수 간격이다.
 
 g*_ab 는 원래 허용 노출 E 에서 이분 탐색으로 정한다 (``CFG.placement.
-allowed_exposure_mm2``, 아직 TBD). 그 전까지는 3주차 실측 전역 상수
-``CFG.placement.gstar_mm`` (5 mm) 를 모든 쌍에 쓴다.
+allowed_exposure_mm2``, 아직 TBD). 그 전까지는 4주차 실측 전역 상수
+``CFG.placement.gstar_mm`` (7 mm) 를 모든 쌍에 쓴다.
 
 불가능 판정 (J2-8)
 -----------------

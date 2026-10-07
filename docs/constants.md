@@ -188,10 +188,10 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 
 | 상수 | 값 | 비고 |
 | --- | --- | --- |
-| `placement.gstar_mm` | 5 mm | 3주차 손 절단 표본 1호 실측 (정아람). **전역 상수**다. 원래 설계인 허용 노출 E 기반 쌍별 g*_ij 이분 탐색(J4-1)이 오면 대체한다. E(`allowed_exposure_mm2`)는 여전히 미정 |
+| `placement.gstar_mm` | 7 mm | 4주차 손 절단 표본 2호 실측 (정아람). 3주차 1호 실측값 5 mm 를 대체했다. **전역 상수**다. 원래 설계인 허용 노출 E 기반 쌍별 g*_ij 이분 탐색(J4-1)이 오면 대체한다. E(`allowed_exposure_mm2`)는 여전히 미정 |
 
-`g_min` = 3 mm 이므로 시트를 하나 이상 건너뛰는 가림 간선은 `(b−a)·g_min ≥ 6 mm > g*` 가 되어
-배치가 불가능하다 (`PlacementInfeasible`). 배정 쪽 제약으로 넣을지는 예은과 협의 중이다.
+`g_min` = 3 mm 이므로 시트를 하나 건너뛰는 가림 간선(`2·g_min = 6 mm ≤ g*`)까지는 배치되고,
+둘 이상 건너뛰면 `(b−a)·g_min ≥ 9 mm > g*` 가 되어 배치가 불가능하다 (`PlacementInfeasible`). 배정 쪽 제약으로 넣을지는 예은과 협의 중이다.
 
 ## 관계 신뢰도 가중치 (제안서 2.3)
 
