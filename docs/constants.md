@@ -182,6 +182,17 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 | `placement.fill_confidence_tau_c_mm` | 1.44 mm | 2026-10-04 확정 (정아람). mm 로 저장하고 쓸 때 `CFG.fill_confidence_tau_c_px` 로 바꾼다 |
 | `pixel.fill_texture_ref_percentile` | 99 | **임시**. `H` 의 정규화 기준. 제안서에 `H` 정의가 없어 영역 안쪽 평균 기울기 크기 ÷ 사진 전체 기울기 크기의 이 백분위수로 잡았다 |
 
+## 시트 간격 상한 g* (3.3)
+
+`z_b − z_a ≤ g*` — 가림 관계가 있는 두 시트 a < b 사이 간격의 상한 (`geometry/place.py`).
+
+| 상수 | 값 | 비고 |
+| --- | --- | --- |
+| `placement.gstar_mm` | 7 mm | 4주차 손 절단 표본 2호 실측 (정아람). 3주차 1호 실측값 5 mm 를 대체했다. **전역 상수**다. 원래 설계인 허용 노출 E 기반 쌍별 g*_ij 이분 탐색(J4-1)이 오면 대체한다. E(`allowed_exposure_mm2`)는 여전히 미정 |
+
+`g_min` = 3 mm 이므로 시트를 하나 건너뛰는 가림 간선(`2·g_min = 6 mm ≤ g*`)까지는 배치되고,
+둘 이상 건너뛰면 `(b−a)·g_min ≥ 9 mm > g*` 가 되어 배치가 불가능하다 (`PlacementInfeasible`). 배정 쪽 제약으로 넣을지는 예은과 협의 중이다.
+
 ## 관계 신뢰도 가중치 (제안서 2.3)
 
 2주차에는 두 특징만 쓴다. 나머지 둘은 4주차 항목이므로 **가중치 0으로 두고
