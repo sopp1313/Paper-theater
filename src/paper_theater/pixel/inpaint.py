@@ -42,6 +42,9 @@ LaMa 는 ``simple-lama-inpainting`` 을 쓴다. 설치 방법은 requirements.tx
 
 경계가 가림 경계인지는 보지 않는다. 시그니처가 라벨맵만 받기 때문이고, 가리는
 쪽이 아닌 화소의 값은 쓰이지 않는다 (채울 일이 없다).
+
+깊이 배치(J3-13)에는 화소 맵 대신 쌍별 요약 ``summarize_pair_confidence`` 를 넘긴다.
+``"a-b"`` (a 가 앞) 마다 a 안쪽에서 b 와의 경계가 가장 가까운 화소의 평균이다.
 상수는 paper_theater.config 에서 가져온다. 코드에 숫자를 직접 쓰지 않는다.
 """
 
@@ -66,6 +69,7 @@ __all__ = [
     "load_lama_inpainter",
     "resolve_tau_c_px",
     "run_inpainter",
+    "summarize_pair_confidence",
 ]
 
 Inpainter = Callable[[np.ndarray, np.ndarray], np.ndarray]
@@ -211,6 +215,60 @@ def fill_confidence(
     c[dist_px > band_px] = np.nan
     return c.astype(np.float32)
 
+
+
+def summarize_pair_confidence(
+    c_map: np.ndarray, labelmap: np.ndarray, *, band_px: float | None = None
+) -> dict[str, float]:
+    """영역 쌍별 평균 채움 신뢰도 ``{"a-b": 평균}``.
+
+    a 가 b 를 가릴 때 a 안쪽에 b 의 그림을 채운다. 그 자리의 신뢰도를 쌍마다
+    하나로 줄인 값이다. 깊이 배치의 최악 노출 결함 면적(J3-13)이 화소 맵을
+    매번 집계하지 않고 쓰게 하려는 것이다.
+
+    입력
+        c_map: ``fill_confidence`` 의 출력 (float32 H×W, 띠 밖 NaN). 고치지 않는다.
+        labelmap: 그 맵을 만든 라벨맵. 고치지 않는다.
+        band_px: 경계에서 이 거리 [px] 안의 화소만 센다. 안 주면 g* 에서 드러나는
+            띠 폭 ``band.compute_band_width_px(CFG.placement.gstar_mm)`` 이다.
+
+    출력
+        키 ``"a-b"`` (a 가 앞, b 가 뒤). 값은 a 안쪽에서 **가장 가까운 경계가 b 와의
+        경계인** 화소 중 ``band_px`` 이내이고 NaN 이 아닌 것들의 평균, [0, 1].
+        세는 화소가 하나도 없는 쌍은 넣지 않는다. 방향은 정하지 않으므로 맞닿은
+        쌍은 보통 ``"a-b"`` 와 ``"b-a"`` 가 둘 다 있다. 키는 (a, b) 오름차순이다.
+
+    오류
+        ValueError: 두 배열의 모양이 다를 때, ``labelmap`` 이 2 차원 정수 배열이
+            아닐 때, ``band_px`` 가 음수이거나 유한하지 않을 때.
+    """
+    from paper_theater.pixel.band import compute_band_width_px
+
+    c_map = np.asarray(c_map)
+    label_map = np.asarray(labelmap)
+    if label_map.ndim != 2 or not np.issubdtype(label_map.dtype, np.integer):
+        raise ValueError(f"라벨맵은 2 차원 정수 배열이어야 한다: {label_map.shape} {label_map.dtype}")
+    if c_map.shape != label_map.shape:
+        raise ValueError(f"c_map {c_map.shape} 과 라벨맵 {label_map.shape} 모양이 다르다")
+    if band_px is None:
+        band_px = compute_band_width_px(CFG.placement.gstar_mm)
+    band_px = float(band_px)
+    if not np.isfinite(band_px) or band_px < 0:
+        raise ValueError(f"띠 폭은 0 이상의 유한한 값이어야 한다: {band_px}")
+
+    dist_px, across = compute_boundary_distance(label_map)
+    used = (dist_px <= band_px) & np.isfinite(c_map) & (across >= 0)
+    if not used.any():
+        return {}
+    pairs = np.stack([label_map[used].astype(np.int64), across[used]], axis=1)
+    keys, inverse = np.unique(pairs, axis=0, return_inverse=True)
+    inverse = inverse.reshape(-1)
+    sums = np.bincount(inverse, weights=c_map[used].astype(np.float64), minlength=len(keys))
+    counts = np.bincount(inverse, minlength=len(keys))
+    return {
+        f"{int(a)}-{int(b)}": float(total / count)
+        for (a, b), total, count in zip(keys, sums, counts, strict=True)
+    }
 
 @dataclass(frozen=True)
 class FillPlan:
