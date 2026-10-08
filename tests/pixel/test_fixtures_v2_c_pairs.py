@@ -60,7 +60,12 @@ def test_pairs_are_valid(image_id):
         assert m, key
         a, b = int(m.group(1)), int(m.group(2))
         assert a != b and 0 <= a < rec["n_regions"] and 0 <= b < rec["n_regions"], key
-        assert 0.0 <= value <= 1.0, key
+        assert set(value) == {"mean", "min", "n_px", "deficit_mm2"}, key
+        assert 0.0 <= value["min"] <= value["mean"] <= 1.0, key
+        assert isinstance(value["n_px"], int) and value["n_px"] > 0, key
+        # 결함 면적은 화소 수 × (1 − 평균) × s² 와 같다 (반올림 오차만큼)
+        expected = value["n_px"] * (1.0 - value["mean"]) * doc["s_mm_per_px"] ** 2
+        assert value["deficit_mm2"] == pytest.approx(expected, rel=1e-3, abs=1e-3), key
 
 
 @pytest.mark.parametrize("image_id", JUDGED_SAMPLE)

@@ -18,8 +18,8 @@
     "p021_indoor_cc0": {
       "files": {
         "c_pairs.json": {
-          "sha256": "7b32fb21e5ca99b960df5525fd0288e4531ed88f1e5650baaae8d61bdcdac716",
-          "bytes": 2800
+          "sha256": "7125310d5426c46afa79d8f20d54add6b4b1ecadf82dd899df495d4c4c08f2cc",
+          "bytes": 14744
         }
       },
       "size_hw": [
@@ -33,8 +33,8 @@
     "p023_indoor_cc0": {
       "files": {
         "c_pairs.json": {
-          "sha256": "940e1428d50f9cb3728143c545413bd44825d3f0d412a64a7d03750eeab3c280",
-          "bytes": 6129
+          "sha256": "0e059f85748e41383d4e53c857ef5a7e4296b9cc53ad3f4df0e0670d8beb922f",
+          "bytes": 32500
         }
       },
       "size_hw": [
@@ -48,8 +48,8 @@
     "p025_indoor_cc0": {
       "files": {
         "c_pairs.json": {
-          "sha256": "a1089c4e2ecbef3bd4811e33b7a0ae4dfd2cefeb1449d641f1b03b2b61a3fca9",
-          "bytes": 7459
+          "sha256": "3eb970d33de979a3b6b55f8984e5bf453d8043dd56117793bf9661a91762613b",
+          "bytes": 40095
         }
       },
       "size_hw": [
@@ -63,8 +63,8 @@
     "p029_indoor_cc0": {
       "files": {
         "c_pairs.json": {
-          "sha256": "093948845381d4fc957ecf0d30a1d27f223d2b800c456fab11318cf01eb1c3d3",
-          "bytes": 6846
+          "sha256": "91ae9d66bc9786eb1365b70e3a293d887bff97fcbafc4df0fa0874940b752e68",
+          "bytes": 36520
         }
       },
       "size_hw": [
@@ -78,8 +78,8 @@
     "p035_object_cc0": {
       "files": {
         "c_pairs.json": {
-          "sha256": "cea1182d371a71e8550409f16caeb880422055b08143fb76340d7264eac2ac27",
-          "bytes": 2491
+          "sha256": "04835c7d6d92e6b5a36dd47a13d2e0f21131a70c914e6acb5a261867e6a78141",
+          "bytes": 13150
         }
       },
       "size_hw": [
@@ -93,8 +93,8 @@
     "p039_object_cc0": {
       "files": {
         "c_pairs.json": {
-          "sha256": "71ece6be98fbbf81623854141ee3419b52e467f4427efe9787794c3a87777ca5",
-          "bytes": 5185
+          "sha256": "d6f3a2b51d4097ee06a23f08e7df7b96c9942d38eaaabb64c7109fb52385f9c4",
+          "bytes": 27763
         }
       },
       "size_hw": [
@@ -108,8 +108,8 @@
     "p041_object_cc0": {
       "files": {
         "c_pairs.json": {
-          "sha256": "1ce64cdb3274804c3fd276a06ebc12cb1ad37be8d7c21c04cda03316b8460bcd",
-          "bytes": 7095
+          "sha256": "9cc266e47285eb045968a4476f47026a1482789fcfc1fef2dd4a34b0d2721c44",
+          "bytes": 37678
         }
       },
       "size_hw": [
@@ -123,8 +123,8 @@
     "p046_object_cc0": {
       "files": {
         "c_pairs.json": {
-          "sha256": "72ef475b4e019d8924aeb7ed5182b3e9fa0d4a591c775f81edb49d6762a185d5",
-          "bytes": 10225
+          "sha256": "f76d472d86a343a590e3f5e9f7e74228e218371341d14fca2203d17630d09291",
+          "bytes": 54248
         }
       },
       "size_hw": [
@@ -138,8 +138,8 @@
     "p049_object_cc0": {
       "files": {
         "c_pairs.json": {
-          "sha256": "b29942e60c7b4b2e8c8e273fd4b3150cd4de688b7dc5ebbc5a0398fa8597f22e",
-          "bytes": 3161
+          "sha256": "35aab3166f13fba9b952ee20c0c0beb1b1a2c490b7564537d46cf948c6a01450",
+          "bytes": 16661
         }
       },
       "size_hw": [
@@ -153,8 +153,8 @@
     "p054_portrait_cc0": {
       "files": {
         "c_pairs.json": {
-          "sha256": "ac57aeb57c5852b2f2da96833cd0dd2f7579383b0446c74e3c38dbc388e14cc1",
-          "bytes": 2377
+          "sha256": "9673d98c319299b601a5a7e4ccc1411dc36c9827f074a619f859806413245739",
+          "bytes": 12435
         }
       },
       "size_hw": [

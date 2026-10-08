@@ -10,7 +10,8 @@
 산출: ``tests/fixtures/v2/``
 
     manifest_c_pairs.json
-    <id>/c_pairs.json     영역 쌍별 평균 채움 신뢰도 (run_fill_confidence.py 와 같은 형식)
+    <id>/c_pairs.json     영역 쌍별 채움 신뢰도 요약 — mean · min · n_px · deficit_mm2
+                          (run_fill_confidence.py 와 같은 형식)
 
 화소 맵 전체(장당 약 0.7 MB)는 깃에 넣지 않는다. 드라이브 ``data/out/c_map/`` 에 있다.
 v2 의 다른 파일(v1 사본, 정수계획 배정)은 각자 만든 사람이 따로 넣는다.
