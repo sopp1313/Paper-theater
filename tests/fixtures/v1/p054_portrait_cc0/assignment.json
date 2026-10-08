@@ -1,0 +1,70 @@
+{
+  "imageId": "p054_portrait_cc0",
+  "method": "longest_path_leveling_scc_condensed",
+  "scopes": {
+    "adj": {
+      "imageId": "p054_portrait_cc0",
+      "method": "longest_path_leveling_scc_condensed",
+      "scope": "adj",
+      "nSheets": 6,
+      "regionToSheet": {
+        "0": 5,
+        "1": 0,
+        "2": 0,
+        "3": 2,
+        "4": 0,
+        "5": 0,
+        "6": 3,
+        "7": 1,
+        "8": 2,
+        "9": 1,
+        "10": 0,
+        "11": 1,
+        "12": 3,
+        "13": 4,
+        "14": 0,
+        "15": 1,
+        "16": 1,
+        "17": 2,
+        "18": 4,
+        "19": 2,
+        "20": 5,
+        "21": 1,
+        "22": 1,
+        "23": 0
+      }
+    },
+    "all": {
+      "imageId": "p054_portrait_cc0",
+      "method": "longest_path_leveling_scc_condensed",
+      "scope": "all",
+      "nSheets": 12,
+      "regionToSheet": {
+        "0": 11,
+        "1": 9,
+        "2": 5,
+        "3": 3,
+        "4": 0,
+        "5": 1,
+        "6": 8,
+        "7": 2,
+        "8": 3,
+        "9": 8,
+        "10": 1,
+        "11": 9,
+        "12": 7,
+        "13": 10,
+        "14": 1,
+        "15": 4,
+        "16": 3,
+        "17": 4,
+        "18": 8,
+        "19": 11,
+        "20": 10,
+        "21": 11,
+        "22": 6,
+        "23": 0
+      }
+    }
+  }
+}
