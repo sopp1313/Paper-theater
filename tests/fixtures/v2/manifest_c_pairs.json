@@ -1,0 +1,169 @@
+{
+  "fixture": "v2",
+  "part": "c_pairs",
+  "work_item": "L4-5",
+  "created": "2026-10-08",
+  "source": "드라이브 data/out/c_map/<id>/ (labels.npy 는 fixtures/v1 과 같은 파일)",
+  "c_map": {
+    "formula": "c(p) = exp(-d(p)/tau_c) * (1 - H(p))",
+    "tau_c_mm": 1.44,
+    "band_px": 125.91402698938893,
+    "texture_H": "임시 정의 (pixel/inpaint.py)"
+  },
+  "pairs": {
+    "gstar_mm": 7.0,
+    "band_px": 17.62796377851445
+  },
+  "images": {
+    "p021_indoor_cc0": {
+      "files": {
+        "c_pairs.json": {
+          "sha256": "7125310d5426c46afa79d8f20d54add6b4b1ecadf82dd899df495d4c4c08f2cc",
+          "bytes": 14744
+        }
+      },
+      "size_hw": [
+        603,
+        1024
+      ],
+      "n_regions": 36,
+      "n_pairs": 128,
+      "labels_array_sha256": "182e92f39c4f5ba195a6602992db3d1ea64c7fd2781d3d48696e95817321e362"
+    },
+    "p023_indoor_cc0": {
+      "files": {
+        "c_pairs.json": {
+          "sha256": "0e059f85748e41383d4e53c857ef5a7e4296b9cc53ad3f4df0e0670d8beb922f",
+          "bytes": 32500
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions": 60,
+      "n_pairs": 287,
+      "labels_array_sha256": "b0616b46a6f61395c2fab98fa1969de5b96e8287f3b264e57acd316047d98f9b"
+    },
+    "p025_indoor_cc0": {
+      "files": {
+        "c_pairs.json": {
+          "sha256": "3eb970d33de979a3b6b55f8984e5bf453d8043dd56117793bf9661a91762613b",
+          "bytes": 40095
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions": 89,
+      "n_pairs": 354,
+      "labels_array_sha256": "b54aa498aef860cce393a5e65d45c34f2c6e9b818393131bd64d417c946aa762"
+    },
+    "p029_indoor_cc0": {
+      "files": {
+        "c_pairs.json": {
+          "sha256": "91ae9d66bc9786eb1365b70e3a293d887bff97fcbafc4df0fa0874940b752e68",
+          "bytes": 36520
+        }
+      },
+      "size_hw": [
+        676,
+        1024
+      ],
+      "n_regions": 68,
+      "n_pairs": 322,
+      "labels_array_sha256": "bb63f9e117ac69019a9e1b69d95b18b6512634d3b2ce06de18a8e0cca0fa9c6e"
+    },
+    "p035_object_cc0": {
+      "files": {
+        "c_pairs.json": {
+          "sha256": "04835c7d6d92e6b5a36dd47a13d2e0f21131a70c914e6acb5a261867e6a78141",
+          "bytes": 13150
+        }
+      },
+      "size_hw": [
+        666,
+        1024
+      ],
+      "n_regions": 30,
+      "n_pairs": 114,
+      "labels_array_sha256": "35238761810c54ab24244ae25c3b97830221403d4704d217efd4727309d97f7a"
+    },
+    "p039_object_cc0": {
+      "files": {
+        "c_pairs.json": {
+          "sha256": "d6f3a2b51d4097ee06a23f08e7df7b96c9942d38eaaabb64c7109fb52385f9c4",
+          "bytes": 27763
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions": 61,
+      "n_pairs": 245,
+      "labels_array_sha256": "d443309d339cc240c063fe57387a89063176572f6d3af2d45d14e89952b3e167"
+    },
+    "p041_object_cc0": {
+      "files": {
+        "c_pairs.json": {
+          "sha256": "9cc266e47285eb045968a4476f47026a1482789fcfc1fef2dd4a34b0d2721c44",
+          "bytes": 37678
+        }
+      },
+      "size_hw": [
+        685,
+        1024
+      ],
+      "n_regions": 75,
+      "n_pairs": 333,
+      "labels_array_sha256": "f1e74f6d85868b3bd5e6a8cb91c426a126a573b83dfa9b8417fd4282f99e63a0"
+    },
+    "p046_object_cc0": {
+      "files": {
+        "c_pairs.json": {
+          "sha256": "f76d472d86a343a590e3f5e9f7e74228e218371341d14fca2203d17630d09291",
+          "bytes": 54248
+        }
+      },
+      "size_hw": [
+        682,
+        1024
+      ],
+      "n_regions": 126,
+      "n_pairs": 480,
+      "labels_array_sha256": "0d17f95255942dfc8ff3e84e75f254c63e6ede6f65b95ec5c26760142812726f"
+    },
+    "p049_object_cc0": {
+      "files": {
+        "c_pairs.json": {
+          "sha256": "35aab3166f13fba9b952ee20c0c0beb1b1a2c490b7564537d46cf948c6a01450",
+          "bytes": 16661
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions": 34,
+      "n_pairs": 145,
+      "labels_array_sha256": "dc7cef31f5ce58e5cee45f1d44bba7c7181d4036716952d28b0e34810315ad3c"
+    },
+    "p054_portrait_cc0": {
+      "files": {
+        "c_pairs.json": {
+          "sha256": "9673d98c319299b601a5a7e4ccc1411dc36c9827f074a619f859806413245739",
+          "bytes": 12435
+        }
+      },
+      "size_hw": [
+        617,
+        1024
+      ],
+      "n_regions": 24,
+      "n_pairs": 108,
+      "labels_array_sha256": "051e931c694f8919718745077996ca74904f9f2c61dc7b3b8c5d3ed765454111"
+    }
+  }
+}

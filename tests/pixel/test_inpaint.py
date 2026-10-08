@@ -21,6 +21,7 @@ from paper_theater.pixel.inpaint import (
     load_lama_inpainter,
     resolve_tau_c_px,
     run_inpainter,
+    summarize_pair_confidence,
 )
 
 H, W = 12, 16
@@ -162,6 +163,105 @@ def test_fill_confidence_rejects_bad_input():
         fill_confidence(image, labels, tau_c_px=0.0)  # τ_c 는 양수
     with pytest.raises(ValueError):
         fill_confidence(image, labels, band_px=-1.0)  # 띠 폭은 음수일 수 없다
+
+
+# ---------------------------------------------------------------- 쌍별 요약 (#81)
+
+
+def _three_regions():
+    """왼쪽 0, 오른쪽 위 1, 오른쪽 아래 2. 0 은 1, 2 와 모두 맞닿는다."""
+    labels = np.zeros((H, W), np.int32)
+    labels[: H // 2, 8:] = 1
+    labels[H // 2 :, 8:] = 2
+    return labels
+
+
+def test_pair_confidence_summarizes_inside_front_near_back():
+    """'a-b' 는 a 안쪽, 경계에서 띠 폭 이내 화소의 평균 · 최솟값 · 화소 수 · 결함량이다."""
+    labels = _two_regions()
+    c = fill_confidence(_flat(), labels, tau_c_px=4.0)
+    pairs = summarize_pair_confidence(c, labels, band_px=2.0)
+    assert set(pairs) == {"0-1", "1-0"}
+    front = c[:, 5:8]  # 거리 0, 1, 2
+    p = pairs["0-1"]
+    assert p.mean == pytest.approx(float(front.mean()), rel=1e-6)
+    assert p.min == pytest.approx(float(front.min()), rel=1e-6)
+    assert p.n_px == front.size == H * 3
+    assert p.deficit_px2 == pytest.approx(float((1.0 - front.astype(np.float64)).sum()), rel=1e-6)
+    assert pairs["1-0"].mean == pytest.approx(float(c[:, 8:11].mean()), rel=1e-6)
+
+
+def test_pair_confidence_narrow_band_is_higher():
+    """띠가 좁을수록 경계 가까운 화소만 남아 평균이 크다."""
+    labels = _two_regions()
+    c = fill_confidence(_flat(), labels, tau_c_px=4.0)
+    narrow = summarize_pair_confidence(c, labels, band_px=1.0)
+    wide = summarize_pair_confidence(c, labels, band_px=6.0)
+    assert narrow["0-1"].mean > wide["0-1"].mean
+    assert narrow["0-1"].n_px < wide["0-1"].n_px
+
+
+def test_pair_confidence_splits_by_nearest_boundary():
+    """한 영역이 둘과 맞닿으면 화소는 가장 가까운 경계 쪽 쌍에 들어간다."""
+    labels = _three_regions()
+    c = np.ones((H, W), np.float32)
+    c[: H // 2, :8] = 0.25  # 0 의 위쪽 절반은 1 이 가장 가깝다
+    c[H // 2 :, :8] = 0.75  # 아래쪽 절반은 2 가 가장 가깝다
+    pairs = summarize_pair_confidence(c, labels, band_px=1.0)
+    assert pairs["0-1"].mean == pytest.approx(0.25) and pairs["0-1"].min == pytest.approx(0.25)
+    assert pairs["0-2"].mean == pytest.approx(0.75)
+    assert pairs["0-1"].n_px + pairs["0-2"].n_px == 2 * H  # 거리 0, 1 두 열
+    assert {"1-0", "2-0", "1-2", "2-1"} <= set(pairs)
+
+
+def test_pair_confidence_skips_nan_and_empty_pairs():
+    """NaN 은 세지 않고, 셀 화소가 없는 쌍은 넣지 않는다."""
+    labels = _two_regions()
+    c = np.full((H, W), np.nan, np.float32)
+    assert summarize_pair_confidence(c, labels, band_px=2.0) == {}
+    c[:, 8:] = 0.5
+    c[0, 8] = np.nan  # 띠 안이어도 NaN 은 세지 않는다
+    pairs = summarize_pair_confidence(c, labels, band_px=2.0)
+    assert set(pairs) == {"1-0"}
+    assert pairs["1-0"].n_px == H * 3 - 1
+    assert pairs["1-0"].mean == pytest.approx(0.5)
+    assert pairs["1-0"].deficit_px2 == pytest.approx(0.5 * (H * 3 - 1))
+    assert summarize_pair_confidence(c, np.zeros((H, W), np.int32)) == {}  # 경계가 없다
+
+
+def test_pair_confidence_default_band_is_gstar():
+    """띠 폭을 안 주면 g* 에서 드러나는 폭을 쓴다."""
+    from paper_theater.pixel.band import compute_band_width_px
+
+    labels = np.zeros((64, 64), np.int32)
+    labels[:, 32:] = 1
+    c = fill_confidence(np.full((64, 64, 3), 128, np.uint8), labels)
+    band_px = compute_band_width_px(CFG.placement.gstar_mm)
+    assert summarize_pair_confidence(c, labels) == summarize_pair_confidence(
+        c, labels, band_px=band_px
+    )
+
+
+def test_pair_confidence_does_not_modify_inputs():
+    labels = _two_regions()
+    c = fill_confidence(_flat(), labels, tau_c_px=4.0)
+    c_before, labels_before = c.copy(), labels.copy()
+    summarize_pair_confidence(c, labels, band_px=2.0)
+    assert np.array_equal(c, c_before) and np.array_equal(labels, labels_before)
+
+
+@pytest.mark.parametrize(
+    "c_map, labels, band_px",
+    [
+        (np.zeros((H, W + 1), np.float32), _two_regions(), 2.0),  # 모양이 다르다
+        (np.zeros((H, W), np.float32), _two_regions().astype(float), 2.0),  # 정수가 아니다
+        (np.zeros((H, W), np.float32), _two_regions(), -1.0),
+        (np.zeros((H, W), np.float32), _two_regions(), float("inf")),
+    ],
+)
+def test_pair_confidence_rejects_bad_input(c_map, labels, band_px):
+    with pytest.raises(ValueError):
+        summarize_pair_confidence(c_map, labels, band_px=band_px)
 
 
 # ---------------------------------------------------------------- 인페인팅 (L4-2)
