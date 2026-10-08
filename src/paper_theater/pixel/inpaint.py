@@ -44,7 +44,8 @@ LaMa 는 ``simple-lama-inpainting`` 을 쓴다. 설치 방법은 requirements.tx
 쪽이 아닌 화소의 값은 쓰이지 않는다 (채울 일이 없다).
 
 깊이 배치(J3-13)에는 화소 맵 대신 쌍별 요약 ``summarize_pair_confidence`` 를 넘긴다.
-``"a-b"`` (a 가 앞) 마다 a 안쪽에서 b 와의 경계가 가장 가까운 화소의 평균이다.
+``"a-b"`` (a 가 앞) 마다 a 안쪽에서 b 와의 경계가 가장 가까운 화소의 평균 · 최솟값 ·
+화소 수 · 결함량 Σ(1 − c) 이다.
 상수는 paper_theater.config 에서 가져온다. 코드에 숫자를 직접 쓰지 않는다.
 """
 
@@ -60,6 +61,7 @@ from paper_theater.config import CFG
 __all__ = [
     "FillPlan",
     "Inpainter",
+    "PairConfidence",
     "build_fill_plans",
     "build_region_layers",
     "compute_boundary_distance",
@@ -217,14 +219,28 @@ def fill_confidence(
 
 
 
+@dataclass(frozen=True)
+class PairConfidence:
+    """영역 쌍 하나의 채움 신뢰도 요약. 화소는 ``summarize_pair_confidence`` 가 고른 것."""
+
+    mean: float
+    """평균 c, [0, 1]."""
+    min: float
+    """최솟값 c, [0, 1]."""
+    n_px: int
+    """센 화소 수."""
+    deficit_px2: float
+    """결함량 Σ(1 − c) [px²]. mm² 는 ``CFG.s_mm_per_px ** 2`` 를 곱한다 (J3-13)."""
+
+
 def summarize_pair_confidence(
     c_map: np.ndarray, labelmap: np.ndarray, *, band_px: float | None = None
-) -> dict[str, float]:
-    """영역 쌍별 평균 채움 신뢰도 ``{"a-b": 평균}``.
+) -> dict[str, PairConfidence]:
+    """영역 쌍별 채움 신뢰도 요약 ``{"a-b": PairConfidence}``.
 
     a 가 b 를 가릴 때 a 안쪽에 b 의 그림을 채운다. 그 자리의 신뢰도를 쌍마다
-    하나로 줄인 값이다. 깊이 배치의 최악 노출 결함 면적(J3-13)이 화소 맵을
-    매번 집계하지 않고 쓰게 하려는 것이다.
+    평균 · 최솟값 · 화소 수 · 결함량으로 줄인 값이다. 깊이 배치의 최악 노출 결함
+    면적(J3-13, 결함 면적 = Σ(1 − c)·s²)이 화소 맵을 매번 집계하지 않고 쓰게 하려는 것이다.
 
     입력
         c_map: ``fill_confidence`` 의 출력 (float32 H×W, 띠 밖 NaN). 고치지 않는다.
@@ -233,8 +249,8 @@ def summarize_pair_confidence(
             띠 폭 ``band.compute_band_width_px(CFG.placement.gstar_mm)`` 이다.
 
     출력
-        키 ``"a-b"`` (a 가 앞, b 가 뒤). 값은 a 안쪽에서 **가장 가까운 경계가 b 와의
-        경계인** 화소 중 ``band_px`` 이내이고 NaN 이 아닌 것들의 평균, [0, 1].
+        키 ``"a-b"`` (a 가 앞, b 가 뒤). 세는 화소는 a 안쪽에서 **가장 가까운 경계가
+        b 와의 경계인** 화소 중 ``band_px`` 이내이고 NaN 이 아닌 것이다.
         세는 화소가 하나도 없는 쌍은 넣지 않는다. 방향은 정하지 않으므로 맞닿은
         쌍은 보통 ``"a-b"`` 와 ``"b-a"`` 가 둘 다 있다. 키는 (a, b) 오름차순이다.
 
@@ -263,11 +279,23 @@ def summarize_pair_confidence(
     pairs = np.stack([label_map[used].astype(np.int64), across[used]], axis=1)
     keys, inverse = np.unique(pairs, axis=0, return_inverse=True)
     inverse = inverse.reshape(-1)
-    sums = np.bincount(inverse, weights=c_map[used].astype(np.float64), minlength=len(keys))
-    counts = np.bincount(inverse, minlength=len(keys))
+    values = c_map[used].astype(np.float64)
+    num_keys = len(keys)
+    sums = np.bincount(inverse, weights=values, minlength=num_keys)
+    counts = np.bincount(inverse, minlength=num_keys)
+    deficits = np.bincount(inverse, weights=1.0 - values, minlength=num_keys)
+    mins = np.full(num_keys, np.inf)
+    np.minimum.at(mins, inverse, values)
     return {
-        f"{int(a)}-{int(b)}": float(total / count)
-        for (a, b), total, count in zip(keys, sums, counts, strict=True)
+        f"{int(a)}-{int(b)}": PairConfidence(
+            mean=float(total / count),
+            min=float(low),
+            n_px=int(count),
+            deficit_px2=float(deficit),
+        )
+        for (a, b), total, count, low, deficit in zip(
+            keys, sums, counts, mins, deficits, strict=True
+        )
     }
 
 @dataclass(frozen=True)

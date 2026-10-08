@@ -44,6 +44,14 @@ def test_pairs_doc_uses_gstar_band_and_rounds(run_fc):
     labels[:, 20:] = 1
     c = np.full((40, 40), 1 / 3, np.float32)
     doc = run_fc.build_pairs_doc(c, labels)
+    band_px = compute_band_width_px(CFG.placement.gstar_mm)
     assert doc["gstar_mm"] == CFG.placement.gstar_mm
-    assert doc["band_px"] == pytest.approx(compute_band_width_px(CFG.placement.gstar_mm))
-    assert doc["pairs"] == {"0-1": 0.3333, "1-0": 0.3333}
+    assert doc["band_px"] == pytest.approx(band_px)
+    assert set(doc["pairs"]) == {"0-1", "1-0"}
+    pair = doc["pairs"]["0-1"]
+    assert set(pair) == {"mean", "min", "n_px", "deficit_mm2"}
+    assert pair["mean"] == pair["min"] == 0.3333
+    # 경계에서 거리 0..floor(band) 인 열 수 × 높이
+    assert pair["n_px"] == 40 * (int(np.floor(band_px)) + 1)
+    expected_mm2 = pair["n_px"] * (2 / 3) * CFG.s_mm_per_px**2
+    assert pair["deficit_mm2"] == pytest.approx(expected_mm2, abs=1e-4)

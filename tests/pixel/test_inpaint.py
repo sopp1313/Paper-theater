@@ -176,14 +176,19 @@ def _three_regions():
     return labels
 
 
-def test_pair_confidence_is_mean_inside_front_near_back():
-    """'a-b' 는 a 안쪽, 경계에서 띠 폭 이내 화소의 평균이다."""
+def test_pair_confidence_summarizes_inside_front_near_back():
+    """'a-b' 는 a 안쪽, 경계에서 띠 폭 이내 화소의 평균 · 최솟값 · 화소 수 · 결함량이다."""
     labels = _two_regions()
     c = fill_confidence(_flat(), labels, tau_c_px=4.0)
     pairs = summarize_pair_confidence(c, labels, band_px=2.0)
     assert set(pairs) == {"0-1", "1-0"}
-    assert pairs["0-1"] == pytest.approx(float(c[:, 5:8].mean()), rel=1e-6)  # 거리 0, 1, 2
-    assert pairs["1-0"] == pytest.approx(float(c[:, 8:11].mean()), rel=1e-6)
+    front = c[:, 5:8]  # 거리 0, 1, 2
+    p = pairs["0-1"]
+    assert p.mean == pytest.approx(float(front.mean()), rel=1e-6)
+    assert p.min == pytest.approx(float(front.min()), rel=1e-6)
+    assert p.n_px == front.size == H * 3
+    assert p.deficit_px2 == pytest.approx(float((1.0 - front.astype(np.float64)).sum()), rel=1e-6)
+    assert pairs["1-0"].mean == pytest.approx(float(c[:, 8:11].mean()), rel=1e-6)
 
 
 def test_pair_confidence_narrow_band_is_higher():
@@ -192,7 +197,8 @@ def test_pair_confidence_narrow_band_is_higher():
     c = fill_confidence(_flat(), labels, tau_c_px=4.0)
     narrow = summarize_pair_confidence(c, labels, band_px=1.0)
     wide = summarize_pair_confidence(c, labels, band_px=6.0)
-    assert narrow["0-1"] > wide["0-1"]
+    assert narrow["0-1"].mean > wide["0-1"].mean
+    assert narrow["0-1"].n_px < wide["0-1"].n_px
 
 
 def test_pair_confidence_splits_by_nearest_boundary():
@@ -202,8 +208,9 @@ def test_pair_confidence_splits_by_nearest_boundary():
     c[: H // 2, :8] = 0.25  # 0 의 위쪽 절반은 1 이 가장 가깝다
     c[H // 2 :, :8] = 0.75  # 아래쪽 절반은 2 가 가장 가깝다
     pairs = summarize_pair_confidence(c, labels, band_px=1.0)
-    assert pairs["0-1"] == pytest.approx(0.25)
-    assert pairs["0-2"] == pytest.approx(0.75)
+    assert pairs["0-1"].mean == pytest.approx(0.25) and pairs["0-1"].min == pytest.approx(0.25)
+    assert pairs["0-2"].mean == pytest.approx(0.75)
+    assert pairs["0-1"].n_px + pairs["0-2"].n_px == 2 * H  # 거리 0, 1 두 열
     assert {"1-0", "2-0", "1-2", "2-1"} <= set(pairs)
 
 
@@ -213,7 +220,12 @@ def test_pair_confidence_skips_nan_and_empty_pairs():
     c = np.full((H, W), np.nan, np.float32)
     assert summarize_pair_confidence(c, labels, band_px=2.0) == {}
     c[:, 8:] = 0.5
-    assert summarize_pair_confidence(c, labels, band_px=2.0) == {"1-0": pytest.approx(0.5)}
+    c[0, 8] = np.nan  # 띠 안이어도 NaN 은 세지 않는다
+    pairs = summarize_pair_confidence(c, labels, band_px=2.0)
+    assert set(pairs) == {"1-0"}
+    assert pairs["1-0"].n_px == H * 3 - 1
+    assert pairs["1-0"].mean == pytest.approx(0.5)
+    assert pairs["1-0"].deficit_px2 == pytest.approx(0.5 * (H * 3 - 1))
     assert summarize_pair_confidence(c, np.zeros((H, W), np.int32)) == {}  # 경계가 없다
 
 

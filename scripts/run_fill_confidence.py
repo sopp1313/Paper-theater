@@ -13,7 +13,8 @@
                        띠 바깥은 NaN
     c_map.png          표시용 (웹 뷰어). 8 bit 회색+알파. 회색 = round(c·255),
                        띠 바깥은 알파 0 (회색 0)
-    c_pairs.json       영역 쌍별 평균 신뢰도. ``{"pairs": {"a-b": 평균}}``, a 가 앞
+    c_pairs.json       영역 쌍별 신뢰도 요약. ``{"pairs": {"a-b": {mean, min, n_px,
+                       deficit_mm2}}}``, a 가 앞. deficit_mm2 = Σ(1 − c)·s²
                        (``inpaint.summarize_pair_confidence``, g* 띠 폭 안)
     c_map.json         쓴 τ_c, 띠 폭, H 정의, 통계(띠 안 화소 기준, 없으면 null), 영역별 H
     c_map_preview.png  원본 | c_map (밝을수록 믿을 만함)
@@ -66,19 +67,35 @@ def encode_display_png(c_map):
 
 
 def build_pairs_doc(c_map, labels) -> dict:
-    """c_pairs.json 내용. 값은 소수 넷째 자리까지."""
+    """c_pairs.json 내용. 실수 값은 소수 넷째 자리까지."""
     from paper_theater.config import CFG
     from paper_theater.pixel.band import compute_band_width_px
     from paper_theater.pixel.inpaint import summarize_pair_confidence
 
     band_px = compute_band_width_px(CFG.placement.gstar_mm)
+    mm2_per_px2 = CFG.s_mm_per_px**2
     pairs = summarize_pair_confidence(c_map, labels, band_px=band_px)
     return {
         "key": "앞-뒤 (a-b: a 가 b 를 가린다)",
-        "value": "a 안쪽에서 가장 가까운 경계가 b 와의 경계인 화소의 평균 c (NaN 제외)",
+        "pixels": "a 안쪽에서 가장 가까운 경계가 b 와의 경계인 화소 (g* 띠 폭 안, NaN 제외)",
+        "fields": {
+            "mean": "평균 c",
+            "min": "최솟값 c",
+            "n_px": "센 화소 수",
+            "deficit_mm2": "결함 면적 Σ(1 − c)·s² [mm²]",
+        },
         "gstar_mm": CFG.placement.gstar_mm,
         "band_px": band_px,
-        "pairs": {k: round(v, 4) for k, v in pairs.items()},
+        "s_mm_per_px": CFG.s_mm_per_px,
+        "pairs": {
+            k: {
+                "mean": round(v.mean, 4),
+                "min": round(v.min, 4),
+                "n_px": v.n_px,
+                "deficit_mm2": round(v.deficit_px2 * mm2_per_px2, 4),
+            }
+            for k, v in pairs.items()
+        },
     }
 
 
