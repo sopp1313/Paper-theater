@@ -6,12 +6,22 @@ z 가 정해지면 가림 쌍 (앞 a, 뒤 b) 마다 실제 간격 ``g = z[sheet 
 가 생긴다. 관람자가 θ 만큼 벗어나면 a 뒤에 숨어 있던 b 의 그림이 ``g·tanθ`` mm
 드러나고, 그 자리는 인페인팅으로 채운 화소다. 채움을 못 믿는 만큼이 결함이다.
 
-    band_ab   = L3-7 ``compute_exposure_band(labels, a, b, band_px = g·tanθ/s)``
+    band_ab   = { p ∈ a : 가장 가까운 경계의 건너편 = b,  d(p) ≤ g·tanθ/s }
     노출 면적 = |band_ab| · s²                           [mm²]
     결함 면적 = Σ_{p ∈ band_ab} (1 − c(p)) · s²           [mm²]
 
-"최악" 은 관람 방향에 대한 최악이다. 띠는 등방 거리라 반각 θ 안의 어느 방향에서든
-드러날 수 있는 범위를 모두 덮는다 (``pixel/band.py`` 머리말).
+d 와 "건너편" 은 ``inpaint.compute_boundary_distance`` 다 (경계 화소 = 4-인접 이웃에
+다른 라벨이 있는 화소, 거리 0). 윤교의 쌍별 요약 ``inpaint.summarize_pair_confidence``
+(c_pairs.json) 와 같은 화소를 센다.
+
+"가장 가까운 경계" 로 화소를 한 쌍에만 준다. L3-7 ``compute_exposure_band`` 는
+a-b 경계에서 띠 폭 안이면 a-c 경계가 더 가까워도 넣어서, 쌍을 더하면 같은 화소가
+두 번 세진다 (p021 에서 띠 화소의 23%). 또 c(p) 자체가 가장 가까운 경계 기준
+(거리 d, 건너편 영역의 질감 H) 이라 다른 쌍의 화소를 넣으면 다른 쌍의 신뢰도가
+섞인다.
+
+"최악" 은 관람 방향에 대한 최악이다. 거리가 등방이라 반각 θ 안의 어느 방향에서든
+드러날 수 있는 범위를 덮는다 (``pixel/band.py`` 머리말).
 
 c 는 윤교의 채움 신뢰도 맵 (L4-5, ``inpaint.fill_confidence``, 1 = 믿을 만함).
 **지금은 c ≡ 1 더미**다 (``c_map=None``). 더미에서 결함 면적은 0 이므로 노출 면적을
@@ -95,7 +105,7 @@ def worst_exposure(
             없을 때, 간선 u → v 가 ``sheet[u] > sheet[v]`` 일 때, 시트의 z 가 없을 때.
     """
     from paper_theater.config import CFG
-    from paper_theater.pixel.band import compute_exposure_band
+    from paper_theater.pixel.inpaint import compute_boundary_distance
 
     labels = np.asarray(labels)
     if labels.ndim != 2:
@@ -110,6 +120,7 @@ def worst_exposure(
     mm_per_px = CFG.s_mm_per_px if mm_per_px is None else float(mm_per_px)
     tan_theta = CFG.viewing.tan_theta if tan_theta is None else float(tan_theta)
     px_area = mm_per_px * mm_per_px
+    dist_px, across = compute_boundary_distance(labels)
 
     out = []
     for u, v, d in graph.nx.edges(data=True):
@@ -126,7 +137,7 @@ def worst_exposure(
             raise ValueError(f"시트 {a} 또는 {b} 의 z 가 없다")
         gap = float(z_mm[b]) - float(z_mm[a])
         band_px = gap * tan_theta / mm_per_px
-        band = compute_exposure_band(labels, u, v, band_px=band_px)
+        band = (labels == u) & (across == v) & (dist_px <= band_px)
         n = int(np.count_nonzero(band))
         defect = 0.0 if c_map is None else float(weight[band].sum()) * px_area
         out.append(PairExposure(u, v, gap, band_px, n, n * px_area, defect))

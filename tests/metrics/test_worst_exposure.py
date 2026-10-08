@@ -69,6 +69,17 @@ def test_nan_in_c_map_counts_as_zero_confidence():
     assert r.defect_mm2 == pytest.approx(r.exposed_mm2)
 
 
+def test_pixel_goes_only_to_its_nearest_boundary():
+    # 영역 1 은 5, 6 열. 5 열은 영역 0 과의 경계, 6 열은 영역 2 와의 경계다.
+    # 띠 3 px 이면 5 열도 1 → 2 경계에서 1 px 안이지만, 가장 가까운 경계가 0 이라 세지 않는다
+    g = graph(3, [(1, 2, "adj"), (1, 0, "adj")])
+    r = worst_exposure(halves(3), g, {0: 1, 1: 0, 2: 1}, {0: 0.0, 1: 3.0}, **KW)
+    n = {(p.front, p.back): p.exposed_px for p in r.pairs}
+    assert n == {(1, 2): 10, (1, 0): 10}
+    # 두 쌍이 영역 1 (20 화소) 을 겹치지 않고 나눠 가진다
+    assert sum(n.values()) == int((halves(3) == 1).sum())
+
+
 def test_band_grows_with_gap():
     g = graph(2, [(0, 1, "adj")])
     small = worst_exposure(halves(), g, {0: 0, 1: 1}, {0: 0.0, 1: 1.0}, **KW)
