@@ -9,7 +9,12 @@
       ``regions.json`` 의 ``source`` 에 적힌 원본 사진
 산출: 같은 ``<labels-dir>`` 폴더에
 
-    c_map.npy          float32 H×W, [0, 1]. 1 이 가장 믿을 만하다. 띠 바깥은 NaN
+    c_map.npz          계산용. 키 'c_map', float32 H×W, [0, 1]. 1 이 가장 믿을 만하다.
+                       띠 바깥은 NaN
+    c_map.png          표시용 (웹 뷰어). 8 bit 회색+알파. 회색 = round(c·255),
+                       띠 바깥은 알파 0 (회색 0)
+    c_pairs.json       영역 쌍별 평균 신뢰도. ``{"pairs": {"a-b": 평균}}``, a 가 앞
+                       (``inpaint.summarize_pair_confidence``, g* 띠 폭 안)
     c_map.json         쓴 τ_c, 띠 폭, H 정의, 통계(띠 안 화소 기준, 없으면 null), 영역별 H
     c_map_preview.png  원본 | c_map (밝을수록 믿을 만함)
 
@@ -47,6 +52,34 @@ def find_source_image(out_dir: Path, raw_dir: Path) -> Path | None:
                 return candidate
         return None
     return None
+
+
+def encode_display_png(c_map):
+    """표시용 8 bit 회색+알파 배열 (H×W×2, uint8). 띠 바깥(NaN)은 알파 0, 회색 0."""
+    import numpy as np
+
+    inside = np.isfinite(c_map)
+    gray = np.zeros(c_map.shape, np.uint8)
+    gray[inside] = np.round(np.clip(c_map[inside], 0.0, 1.0) * 255).astype(np.uint8)
+    alpha = np.where(inside, 255, 0).astype(np.uint8)
+    return np.stack([gray, alpha], axis=2)
+
+
+def build_pairs_doc(c_map, labels) -> dict:
+    """c_pairs.json 내용. 값은 소수 넷째 자리까지."""
+    from paper_theater.config import CFG
+    from paper_theater.pixel.band import compute_band_width_px
+    from paper_theater.pixel.inpaint import summarize_pair_confidence
+
+    band_px = compute_band_width_px(CFG.placement.gstar_mm)
+    pairs = summarize_pair_confidence(c_map, labels, band_px=band_px)
+    return {
+        "key": "앞-뒤 (a-b: a 가 b 를 가린다)",
+        "value": "a 안쪽에서 가장 가까운 경계가 b 와의 경계인 화소의 평균 c (NaN 제외)",
+        "gstar_mm": CFG.placement.gstar_mm,
+        "band_px": band_px,
+        "pairs": {k: round(v, 4) for k, v in pairs.items()},
+    }
 
 
 def main() -> int:
@@ -98,7 +131,13 @@ def main() -> int:
 
         c_map = fill_confidence(image, labels, tau_c_px=tau_px)
         texture = compute_region_texture(image, labels)
-        np.save(out_dir / "c_map.npy", c_map)
+        np.savez_compressed(out_dir / "c_map.npz", c_map=c_map)
+        Image.fromarray(encode_display_png(c_map)).save(out_dir / "c_map.png")
+        (out_dir / "c_pairs.json").write_text(
+            json.dumps(build_pairs_doc(c_map, labels), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
         inside = c_map[np.isfinite(c_map)]  # 띠 안 화소. 통계는 이것으로만 낸다
         meta = {
             "photo": source_path.name,
