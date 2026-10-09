@@ -39,9 +39,10 @@ L2-6(SLIC 세분)과 다르다. 저쪽은 정점 수가 모자랄 때 **아무 �
 
 입출력
 ------
-``split_region`` 은 다른 도메인이 부르는 **인터페이스**다 (4~6주차 체크리스트 C-2).
-라벨맵과 영역 번호를 받아 새 라벨맵과 절단선의 가시 길이를 돌려준다. 지금은 스텁이고
-실물은 L5-1 이다.
+``split_region`` 은 다른 도메인이 부르는 **인터페이스**다 (4~6주차 체크리스트 C-2, L5-1).
+라벨맵과 영역 번호를 받아 새 라벨맵과 절단선 길이를 돌려준다. 실사진 깊이에는 잡음이
+있어 최소 절단의 반쪽에 1 px 짜리 파편이 수십 개 붙는데, 판정 표본 10장에서는 그 때문에
+318개 영역 중 5개만 잘렸다. 그래서 파편은 반대쪽에 흡수시킨다 (``_absorb_fragments``).
 ``split_mask`` 는 그 아래에서 영역 하나를 bool 마스크 두 장으로 나눈다 (L3-9 구현.
 2026-10-04 에 ``split_region`` 에서 이름을 바꿨다 — 인터페이스와 이름이 겹쳐서다).
 ``split_labels`` 는 라벨맵 전체를 훑어 **계약을 지킨 새 라벨맵**을 만든다 —
@@ -152,6 +153,40 @@ def _compute_inscribed_radius_px(mask: np.ndarray) -> float:
     return float(distance_px.max())
 
 
+def _is_fragment(piece: np.ndarray, min_area_px: int, min_width_px: int) -> bool:
+    """조각이 최소 면적·폭을 못 지키는 파편인가."""
+    if int(piece.sum()) < min_area_px:
+        return True
+    return min_width_px > 1 and _compute_inscribed_radius_px(piece) < min_width_px / 2
+
+
+def _absorb_fragments(
+    near: np.ndarray, far: np.ndarray, min_area_px: int, min_width_px: int, max_rounds: int = 8
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """최소 면적·폭을 못 지키는 조각을 반대쪽에 흡수시킨다. 못 하면 ``None``.
+
+    실사진 깊이에는 잡음이 있어 최소 절단의 반쪽에 1 px 짜리 파편이 수십 개 붙는다.
+    파편은 자기 쪽과는 떨어져 있고 (떨어지지 않았으면 같은 성분이다) 반대쪽과만
+    맞닿아 있으므로, 반대쪽에 넘기면 그쪽 성분에 그대로 붙는다. 넘긴 뒤 반대쪽
+    조각이 다시 파편이 될 수 있어 양쪽이 모두 깨끗해질 때까지 되풀이한다.
+    ``max_rounds`` 안에 끝나지 않거나 한쪽이 비면 자르지 못한 것이다.
+    """
+    near = near.copy()
+    far = far.copy()
+    for _ in range(max_rounds):
+        is_changed = False
+        for side, other in ((near, far), (far, near)):
+            for box, piece in _find_pieces(side):
+                if _is_fragment(piece, min_area_px, min_width_px):
+                    side[box][piece] = False
+                    other[box][piece] = True
+                    is_changed = True
+        if not near.any() or not far.any():
+            return None
+        if not is_changed:
+            return near, far
+    return None
+
 def _collect_neighbor_pairs(
     depth_map: np.ndarray, mask: np.ndarray, node_index: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -259,65 +294,136 @@ def split_mask(
             return None
 
     # 반쪽 통째가 아니라 **4-연결 성분마다** 잰다. 끊어진 반쪽이 성분으로
-    # 갈린 뒤에야 최소 면적·폭을 어기는 경우가 있다.
-    for half in (near, far):
-        for _, piece in _find_pieces(half):
-            if int(piece.sum()) < min_area_px:
-                return None
-            if min_width_px > 1 and _compute_inscribed_radius_px(piece) < min_width_px / 2:
-                return None
-    return near, far
+    # 갈린 뒤에야 최소 면적·폭을 어기는 경우가 있다. 파편은 반대쪽에 흡수시키고,
+    # 흡수로도 안 되면 자르지 않는다 (제조 제약은 사후 처리로 미루지 않는다).
+    return _absorb_fragments(near, far, min_area_px, min_width_px)
+
+
+def _count_cut_pairs(new_labels: np.ndarray, mask: np.ndarray) -> int:
+    """영역 안에서 라벨이 다른 4-인접 화소 쌍의 수 = 절단선 길이 [px].
+
+    ``relation.boundary_lengths`` 와 같은 단위다 (경계 길이 = 4-인접 화소 쌍 개수).
+    """
+    horizontal = mask[:, :-1] & mask[:, 1:] & (new_labels[:, :-1] != new_labels[:, 1:])
+    vertical = mask[:-1, :] & mask[1:, :] & (new_labels[:-1, :] != new_labels[1:, :])
+    return int(horizontal.sum()) + int(vertical.sum())
+
+
+def _passes_sheet_width(new_labels: np.ndarray, mask: np.ndarray, piece_ids: list[int]) -> bool:
+    """자른 조각들이 재료 최소 폭 w_min(Y3-12 검사기)을 지키는가 (L5-2).
+
+    w_min(``optimization.min_sheet_width_mm``, J3-12)이 아직 정해지지 않았으면 검사를
+    건너뛰고 True 다. 그때까지는 화소 폭 ``min_region_width_px`` 만 지킨다.
+    영역의 경계 상자만 잘라 검사한다. 상자는 한 줄 여유를 두되 사진 가장자리에서는
+    자르지 않아, 가장자리를 재료로 보는 검사기의 규칙이 그대로 적용된다.
+    """
+    from paper_theater.config import is_tbd
+    from paper_theater.geometry.width import check_sheet_width
+
+    if is_tbd(CFG.optimization.min_sheet_width_mm):
+        return True
+    rows, cols = np.nonzero(mask)
+    box = (
+        slice(max(int(rows.min()) - 1, 0), min(int(rows.max()) + 2, mask.shape[0])),
+        slice(max(int(cols.min()) - 1, 0), min(int(cols.max()) + 2, mask.shape[1])),
+    )
+    dummy = -1
+    crop = np.where(mask[box], new_labels[box], dummy)
+    sheet = {dummy: 0}
+    sheet.update({piece_id: index + 1 for index, piece_id in enumerate(piece_ids)})
+    results = check_sheet_width(crop, sheet, mm_per_px=CFG.s_mm_per_px)
+    return all(r.ok for r in results if r.sheet != 0)
 
 
 def split_region(
-    labelmap: np.ndarray, region_id: int, depth: np.ndarray
-) -> tuple[np.ndarray, float] | None:
-    """영역 하나를 둘로 나눈 새 라벨맵과 절단선의 가시 길이. 지금은 **스텁** — 항상 ``None``.
+    labelmap: np.ndarray,
+    region_id: int,
+    depth: np.ndarray,
+    *,
+    smooth_weight: float | None = None,
+    min_depth_gap: float | None = None,
+) -> tuple[np.ndarray, int] | None:
+    """영역 하나를 둘로 나눈 새 라벨맵과 절단선 길이. 나눌 수 없으면 ``None``.
 
-    실물(L5-1)이 오기 전에 순환 처리 쪽(Y6-5)이 호출할 수 있게 시그니처만 고정해 둔
-    것이다. 실물이 와도 ``split_region(labelmap, region_id, depth)`` 시그니처와 아래
-    보장 · 오류 조건은 유지한다.
+    다른 도메인이 부르는 인터페이스다 (4~6주차 체크리스트 C-2, L5-1). 순환 처리
+    쪽(Y6-5)이 "이 영역을 자르면 비용이 얼마인가" 를 물을 때 쓴다. 자르는 것은
+    :func:`split_mask` (L3-9, 최소 절단) 이고 여기서는 라벨맵 계약과 거부 조건을 맡는다.
 
     입력
         labelmap: 영역 라벨맵 (정수 H×W). L1-6 출력 계약을 지킨 것 — 0..N-1 연속,
             한 라벨 = 4-연결 단일 성분, 빈틈 없음. 고치지 않는다.
         region_id: 나눌 영역의 라벨. ``labelmap`` 에 있어야 한다.
         depth: 깊이맵 (H×W, [0, 1], 클수록 멀다). ``labelmap`` 과 크기가 같아야 한다.
+        smooth_weight: 평활항 무게. 안 주면 ``CFG.pixel.split_smooth_weight``.
+        min_depth_gap: 자른 두 쪽의 중앙값 깊이 차 하한. 안 주면
+            ``CFG.pixel.split_min_depth_gap`` (병합 τ 와 같은 값).
 
     출력
         나눌 수 없으면 ``None``. 부르는 쪽은 병합으로 처리한다.
 
-        나눌 수 있으면 ``(new_labelmap, cut_visible_len)``.
+        나눌 수 있으면 ``(new_labelmap, cut_len_px)``.
 
         - ``new_labelmap``: ``labelmap`` 과 같은 모양 · dtype 의 새 배열. ``region_id`` 의
-          화소만 바뀐다. 가까운 쪽 조각이 ``region_id`` 를 물려받고 나머지 조각은
-          N, N+1, ... 을 새로 받는다 (N = 나누기 전 라벨 수). 계약(연속 · 4-연결 단일
-          성분 · 빈틈 없음)을 지킨다.
-        - ``cut_visible_len``: 절단선 중 관람자에게 보이는 길이 [px]. 분할 비용이다
-          (Y6-5 가 그대로 쓴다). 0 이상.
+          화소만 바뀐다. 가까운 쪽의 가장 큰 조각이 ``region_id`` 를 물려받고 나머지
+          조각은 N, N+1, ... 을 새로 받는다 (N = 나누기 전 라벨 수. 가까운 쪽 조각부터,
+          면적 큰 순). 계약(연속 · 4-연결 단일 성분 · 빈틈 없음)을 지킨다.
+        - ``cut_len_px``: 절단선 길이 [px] = 영역 안에서 라벨이 달라진 4-인접 화소 쌍의 수.
+          C-2 의 ``cut_visible_len`` 이다. 자르는 시점에는 두 조각이 어느 시트에 갈지 몰라
+          관람자에게 보이는 길이는 정할 수 없으므로 절단선 전체 길이를 준다. 보이는
+          길이는 배정 뒤 Y3-6(``metrics.seam_length``)이 같은 단위로 센다.
 
     보장
         - 입력 배열은 바뀌지 않는다.
-        - 돌려준 조각은 모두 ``min_region_area_px`` · ``min_region_width_px`` 와 재료
-          최소 폭(Y3-12 검사기)을 지킨다. 못 지키면 ``None`` 이다 (L5-2).
+        - 돌려준 조각은 모두 ``min_region_area_px`` · ``min_region_width_px`` 를 지킨다.
+          그보다 작은 파편은 반대쪽에 흡수된다 (:func:`_absorb_fragments`). w_min(Y3-12)이
+          정해지면 재료 최소 폭도 검사한다 (L5-2). 못 지키면 ``None`` 이다.
+        - 자른 두 쪽의 중앙값 깊이 차가 ``min_depth_gap`` 을 넘는다. 넘지 못하면 ``None``
+          이다 — 병합 규칙이 다시 합칠 두 영역을 만드는 셈이기 때문이다.
 
     오류
         ValueError: ``labelmap`` 이 2 차원 정수 배열이 아닐 때, ``depth`` 와 크기가 다를 때,
-            ``region_id`` 가 ``labelmap`` 에 없을 때.
-
-    더미 동작
-        입력만 검사하고 항상 ``None`` 을 돌려준다 (C-2 표: "분할 불가 반환 → 호출 쪽은
-        병합으로 처리").
+            ``region_id`` 가 ``labelmap`` 에 없을 때, ``smooth_weight`` 가 양수가 아닐 때.
     """
+    labelmap = np.asarray(labelmap)
+    depth = np.asarray(depth)
     if labelmap.ndim != 2 or not np.issubdtype(labelmap.dtype, np.integer):
         raise ValueError(
             f"labelmap 은 2 차원 정수 배열이어야 한다: shape={labelmap.shape}, dtype={labelmap.dtype}"
         )
     if depth.shape != labelmap.shape:
         raise ValueError(f"라벨맵 {labelmap.shape} 과 깊이맵 {depth.shape} 크기가 다르다")
-    if not (labelmap == region_id).any():
+    mask = labelmap == region_id
+    if not mask.any():
         raise ValueError(f"region_id {region_id} 가 라벨맵에 없다")
-    return None
+    if smooth_weight is None:
+        smooth_weight = CFG.pixel.split_smooth_weight
+    if min_depth_gap is None:
+        min_depth_gap = CFG.pixel.split_min_depth_gap
+
+    halves = split_mask(depth, mask, smooth_weight=smooth_weight)
+    if halves is None:
+        return None
+    near, far = halves
+    if float(np.median(depth[far]) - np.median(depth[near])) <= min_depth_gap:
+        return None
+
+    # 가까운 쪽 조각부터 면적 큰 순. 첫 조각이 region_id 를 물려받는다
+    pieces = []
+    for half in (near, far):
+        found = _find_pieces(half)
+        found.sort(key=lambda item: -int(item[1].sum()))
+        pieces.extend(found)
+    next_id = int(labelmap.max()) + 1
+    new_labels = labelmap.copy()
+    new_ids = [int(region_id)]
+    for box, piece in pieces[1:]:
+        new_labels[box][piece] = next_id
+        new_ids.append(next_id)
+        next_id += 1
+
+    if not _passes_sheet_width(new_labels, mask, new_ids):
+        return None
+    return new_labels, _count_cut_pairs(new_labels, mask)
 
 
 def is_gain_enough(before: float, after: float, min_gain: float) -> bool:
