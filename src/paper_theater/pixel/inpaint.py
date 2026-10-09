@@ -11,9 +11,11 @@ a 가 b 를 가릴 때, b 의 시트는 a 안쪽으로 띠 폭만큼 그림이 �
 (band.py). 그 자리는 사진에서 a 의 화소가 차지하고 있어 LaMa 로 지어낸다.
 
 - 채우는 자리(``band_mask``)는 ``band.compute_exposure_band`` 가 정한다.
-- 띠 폭은 하나로 주거나 (앞, 뒤) 쌍마다 따로 줄 수 있다. 안 주면 최대 띠 폭이다.
-  쌍별 간격 상한 g* 가 정해지면 ``band.compute_band_width_px(g*)`` 를 쌍마다 넘긴다
-  (``geometry.place`` 의 ``gstar`` 와 같은 (앞, 뒤) 키).
+- 띠 폭은 하나로 주거나 (앞, 뒤) 쌍마다 따로 줄 수 있다. 안 주면 **g* 에서 드러나는 폭**
+  ``band.compute_band_width_px(CFG.placement.gstar_mm)`` (7 mm 에서 약 17.6 px) 이다 (#106).
+  시트 간격이 g* 를 넘지 않으므로 그보다 넓게 채울 일이 없다. #88 때는 g* 가 미정이라
+  최대 띠 폭(약 126 px)이었다. 쌍별 간격이 정해지면 ``compute_band_width_px(gap)`` 를
+  쌍마다 넘긴다 (``geometry.place`` 의 ``gstar`` 와 같은 (앞, 뒤) 키).
 - LaMa 에는 띠만이 아니라 **앞 영역 전체**를 지운 것으로 넘긴다(``hole_mask``).
   띠만 지우면 띠 바깥에 남은 앞 물체를 보고 그 물체를 띠 안으로 이어 그린다.
 - 사진 전체가 아니라 띠 둘레만 잘라서 넘긴다. CPU 에서 1024 px 한 장에 20 초쯤
@@ -327,9 +329,11 @@ def _check_uint8_image(image: np.ndarray) -> None:
 def _resolve_pair_band_px(
     band_px: float | Mapping[tuple[int, int], float] | None, front_id: int, back_id: int
 ) -> float:
-    """(앞, 뒤) 쌍에 쓸 띠 폭 [px]. 하나로 준 값, 쌍별 값, 또는 최대 띠 폭."""
+    """(앞, 뒤) 쌍에 쓸 띠 폭 [px]. 하나로 준 값, 쌍별 값, 또는 g* 에서 드러나는 폭."""
+    from paper_theater.pixel.band import compute_band_width_px
+
     if band_px is None:
-        return CFG.max_exposure_band_px
+        return compute_band_width_px(CFG.placement.gstar_mm)
     if isinstance(band_px, Mapping):
         if (front_id, back_id) not in band_px:
             raise ValueError(f"쌍 ({front_id}, {back_id}) 의 띠 폭이 band_px 에 없다")
@@ -355,7 +359,7 @@ def build_fill_plans(
             ``band.to_occlusion_pairs`` 로 바꿔서 넘긴다. 같은 쌍이 여러 번 와도 된다.
         band_px: 띠 폭 [px]. 숫자 하나면 모든 쌍에 그 폭을 쓴다. ``{(앞, 뒤): 폭}``
             이면 쌍마다 그 폭을 쓴다 (``geometry.place`` 의 ``gstar`` 와 같은 키).
-            안 주면 최대 띠 폭 ``CFG.max_exposure_band_px``.
+            안 주면 g* 에서 드러나는 폭 ``band.compute_band_width_px(CFG.placement.gstar_mm)``.
 
     출력
         뒤 영역 id → ``FillPlan``. 띠가 비는 쌍(맞닿지 않은 쌍)은 빠진다. 가리는
