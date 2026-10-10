@@ -9,7 +9,8 @@
     Σ_v  unary[v][sheet[v]]                       영역별·시트별 비용 (예은 Y5-7 비용표)
   + Σ_(u,v)  w_uv · [sheet[u] == sheet[v]]        같은 시트에 놓인 가림 쌍의 벌점 (선택)
 
-이고, 순서 제약 ``sheet[u] ≤ sheet[v]`` (u 가 앞) 는 반드시 지킨다. 이것은 Y4-6 정수계획
+이고, 순서 제약 ``sheet[u] ≤ sheet[v]`` (u 가 앞) 와 간격 상한 ``sheet[v] − sheet[u] ≤ G_uv``
+(인접 쌍, G = g*/g_min = 7 mm ÷ 3 mm = 2) 는 반드시 지킨다. 이것은 Y4-6 정수계획
 (``graph/assign_ilp.py``) 에서 연결성 절단면을 뺀 것과 같은 문제다 — 거기의 목적
 ``min Σ w·(1 − sep)`` 는 ``unary = 0`` 에 벌점 ``w`` 를 둔 특수한 경우다. 연결성(한 시트 안의
 영역이 이어져야 함)과 최소 폭 항은 범위 밖이다.
@@ -26,9 +27,12 @@
 - 벌점 ``w_uv`` (u 가 앞): ``n(u, k) → n(v, k+1)`` 용량 ``w``, ``k = 0..K-1``. 이 간선이 잘리는
   것은 ``sheet[u] ≥ k`` 이고 ``sheet[v] ≤ k`` 일 때뿐이고, 순서 제약 아래서는 곧
   ``sheet[u] = sheet[v] = k`` 다. 쌍마다 많아야 하나가 잘린다
+- 간격 상한 ``sheet[v] − sheet[u] ≤ G``: ``n(v, k+G) → n(u, k)`` 무한대. v 가 ``≥ k+G`` 인데
+  u 가 ``< k`` 이면 무한대가 잘리므로 금지된다
 
-최소 절단 값이 곧 최소 비용이다. 순서 제약은 ``≤`` 라 어떤 입력에서도 가능한 배정이 있다
-(모두 시트 0). 그래서 무한대 간선은 잘리지 않아야 하고, 잘렸다면 구성이 틀린 것이다.
+최소 절단 값이 곧 최소 비용이다. 순서 제약은 ``≤`` 이고 간격 상한은 위쪽만 막으므로 어떤
+입력에서도 가능한 배정이 있다 (모두 시트 0). 그래서 무한대 간선은 잘리지 않아야 하고,
+잘렸다면 구성이 틀린 것이다.
 
 음수 비용은 영역마다 최솟값을 빼서 0 이상으로 만들고, 뺀 만큼 총비용에 되돌린다.
 용량은 실수(float) 그래프를 쓴다. 비용표의 단위는 부르는 쪽이 정한다 (px 든 mm 든 섞지만
@@ -114,6 +118,7 @@ def solve_ishikawa(
     order: Iterable[tuple[int, int]] = (),
     *,
     same_sheet_penalty: Mapping[tuple[int, int], float] | None = None,
+    max_gap: Mapping[tuple[int, int], int] | None = None,
 ) -> IshikawaResult:
     """영역별·시트별 비용표와 순서 제약으로 최소 비용 배정을 구한다.
 
@@ -125,6 +130,9 @@ def solve_ishikawa(
         same_sheet_penalty: ``{(u, v): w}``. u 가 앞인 쌍이 같은 시트에 놓이면 ``w`` 를 더한다.
             **``(u, v)`` 는 ``order`` 에도 들어 있어야 한다** — 순서 제약 없이는 간선 구성이
             "같은 시트" 를 정확히 세지 못한다. 빠져 있으면 오류.
+        max_gap: ``{(u, v): G}``. ``sheet[v] − sheet[u] ≤ G`` 를 강제한다 (Y4-6 의 간격 상한.
+            인접 가림 쌍에 ``g*/g_min = 2``). ``(u, v)`` 는 ``order`` 에 있어야 하고 ``G ≥ 0``
+            인 정수다. ``G ≥ K-1`` 이면 제약이 없는 것과 같다.
 
     출력
         :class:`IshikawaResult`. ``sheet`` 는 ``{region_id: sheet}``, ``cost`` 는 정의대로 센 값과
@@ -132,9 +140,9 @@ def solve_ishikawa(
 
     오류
         ValueError: 입력이 맞지 않을 때 (시트 수가 영역마다 다름, 비용표에 없는 영역, 음수 벌점,
-            순서 제약에 없는 벌점 쌍 등).
-        RuntimeError: 무한대 간선이 잘렸을 때. ``≤`` 제약은 항상 만족시킬 수 있으므로 일어나면
-            안 되는 일이고, 그래프 구성의 오류다.
+            순서 제약에 없는 벌점·간격 쌍, 음수나 정수가 아닌 간격 등).
+        RuntimeError: 무한대 간선이 잘렸을 때. ``≤`` 와 간격 상한은 모두 시트 0 으로 항상
+            만족시킬 수 있으므로 일어나면 안 되는 일이고, 그래프 구성의 오류다.
     """
     import maxflow
 
@@ -145,6 +153,14 @@ def solve_ishikawa(
     for pair in penalty:
         if pair not in order_set:
             raise ValueError(f"벌점 쌍 {pair} 가 순서 제약에 없다")
+    gaps = {}
+    for (u, v), gap in (max_gap or {}).items():
+        pair = (int(u), int(v))
+        if pair not in order_set:
+            raise ValueError(f"간격 상한 쌍 {pair} 가 순서 제약에 없다")
+        if isinstance(gap, bool) or int(gap) != gap or gap < 0:
+            raise ValueError(f"간격 상한은 0 이상의 정수여야 한다: {pair} = {gap}")
+        gaps[pair] = int(gap)
 
     ids = sorted(int(v) for v in unary)
     # 음수 비용은 영역마다 최솟값을 빼 0 이상으로 만든다. 총비용은 원래 표로 다시 센다
@@ -182,6 +198,11 @@ def solve_ishikawa(
         for k in range(1, num_sheets):
             graph.add_edge(node(u, k), node(v, k), infinity, 0.0)
 
+    # 간격 상한 sheet[v] − sheet[u] ≤ G: n(v,k+G) → n(u,k) 무한대 (k+G ≤ K-1 인 k 만)
+    for (u, v), gap in gaps.items():
+        for k in range(1, num_sheets - gap):
+            graph.add_edge(node(v, k + gap), node(u, k), infinity, 0.0)
+
     # 벌점: n(u,k) → n(v,k+1) 용량 w. k=0 은 source 에서, k=K-1 은 sink 로
     for (u, v), w in penalty.items():
         if w == 0.0:
@@ -192,7 +213,7 @@ def solve_ishikawa(
         graph.add_tedge(node(u, chain), 0.0, w)  # k = K-1: n(u,K-1) → sink
 
     flow = graph.maxflow()
-    if flow >= infinity:  # ≤ 제약은 모두 시트 0 으로 항상 만족되므로 여기 오면 구성 오류다
+    if flow >= infinity:  # ≤ 와 간격 상한은 모두 시트 0 으로 항상 만족되므로 여기 오면 구성 오류다
         raise RuntimeError(f"무한대 간선이 잘렸다: flow={flow}, 유한 용량 합={finite_total}")
 
     # sheet[v] = source 쪽에 남은 사슬 노드 수. get_segment 가 0 이면 source 쪽

@@ -13,14 +13,16 @@ import pytest
 from paper_theater.graph.ishikawa import IshikawaResult, solve_ishikawa, total_cost
 
 
-def brute_force(unary, order, penalty=None):
-    """모든 배정을 훑어 순서 제약을 지키는 것 중 최소 비용. (비용, 그 비용의 배정 수)."""
+def brute_force(unary, order, penalty=None, max_gap=None):
+    """모든 배정을 훑어 순서·간격 제약을 지키는 것 중 최소 비용. (비용, 그 비용의 배정 수)."""
     ids = sorted(unary)
     k = len(next(iter(unary.values())))
     best, count = None, 0
     for choice in itertools.product(range(k), repeat=len(ids)):
         sheet = dict(zip(ids, choice, strict=True))
         if any(sheet[u] > sheet[v] for u, v in order):
+            continue
+        if any(sheet[v] - sheet[u] > g for (u, v), g in (max_gap or {}).items()):
             continue
         cost = total_cost(unary, sheet, penalty)
         if best is None or cost < best - 1e-9:
@@ -44,24 +46,26 @@ def _random_case(rng, num_regions, num_sheets, *, negative=False, with_penalty=T
         for pair in order:
             if rng.random() < 0.6:
                 penalty[pair] = float(rng.integers(0, 8))
-    return unary, order, penalty
+    gaps = {pair: int(rng.integers(0, 3)) for pair in order if rng.random() < 0.5}
+    return unary, order, penalty, gaps
 
 
-def _check_order(sheet, order):
+def _check_order(sheet, order, gaps=None):
     assert all(sheet[u] <= sheet[v] for u, v in order)
+    assert all(sheet[v] - sheet[u] <= g for (u, v), g in (gaps or {}).items())
 
 
 @pytest.mark.parametrize("seed", range(30))
 def test_matches_brute_force_on_random_small_graphs(seed):
     rng = np.random.default_rng(seed)
-    unary, order, penalty = _random_case(
+    unary, order, penalty, gaps = _random_case(
         rng, int(rng.integers(5, 7)), int(rng.integers(3, 5)), negative=bool(seed % 3 == 0)
     )
-    got = solve_ishikawa(unary, order, same_sheet_penalty=penalty)
-    best, _ = brute_force(unary, order, penalty)
+    got = solve_ishikawa(unary, order, same_sheet_penalty=penalty, max_gap=gaps)
+    best, _ = brute_force(unary, order, penalty, gaps)
     assert got.cost == pytest.approx(best)
     assert got.cost == pytest.approx(total_cost(unary, got.sheet, penalty))  # 비용이 배정과 맞는다
-    _check_order(got.sheet, order)
+    _check_order(got.sheet, order, gaps)
     assert set(got.sheet) == set(unary) and all(0 <= s < got.num_sheets for s in got.sheet.values())
 
 
@@ -108,6 +112,24 @@ def test_penalty_counts_once_per_pair_at_every_sheet():
         assert got.cost == pytest.approx(3.0)
 
 
+def test_max_gap_caps_the_sheet_distance():
+    """간격 상한: v 가 u 보다 G 장 넘게 뒤로 가지 못한다 (인접 쌍의 g*/g_min = 2)."""
+    unary = {1: [0.0, 9.0, 9.0, 9.0], 2: [9.0, 9.0, 9.0, 0.0]}  # 혼자라면 (0, 3)
+    free = solve_ishikawa(unary, [(1, 2)])
+    assert free.sheet == {1: 0, 2: 3}
+    capped = solve_ishikawa(unary, [(1, 2)], max_gap={(1, 2): 2})
+    assert capped.sheet[2] - capped.sheet[1] <= 2
+    assert capped.cost == pytest.approx(brute_force(unary, [(1, 2)], None, {(1, 2): 2})[0])
+    loose = solve_ishikawa(unary, [(1, 2)], max_gap={(1, 2): 3})
+    assert loose.sheet == free.sheet  # G ≥ K-1 이면 제약이 없는 것과 같다
+
+
+def test_max_gap_zero_forces_the_same_sheet():
+    unary = {1: [0.0, 5.0], 2: [5.0, 0.0]}
+    got = solve_ishikawa(unary, [(1, 2)], max_gap={(1, 2): 0})
+    assert got.sheet[1] == got.sheet[2] and got.cost == pytest.approx(5.0)
+
+
 def test_negative_costs_are_handled():
     unary = {1: [-3.0, -1.0], 2: [2.0, -4.0]}
     got = solve_ishikawa(unary, [(1, 2)])
@@ -142,3 +164,16 @@ def test_cyclic_order_constraints_are_satisfiable_on_one_sheet():
 def test_rejects_bad_input(unary, order, penalty):
     with pytest.raises(ValueError):
         solve_ishikawa(unary, order, same_sheet_penalty=penalty)
+
+
+@pytest.mark.parametrize(
+    "order, gaps",
+    [
+        ([], {(1, 2): 1}),  # 순서 제약 없는 간격 쌍
+        ([(1, 2)], {(1, 2): -1}),  # 음수
+        ([(1, 2)], {(1, 2): 1.5}),  # 정수가 아니다
+    ],
+)
+def test_rejects_bad_gap(order, gaps):
+    with pytest.raises(ValueError):
+        solve_ishikawa({1: [0.0, 1.0], 2: [0.0, 1.0]}, order, max_gap=gaps)
