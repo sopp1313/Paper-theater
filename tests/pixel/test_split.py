@@ -375,13 +375,13 @@ def test_split_region_splits_at_the_step_and_reports_cut_length():
     labels_before, depth_before = labels.copy(), depth.copy()
     got = split_region(labels, 0, depth)
     assert got is not None
-    new_labels, cut_len_px = got
+    new_labels, cut_visible_len = got
     assert np.array_equal(labels, labels_before) and np.array_equal(depth, depth_before)
     assert new_labels.shape == labels.shape and new_labels.dtype == labels.dtype
     assert (new_labels[:, :28] == 0).all(), "가까운 쪽이 region_id 를 물려받는다"
     assert (new_labels[:, 28:44] == 2).all(), "먼 쪽은 N = 2 를 새로 받는다"
     assert np.array_equal(new_labels[:, 44:], labels[:, 44:]), "다른 영역은 그대로다"
-    assert cut_len_px == H  # 세로 절단선 하나 = 행마다 가로 쌍 하나
+    assert cut_visible_len == H  # 세로 절단선 하나 = 행마다 가로 쌍 하나
     _contract(new_labels)
 
 
