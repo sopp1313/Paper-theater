@@ -208,6 +208,16 @@ def test_place_ignores_deleted_and_undecided():
     assert list(z.values()) == pytest.approx([0.0, 25.0, 50.0], abs=TOL)
 
 
+def test_place_adj_scope_ignores_nonadj_edges():
+    # 0 → 1 은 비인접. adj 배정이 순서를 뒤집어도 scope="adj" 면 제약도 위반도 아니다
+    g = make_graph(2)
+    g.add_edge(Edge(0, 1, 1.0, "nonadj"))
+    z = place({0: 1, 1: 0}, g, consts(), scope="adj")
+    assert list(z.values()) == pytest.approx([0.0, 50.0], abs=TOL)
+    with pytest.raises(ValueError, match="violates order"):
+        place({0: 1, 1: 0}, g, consts(), scope="all")
+
+
 def test_place_single_sheet():
     assert place({0: 0, 1: 0}, make_graph(2, [(0, 1)]), consts()) == {0: 0.0}
 

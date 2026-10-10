@@ -46,6 +46,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from paper_theater.config import CFG, Config
+from paper_theater.graph.cycles import EdgeScope, scope_graph
 from paper_theater.graph.structures import RegionGraph
 
 __all__ = [
@@ -199,6 +200,8 @@ def place(
     assignment: Mapping[int, int],
     graph: RegionGraph,
     consts: Config | None = None,
+    *,
+    scope: EdgeScope = "all",
 ) -> dict[int, float]:
     """시트별 z [mm]. 가림 관계가 있는 시트 쌍마다 간격 상한 g* 를 건다.
 
@@ -208,6 +211,9 @@ def place(
             시트 쌍 제약이 된다. 삭제 간선과 방향 미정 쌍은 쓰지 않는다.
         consts: ``output.T_mm``, ``output.g_min_mm``, ``placement.gstar_mm`` 을
             읽는다. 생략하면 ``CFG``.
+        scope: 제약으로 쓸 간선 범위 (``cycles.scope_graph``). 배정을 낸 scope 와
+            같아야 한다. ``"adj"`` 배정은 비인접 간선을 지키지 않으므로 ``"all"``
+            로 부르면 그 간선에서 순서 위반 ValueError 가 난다.
 
     출력
         시트 번호 → z [mm]. 키는 ``0..K-1`` 전부 (K = 가장 큰 시트 번호 + 1,
@@ -233,7 +239,8 @@ def place(
     if missing:
         raise ValueError(f"regions {missing} have no sheet")
 
-    pairs = sheet_pairs(assignment, graph.nx.edges, float(consts.placement.gstar_mm))
+    edges = scope_graph(graph, scope).edges
+    pairs = sheet_pairs(assignment, edges, float(consts.placement.gstar_mm))
     K = max(assignment.values()) + 1
     p = place_sheets(K, pairs, g_min=consts.output.g_min_mm, T_mm=consts.output.T_mm)
     return {k: float(z) for k, z in enumerate(p.z_mm)}
