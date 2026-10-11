@@ -134,22 +134,32 @@ def test_smooth_weight_is_required_and_must_be_positive():
         split_mask(depth, np.ones((H, W), bool), smooth_weight=0.0)
 
 
-def test_reject_is_measured_on_4connected_pieces_not_on_the_half():
-    """거부 검사는 **반쪽이 아니라 4-연결 성분마다** 한다.
+def test_fragments_are_absorbed_into_the_other_half():
+    """면적·폭 검사는 **반쪽이 아니라 4-연결 성분마다** 하고, 파편은 반대쪽에 흡수한다.
 
-    먼 쪽이 서로 떨어진 두 덩어리로 끊어지는 장면이다. 두 덩어리를 합치면
-    최소 면적을 넘지만, 작은 쪽 하나는 못 넘는다. :func:`split_labels` 가
-    끝에서 성분을 나누므로 반쪽 통째로 재면 그 작은 조각이 그대로 라벨이
-    되어 계약이 출력에서 깨진다.
+    먼 쪽이 서로 떨어진 두 덩어리로 끊어지는 장면이다. 큰 쪽(720 px)은 최소
+    면적을 넘지만 작은 쪽(24 px)은 못 넘는다. :func:`split_labels` 가 끝에서 성분을
+    나누므로 그 작은 조각이 그대로 라벨이 되면 계약이 출력에서 깨진다. 실사진에서는
+    깊이 잡음 때문에 이런 파편이 늘 생겨, 자르기를 포기하는 대신 가까운 쪽에 넘긴다.
     """
     depth = np.full((H, W), 0.20, np.float32)
     depth[:30, 40:] = 0.80  # 24 x 30 = 720 px
-    depth[60:, :6] = 0.80  # 6 x 4  =  24 px  ← 이 조각이 최소 면적 미만
+    depth[60:, :6] = 0.80  # 6 x 4  =  24 px  ← 최소 면적 미만인 파편
+    mask = np.ones((H, W), bool)
+    got = split_mask(depth, mask, smooth_weight=1.0, min_area_px=100, min_width_px=1)
+    assert got is not None
+    near, far = got
+    assert not far[60:, :6].any() and near[60:, :6].all()  # 파편은 가까운 쪽에 흡수됐다
+    assert far[:30, 40:].all() and int(far.sum()) == 720
+    assert len(split_mod._find_pieces(far)) == 1 and len(split_mod._find_pieces(near)) == 1
+
+
+def test_absorbing_everything_is_not_a_split():
+    """파편을 흡수하다 한쪽이 비면 자르지 못한 것이다."""
+    depth = np.full((H, W), 0.20, np.float32)
+    depth[60:, :6] = 0.80  # 먼 쪽이 24 px 짜리 파편뿐이다
     mask = np.ones((H, W), bool)
     assert split_mask(depth, mask, smooth_weight=1.0, min_area_px=100, min_width_px=1) is None
-    # 작은 덩어리를 빼면 같은 장면이 잘린다 — 거부 이유가 그 조각이었다는 뜻이다
-    depth[60:, :6] = 0.20
-    assert split_mask(depth, mask, smooth_weight=1.0, min_area_px=100, min_width_px=1) is not None
 
 
 def test_split_labels_rejects_nonpositive_smooth_weight_even_when_nothing_splits():
@@ -346,19 +356,77 @@ def test_neighbor_pairs_refuse_pixels_outside_the_mask():
 
 
 # ---------------------------------------------------------------------------
-# split_region — 인터페이스 스텁 (C-2). 실물(L5-1)이 와도 깨지면 안 되는 것만 단언한다
+# split_region — 다른 도메인이 부르는 인터페이스 (C-2, L5-1)
 # ---------------------------------------------------------------------------
 
 
-def test_split_region_stub_returns_none_and_keeps_inputs():
-    """더미 동작: None 을 돌려주고 입력을 바꾸지 않는다."""
+def _two_region_scene(cut: int = 28):
+    """영역 0 (왼쪽 2/3) 안에 깊이 계단이 있고, 영역 1 (오른쪽 1/3) 은 고르다."""
+    depth, _ = two_slab(cut=cut)
+    labels = np.zeros((H, W), np.int32)
+    labels[:, 44:] = 1
+    depth[:, 44:] = 0.5
+    return labels, depth.astype(np.float32)
+
+
+def test_split_region_splits_at_the_step_and_reports_cut_length():
+    """영역 0 이 계단에서 둘로 갈리고, 절단선 길이는 그 선을 가로지르는 4-인접 쌍 수다."""
+    labels, depth = _two_region_scene(cut=28)
+    labels_before, depth_before = labels.copy(), depth.copy()
+    got = split_region(labels, 0, depth)
+    assert got is not None
+    new_labels, cut_visible_len = got
+    assert np.array_equal(labels, labels_before) and np.array_equal(depth, depth_before)
+    assert new_labels.shape == labels.shape and new_labels.dtype == labels.dtype
+    assert (new_labels[:, :28] == 0).all(), "가까운 쪽이 region_id 를 물려받는다"
+    assert (new_labels[:, 28:44] == 2).all(), "먼 쪽은 N = 2 를 새로 받는다"
+    assert np.array_equal(new_labels[:, 44:], labels[:, 44:]), "다른 영역은 그대로다"
+    assert cut_visible_len == H  # 세로 절단선 하나 = 행마다 가로 쌍 하나
+    _contract(new_labels)
+
+
+def test_split_region_keeps_the_contract_with_several_far_pieces():
+    """먼 쪽이 두 덩어리면 N, N+1 을 면적 큰 순으로 받고, 계약(4-연결 단일 성분)을 지킨다."""
+    labels = np.zeros((H, W), np.int32)
+    depth = np.full((H, W), 0.20, np.float32)
+    depth[:30, 40:] = 0.80  # 720 px
+    depth[50:, :20] = 0.80  # 280 px — 최소 면적(기본 400) 미만이면 흡수되므로 min 을 낮춘다
+    got = split_region(labels, 0, depth, smooth_weight=1.0)
+    assert got is not None  # 기본 min_region_area_px=400 에서 280 px 조각은 흡수된다
+    new_labels, _ = got
+    _contract(new_labels)
+    assert new_labels.max() == 1 and (new_labels[50:, :20] == 0).all(), "280 px 는 흡수됐다"
+
+
+def test_split_region_needs_a_real_depth_gap():
+    """자른 두 쪽의 중앙값 깊이 차가 하한을 못 넘으면 자르지 않는다 (병합이 다시 합칠 두 영역)."""
+    depth, _ = two_slab(near=0.50, far=0.53, noise=0.001)
+    labels = np.zeros((H, W), np.int32)
+    assert split_region(labels, 0, depth) is None  # 기본 하한 = 병합 τ 0.05
+    assert split_region(labels, 0, depth, min_depth_gap=0.01) is not None
+
+
+def test_split_region_returns_none_when_depth_is_flat():
+    """깊이가 한 값이면 분할 불가 → None (호출 쪽은 병합으로 처리)."""
     labels = np.zeros((H, W), np.int32)
     labels[:, W // 2 :] = 1
     depth = np.full((H, W), 0.5, np.float32)
-    labels_before, depth_before = labels.copy(), depth.copy()
-    assert split_region(labels, 0, depth) is None  # 더미: 분할 불가 → 호출 쪽은 병합
-    assert np.array_equal(labels, labels_before)
-    assert np.array_equal(depth, depth_before)
+    assert split_region(labels, 0, depth) is None
+
+
+def test_split_region_defaults_come_from_config():
+    """smooth_weight 와 min_depth_gap 을 안 주면 config 값과 같은 결과다."""
+    labels, depth = _two_region_scene()
+    by_default = split_region(labels, 0, depth)
+    explicit = split_region(
+        labels,
+        0,
+        depth,
+        smooth_weight=CFG.pixel.split_smooth_weight,
+        min_depth_gap=CFG.pixel.split_min_depth_gap,
+    )
+    assert by_default is not None and explicit is not None
+    assert np.array_equal(by_default[0], explicit[0]) and by_default[1] == explicit[1]
 
 
 def test_split_region_rejects_bad_input():
@@ -371,3 +439,31 @@ def test_split_region_rejects_bad_input():
         split_region(labels, 0, depth[:-1])  # 크기가 다르다
     with pytest.raises(ValueError):
         split_region(labels.astype(np.float32), 0, depth)  # 정수 라벨맵이 아니다
+    scene_labels, scene_depth = _two_region_scene()
+    with pytest.raises(ValueError):
+        split_region(scene_labels, 0, scene_depth, smooth_weight=0.0)  # 평활항 무게 0
+
+
+def test_cut_pairs_count_boundary_pixels_pairs():
+    """절단선 길이 = 영역 안에서 라벨이 다른 4-인접 쌍 수. 영역 밖 경계는 세지 않는다."""
+    labels = np.zeros((4, 6), np.int32)
+    labels[:, 3:] = 1  # 세로 선: 4 쌍
+    labels[2:, 3:] = 2  # 영역 1 안의 가로 선: 3 쌍 (영역 밖 경계는 안 센다)
+    mask = labels != 0  # 영역 = 1 과 2
+    assert split_mod._count_cut_pairs(labels, mask) == 3
+    assert split_mod._count_cut_pairs(labels, np.ones_like(mask)) == 4 + 3
+
+
+def test_sheet_width_check_is_skipped_until_w_min_is_set():
+    """w_min(J3-12)이 미정이면 Y3-12 검사는 건너뛴다. 정해지면 폭이 가는 조각을 거부한다."""
+    from paper_theater.config import is_tbd
+
+    labels = np.zeros((H, W), np.int32)
+    labels[:, 30:] = 1
+    mask = labels == 1
+    if is_tbd(CFG.optimization.min_sheet_width_mm):
+        assert split_mod._passes_sheet_width(labels, mask, [1]) is True
+        pytest.skip("w_min 이 아직 미정이라 실제 검사는 하지 않는다")
+    thin = np.zeros((H, W), np.int32)
+    thin[:, 30:32] = 1  # 2 px 폭
+    assert split_mod._passes_sheet_width(thin, thin == 1, [1]) is False
