@@ -1,6 +1,7 @@
 """시트 연결성 (Y5-1) 과 같은 시트 강제 영역 (Y5-4 의 축소).
 
 담당: 이예은 · 작업 항목: Y5-1, Y5-4. 화소 단위 판정과의 일치는 fixtures/v1 로 확인한다.
+연결 기준 (J1-12): 재료 최소 폭 1 mm 이상으로 맞닿아야 이어진 것이다.
 """
 
 from __future__ import annotations
@@ -9,16 +10,19 @@ import numpy as np
 import pytest
 from scipy.ndimage import label as label_components
 
+from paper_theater.config import CFG
 from paper_theater.graph.acyclic import contract_merge_groups, resolve_cycles
 from paper_theater.graph.adjacency import build_adjacency
 from paper_theater.graph.connectivity import (
     Connectivity,
     anchored_from_labels,
+    anchored_on_frame_ring,
     boundary,
     connectivity_from_graph,
     contract_connectivity,
     find_unanchored,
     forced_groups,
+    frame_connectivity,
     restrict_connectivity,
     separator,
     unreachable,
@@ -28,6 +32,9 @@ from paper_theater.io.fixtures import load_fixture_v1
 from paper_theater.io.sources import JUDGED_SAMPLE
 
 _CROSS = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], np.uint8)
+
+ONE_MM_PX = 1.0 / CFG.s_mm_per_px
+"""다리 실험의 최소 폭 1 mm [px] (≈ 6.92). config 의 w_min 이 확정되기 전이라 여기서 직접 만든다."""
 
 
 def conn_of(n: int, pairs, anchored) -> Connectivity:
@@ -90,6 +97,105 @@ def test_anchored_from_labels_band():
         anchored_from_labels(labels, -1)
     with pytest.raises(ValueError):
         anchored_from_labels(labels[0], 1)
+
+
+def test_from_graph_drops_contacts_narrower_than_the_minimum():
+    g = graph_of(5, frame=(0,))
+    g.add_edge(Edge(0, 1, 5.0, "adj", 7))
+    g.add_edge(Edge(1, 2, 5.0, "adj", 6))  # 6 px — 6.92 px 에 못 미친다
+    g.add_edge(Edge(3, 2, 4.0, "adj", 3, deleted=True))
+    g.add_undecided(Undecided(3, 4, "adj", 20))
+    assert connectivity_from_graph(g).pairs == {(0, 1), (1, 2), (2, 3), (3, 4)}
+    narrow = connectivity_from_graph(g, min_contact_px=ONE_MM_PX)
+    assert narrow.pairs == {(0, 1), (3, 4)}
+    assert narrow.vertices == frozenset(range(5))  # 정점은 그대로, 이웃만 줄어든다
+    assert connectivity_from_graph(g, min_contact_px=7).pairs == {(0, 1), (3, 4)}
+    assert connectivity_from_graph(g, min_contact_px=7.5).pairs == {(3, 4)}
+    with pytest.raises(ValueError):
+        connectivity_from_graph(g, min_contact_px=-1)
+
+
+def ring_map() -> np.ndarray:
+    """12 × 12, 프레임 띠 1 px. 안쪽 경계선은 테두리 거리 1 인 10 × 10 고리 (36 화소) 다."""
+    labels = np.zeros((12, 12), np.int32)
+    labels[1:4, 1:4] = (
+        1  # 왼쪽 위 모서리를 감싼다 — 위 변 3 + 왼쪽 변 2, 고리의 시작점에 걸친다
+    )
+    labels[1, 6] = labels[1, 8] = 2  # 위 변에 1 px 씩 두 군데 (합 2, 연속 1)
+    labels[5:7, 10] = 3  # 오른쪽 변에 연속 2 px
+    labels[0, 5] = 4  # 띠 안에만 있고 안쪽 경계선에는 닿지 않는다
+    labels[6, 6] = 5  # 한가운데 — 프레임에서 멀다
+    return labels
+
+
+def test_frame_ring_counts_the_longest_continuous_run():
+    labels = ring_map()
+    ring = {"min_contact_px": 2, "band_px": 1}
+    # 1: 모서리를 감싸 5 px 연속, 3: 2 px 연속, 0 (배경): 긴 구간. 2 는 합이 2 여도 연속은 1 이다
+    assert anchored_on_frame_ring(labels, **ring) == {0, 1, 3}
+    assert anchored_on_frame_ring(labels, min_contact_px=1, band_px=1) == {0, 1, 2, 3}
+    # 띠 안에 화소가 있어도 (F2) 안쪽 경계선에 닿지 않으면 고정이 아니다
+    assert 4 in anchored_from_labels(labels, 1)
+    assert 4 not in anchored_on_frame_ring(labels, min_contact_px=1, band_px=1)
+
+
+def test_frame_ring_is_a_loop_not_four_sides():
+    labels = ring_map()
+    # 영역 1 은 위 변에 3 px, 왼쪽 변에 2 px — 변마다 세면 3 이지만 고리로는 5 px 한 구간이다.
+    # 고리를 펴는 시작점 (왼쪽 위 모서리) 에 걸쳐 있어도 둘로 쪼개지지 않는다
+    assert 1 in anchored_on_frame_ring(labels, min_contact_px=5, band_px=1)
+    assert 1 not in anchored_on_frame_ring(labels, min_contact_px=6, band_px=1)
+    # 다른 세 모서리도 마찬가지 (오른쪽 아래를 감싸는 영역)
+    labels[8:11, 8:11] = 6
+    assert 6 in anchored_on_frame_ring(labels, min_contact_px=5, band_px=1)
+    assert 6 not in anchored_on_frame_ring(labels, min_contact_px=6, band_px=1)
+
+
+def test_frame_ring_edge_cases():
+    full = np.full(
+        (8, 8), 7, np.int32
+    )  # 한 영역이 고리를 다 차지한다 — 고리 전체가 한 구간
+    assert anchored_on_frame_ring(full, min_contact_px=3, band_px=1) == {7}
+    assert anchored_on_frame_ring(full, min_contact_px=20, band_px=1) == {
+        7
+    }  # 고리 = 20 화소
+    assert anchored_on_frame_ring(full, min_contact_px=21, band_px=1) == set()
+    # 띠 폭은 올림해서 화소 줄을 고른다 (0.5 px 띠 → 테두리 거리 1 인 줄)
+    labels = ring_map()
+    assert anchored_on_frame_ring(labels, min_contact_px=2, band_px=0.5) == {0, 1, 3}
+    assert 4 in anchored_on_frame_ring(
+        labels, min_contact_px=1, band_px=0
+    )  # 띠가 없으면 테두리
+    with pytest.raises(ValueError):
+        anchored_on_frame_ring(
+            full, min_contact_px=3, band_px=4
+        )  # 안쪽에 남는 것이 없다
+    with pytest.raises(ValueError):
+        anchored_on_frame_ring(full, min_contact_px=0, band_px=1)
+    with pytest.raises(ValueError):
+        anchored_on_frame_ring(full, min_contact_px=3, band_px=-1)
+    with pytest.raises(ValueError):
+        anchored_on_frame_ring(full[0], min_contact_px=3, band_px=1)
+
+
+def test_frame_connectivity_uses_one_width_for_both():
+    labels = ring_map()
+    g = graph_of(6)
+    g.add_edge(Edge(0, 1, 5.0, "adj", 10))
+    g.add_edge(Edge(0, 3, 5.0, "adj", 2))
+    g.add_undecided(Undecided(0, 5, "adj", 4))
+    conn = frame_connectivity(g, labels, min_contact_px=3, band_px=1)
+    assert conn.pairs == {(0, 1), (0, 5)}  # 2 px 로 닿은 (0, 3) 은 빠진다
+    assert conn.anchored == {0, 1}  # 3 은 고리에 2 px 만 닿는다
+    assert unreachable(conn) == [
+        2,
+        3,
+        4,
+    ]  # 좁게만 닿은 영역은 어떤 배정으로도 이어지지 않는다
+    with pytest.raises(ValueError):
+        frame_connectivity(
+            graph_of(4), labels, min_contact_px=3, band_px=1
+        )  # 영역이 다르다
 
 
 def test_find_unanchored_per_sheet():
@@ -229,3 +335,44 @@ def test_region_level_connectivity_matches_pixels_on_fixtures(image_id):
         border = np.concatenate([pieces[0], pieces[-1], pieces[:, 0], pieces[:, -1]])
         by_pixels += n - len(set(border.tolist()) - {0})
     assert len(find_unanchored(fx.sheet, conn)) == by_pixels
+
+
+@pytest.mark.parametrize("image_id", JUDGED_SAMPLE)
+def test_frame_connectivity_on_fixtures(image_id):
+    """확정 기준 (1 mm, 띠 안쪽 경계선) 은 예전 기준보다 좁고, 그래도 모든 영역이 프레임에 닿을 길이 있다."""
+    fx = load_fixture_v1(image_id, "all")
+    loose = connectivity_from_graph(
+        fx.graph, anchored_from_labels(fx.labels)
+    )  # F2, 1 px
+    conn = frame_connectivity(fx.graph, fx.labels, min_contact_px=ONE_MM_PX)
+    assert conn.vertices == loose.vertices
+    assert conn.pairs <= loose.pairs
+    assert conn.anchored <= loose.anchored
+    assert len(conn.anchored) >= 2
+    assert unreachable(conn) == []
+    # 빠진 쌍은 모두 경계 길이가 7 px 미만이다
+    lengths = {(min(e.u, e.v), max(e.u, e.v)): e.boundary_len for e in fx.graph.edges}
+    lengths |= {(p.a, p.b): p.boundary_len for p in fx.graph.undecided}
+    assert all(lengths[pair] < ONE_MM_PX for pair in loose.pairs - conn.pairs)
+    assert all(lengths[pair] >= ONE_MM_PX for pair in conn.pairs)
+
+
+def test_frame_connectivity_fixture_counts():
+    """고정 영역 수 스냅샷 — 기준이나 고리 순서가 바뀌면 여기서 드러난다."""
+    counts = {}
+    for image_id in JUDGED_SAMPLE:
+        fx = load_fixture_v1(image_id, "all")
+        conn = frame_connectivity(fx.graph, fx.labels, min_contact_px=ONE_MM_PX)
+        counts[image_id[:4]] = (len(conn.pairs), len(conn.anchored))
+    assert counts == {
+        "p021": (64, 19),
+        "p023": (138, 19),
+        "p025": (171, 27),
+        "p029": (159, 23),
+        "p035": (55, 13),
+        "p039": (117, 26),
+        "p041": (163, 27),
+        "p046": (227, 27),
+        "p049": (71, 18),
+        "p054": (51, 9),
+    }

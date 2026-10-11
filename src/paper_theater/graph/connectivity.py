@@ -5,8 +5,8 @@
 한 시트에 놓인 영역들의 합집합은 프레임(테두리 띠)까지 이어져야 종이에서 떨어지지 않는다.
 여기서는 그 판정을 **영역 단위**로 한다 — 화소를 보지 않는다.
 
-    영역 a, b 가 4-이웃으로 맞닿으면 인접 쌍이다.
-    영역이 프레임에 닿으면 고정(anchored) 영역이다.
+    영역 a, b 가 충분한 폭으로 맞닿으면 인접 쌍이다.
+    영역이 프레임에 충분한 폭으로 닿으면 고정(anchored) 영역이다.
     시트 k 의 영역들을 인접 쌍으로 이은 그래프에서, 고정 영역이 하나도 없는 성분이
     「프레임에 이어지지 않는 성분」이다.
 
@@ -14,14 +14,23 @@
 같다. fixtures/v1 10 장에서 모든 영역이 한 덩어리이고, 아래 :func:`connectivity_from_graph` 의
 인접 쌍이 라벨맵의 4-이웃 인접 쌍 (``adjacency.build_adjacency``) 과 일치함을 테스트가 확인한다.
 
-프레임 기준
------------
-고정 영역을 정하는 규칙은 이 모듈이 고르지 않는다. 부르는 쪽이 집합으로 넘긴다.
+연결 기준 (J1-12, 정아람 · 2026-10-12 확정)
+------------------------------------------
+재료 최소 폭 ``w_min`` (다리 실험, 1 mm ≈ 6.92 px) 보다 가늘게 이어진 곳은 찢어지므로 이어진 것으로
+보지 않는다. 영역끼리와 프레임 쪽에 같은 폭을 쓴다. :func:`frame_connectivity` 가 이 기준이다.
 
-- F1 (테두리 1 px 에 닿음) = ``Vertex.touches_frame``. :func:`connectivity_from_graph` 의 기본값
-- F2 (테두리에서 ``CFG.w_f_px`` 이내) = :func:`anchored_from_labels`. ``supports.py`` 의 판정값과 같다
+- **영역 — 영역.** 두 영역의 경계 길이 (``boundary_len``, 4-이웃 경계 화소 쌍의 수) 가 ``w_min`` 이상.
+  합계로 잰다. 연속 길이로도 재 봤는데 fixtures/v1 10 장의 1,216 쌍에서 「합계는 넘는데 가장 긴
+  연속 구간은 못 넘는」 쌍이 없었다. 그런 그림이 나오면 연속 길이로 바꾼다.
+- **프레임 — 영역.** 프레임은 테두리 띠 (``w_f``, 5 mm) 이고 그 **안쪽 경계선**에서 잰다. 띠 바로
+  안쪽의 화소 줄을 네 변 둘레 순서로 이은 고리에서, 영역이 차지한 가장 긴 **연속** 구간이 ``w_min``
+  이상이면 고정이다 (:func:`anchored_on_frame_ring`). 변마다 따로 세지 않고 고리 하나로 세므로
+  모서리를 감싸는 접점이 둘로 쪼개지지 않는다.
 
-프레임 연결 정의 (J1-12, 정아람) 가 확정되면 그 규칙으로 집합을 만들어 넘기면 된다.
+기준을 바꿔 보려면 인접 쌍과 고정 영역을 직접 만들어 :class:`Connectivity` 에 넣으면 된다. 풀이기는
+이 둘만 본다. 예전 임시 기준 — F1 (테두리 1 px 에 닿음, ``Vertex.touches_frame``) 과 F2 (테두리에서
+``w_f`` 이내에 화소가 있음, :func:`anchored_from_labels`, ``supports.py`` 의 G3 판정값) — 는 견줘 볼
+때만 쓴다.
 
 절단면
 ------
@@ -37,6 +46,7 @@ S 에 고정 영역이 없다는 것은 시트와 무관하므로 이 부등식�
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
@@ -49,11 +59,13 @@ from paper_theater.graph.structures import RegionGraph
 __all__ = [
     "Connectivity",
     "anchored_from_labels",
+    "anchored_on_frame_ring",
     "boundary",
     "connectivity_from_graph",
     "contract_connectivity",
     "find_unanchored",
     "forced_groups",
+    "frame_connectivity",
     "restrict_connectivity",
     "separator",
     "unreachable",
@@ -91,21 +103,37 @@ class Connectivity:
 
 
 def connectivity_from_graph(
-    graph: RegionGraph, anchored: Iterable[int] | None = None
+    graph: RegionGraph,
+    anchored: Iterable[int] | None = None,
+    *,
+    min_contact_px: float = 0.0,
 ) -> Connectivity:
     """영역 그래프에서 인접 관계를 꺼낸다.
 
     인접 쌍은 ``type="adj"`` 인 간선 전부 (살아 있는 것 + 삭제된 것) 와 ``kind="adj"`` 인 방향 미정
     쌍이다. 맞닿았다는 사실은 가림 방향을 정했는지와 무관하기 때문이다. 비인접 간선은 넣지 않는다.
+    ``min_contact_px`` 를 주면 경계 길이 (``boundary_len``) 가 그 이상인 쌍만 남긴다. 기본값 0 은
+    1 px 만 닿아도 인접으로 본다.
 
-    ``anchored`` 를 안 주면 ``Vertex.touches_frame`` (F1) 이다.
+    ``anchored`` 를 안 주면 ``Vertex.touches_frame`` (F1) 이다. 확정된 기준 (모듈 설명) 으로
+    만들려면 :func:`frame_connectivity` 를 쓴다.
 
     병합 그룹을 축약해서 푸는 경우 **축약 전 그래프**로 만든 뒤 :func:`contract_connectivity` 로
     접는다. ``contract_merge_groups`` 는 삭제 간선 · 미정 쌍 일부를 버리므로 축약 후 그래프에서
     꺼내면 인접 쌍이 빠질 수 있다.
     """
-    pairs = {(min(e.u, e.v), max(e.u, e.v)) for e in graph.edges if e.type == "adj"}
-    pairs |= {(p.a, p.b) for p in graph.undecided if p.kind == "adj"}
+    if not min_contact_px >= 0:
+        raise ValueError(f"min_contact_px must be >= 0, got {min_contact_px}")
+    pairs = {
+        (min(e.u, e.v), max(e.u, e.v))
+        for e in graph.edges
+        if e.type == "adj" and e.boundary_len >= min_contact_px
+    }
+    pairs |= {
+        (p.a, p.b)
+        for p in graph.undecided
+        if p.kind == "adj" and p.boundary_len >= min_contact_px
+    }
     if anchored is None:
         anchored = (v.region_id for v in graph.vertices if v.touches_frame)
     return Connectivity(
@@ -137,6 +165,98 @@ def anchored_from_labels(
     c = np.arange(width)[None, :]
     border = np.minimum(np.minimum(r, height - 1 - r), np.minimum(c, width - 1 - c))
     return frozenset(int(x) for x in np.unique(labels[border <= band_px]))
+
+
+def _contact_px(min_contact_px: float | None) -> float:
+    """접촉 폭 하한 [px]. 안 주면 재료 최소 폭 w_min (config 가 미정이면 그 자리에서 예외)."""
+    if min_contact_px is None:
+        from paper_theater.config import CFG
+
+        min_contact_px = CFG.optimization.min_sheet_width_mm / CFG.s_mm_per_px
+    if not min_contact_px > 0:
+        raise ValueError(f"min_contact_px must be > 0, got {min_contact_px}")
+    return float(min_contact_px)
+
+
+def anchored_on_frame_ring(
+    labels: np.ndarray,
+    *,
+    min_contact_px: float | None = None,
+    band_px: float | None = None,
+) -> frozenset[int]:
+    """프레임 띠의 안쪽 경계선에 ``min_contact_px`` 이상 **연속으로** 닿은 영역 (J1-12).
+
+    프레임 띠는 테두리에서 ``band_px`` (기본 ``CFG.w_f_px``) 까지다. 띠 바로 안쪽의 화소 줄 —
+    테두리 거리가 ``ceil(band_px)`` 인 직사각형 — 을 위 · 오른쪽 · 아래 · 왼쪽 순서로 한 바퀴 이은
+    고리에서, 영역마다 가장 긴 연속 구간의 화소 수를 센다. 고리라서 모서리를 감싸거나 시작점에
+    걸친 접점도 한 구간이다. 한 영역이 고리를 다 차지하면 고리 전체가 한 구간이다.
+
+    ``min_contact_px`` 기본값은 재료 최소 폭 ``CFG.optimization.min_sheet_width_mm`` 을 px 로 바꾼
+    값이다 (config 에서 아직 미정이면 예외가 난다 — 그때는 값을 직접 넘긴다).
+
+    오류
+        ValueError: 띠가 너무 넓어 안쪽에 2 × 2 화소도 남지 않을 때, 음수 · 0 인 인자.
+    """
+    need = _contact_px(min_contact_px)
+    if band_px is None:
+        from paper_theater.config import CFG
+
+        band_px = CFG.w_f_px
+    if not band_px >= 0:
+        raise ValueError(f"band_px must be >= 0, got {band_px}")
+    labels = np.asarray(labels)
+    if labels.ndim != 2:
+        raise ValueError(f"labels 는 2차원이어야 한다: {labels.shape}")
+    height, width = labels.shape
+    t = math.ceil(band_px)
+    if height - 2 * t < 2 or width - 2 * t < 2:
+        raise ValueError(
+            f"프레임 띠 {band_px:g} px 안쪽에 남는 영역이 없다: {labels.shape}"
+        )
+    ring = np.concatenate(
+        [
+            labels[t, t : width - t],  # 위 변, 왼쪽 → 오른쪽
+            labels[t + 1 : height - t, width - 1 - t],  # 오른쪽 변, 위 → 아래
+            labels[height - 1 - t, t : width - 1 - t][::-1],  # 아래 변, 오른쪽 → 왼쪽
+            labels[t + 1 : height - 1 - t, t][::-1],  # 왼쪽 변, 아래 → 위
+        ]
+    )
+    changes = np.flatnonzero(ring != np.roll(ring, 1))  # 앞 화소와 라벨이 다른 자리
+    if changes.size == 0:  # 한 영역이 고리를 다 차지한다
+        return frozenset({int(ring[0])}) if ring.size >= need else frozenset()
+    ring = np.roll(
+        ring, -int(changes[0])
+    )  # 구간이 시작하는 자리에서 출발해 고리를 편다
+    starts = np.flatnonzero(np.concatenate(([True], ring[1:] != ring[:-1])))
+    lengths = np.diff(np.concatenate((starts, [ring.size])))
+    return frozenset(int(x) for x in np.unique(ring[starts][lengths >= need]))
+
+
+def frame_connectivity(
+    graph: RegionGraph,
+    labels: np.ndarray,
+    *,
+    min_contact_px: float | None = None,
+    band_px: float | None = None,
+) -> Connectivity:
+    """확정된 연결 기준 (J1-12, 모듈 설명) 으로 만든 연결성.
+
+    인접 쌍은 경계 길이가 ``min_contact_px`` 이상인 쌍, 고정 영역은 프레임 띠 안쪽 경계선에 그만큼
+    연속으로 닿은 영역이다 (:func:`anchored_on_frame_ring`). 두 곳에 같은 폭을 쓴다.
+
+    ``graph`` 와 ``labels`` 는 같은 영역 번호를 써야 한다 (**축약 전**). 병합 그룹을 축약해 풀 때는
+    이 결과를 :func:`contract_connectivity` 로 접는다.
+
+    기준을 이렇게 좁히면 어떤 배정으로도 프레임에 이어질 수 없는 영역이 생길 수 있다
+    (:func:`unreachable`). 그런 그림은 지지 없이는 만들 수 없고, 연결성을 넣은 정수계획은
+    ValueError 를 낸다.
+    """
+    need = _contact_px(min_contact_px)
+    ids = {v.region_id for v in graph.vertices}
+    if ids != {int(x) for x in np.unique(labels)}:
+        raise ValueError("graph vertices and label map have different regions")
+    anchored = anchored_on_frame_ring(labels, min_contact_px=need, band_px=band_px)
+    return connectivity_from_graph(graph, anchored, min_contact_px=need)
 
 
 def contract_connectivity(
