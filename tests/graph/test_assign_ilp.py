@@ -1,6 +1,6 @@
 """정수계획 시트 배정 (Y4-6): 전수 탐색과의 일치, 계약(≤), 그리디와의 비교, 축약 · 펼치기.
 
-Y5 목적 확장 (단항 비용 · 간격 상한) 도 여기서 전수 탐색과 맞춘다.
+Y5 목적 확장 (단항 비용 · 간격 상한) 과 연결성 절단면 (Y5-1) 도 여기서 전수 탐색과 맞춘다.
 
 담당: 이예은 · 작업 항목: Y4-6, Y5-1. 합성 그래프만 쓴다.
 """
@@ -30,6 +30,13 @@ from paper_theater.graph.assign_ilp import (
     timed_solve_assign,
 )
 from paper_theater.graph.bounds import earliest_levels, min_sheets
+from paper_theater.graph.connectivity import (
+    Connectivity,
+    connectivity_from_graph,
+    find_unanchored,
+    forced_groups,
+    unreachable,
+)
 from paper_theater.graph.cycles import scope_graph
 from paper_theater.graph.structures import Edge, RegionGraph, Undecided, Vertex
 from paper_theater.metrics.optimality_gap import ExactSolveResult, optimality_gap
@@ -78,8 +85,8 @@ def random_graph(
     return build(n, edges, None if narrow else seed)
 
 
-def brute_force(g: RegionGraph, K: int, unary=None, max_gap=None) -> float:
-    """모든 배정을 훑어 ``sheet[u] ≤ sheet[v]`` (와 간격 상한) 를 지키는 것 중 최소 cost.
+def brute_force(g: RegionGraph, K: int, unary=None, max_gap=None, conn=None) -> float:
+    """모든 배정을 훑어 ``sheet[u] ≤ sheet[v]`` (와 간격 상한 · 연결성) 를 지키는 것 중 최소 cost.
 
     cost 는 같은 시트에 놓인 간선의 w 합에 ``unary[v][sheet[v]]`` 합을 더한 값이다.
     """
@@ -91,6 +98,8 @@ def brute_force(g: RegionGraph, K: int, unary=None, max_gap=None) -> float:
         if any(s[u] > s[v] for u, v, _ in edges):
             continue
         if max_gap and any(s[v] - s[u] > G for (u, v), G in max_gap.items()):
+            continue
+        if conn is not None and find_unanchored(s, conn):
             continue
         cost = sum(w for u, v, w in edges if s[u] == s[v])
         if unary is not None:
@@ -336,7 +345,7 @@ def test_exact_matches_greedy_on_adj_scope_dag():
 def test_max_vertices_argument_limits_exact_solve():
     g = random_graph(8, 0.4, 0)
     res = solve_assign(g, 3, max_vertices=7)
-    assert res == ExactSolveResult(math.inf, 0.0, False, None)
+    assert res == ExactSolveResult(math.inf, 0.0, False, None, n_vertices=8)
     assert solve_assign(g, 3, max_vertices=8).proven
     with pytest.raises(ValueError):
         assign(g, 3, max_vertices=7)
@@ -591,3 +600,254 @@ def test_gap_limits_make_the_assignment_placeable():
     assert res.cost == pytest.approx(brute_force(g, 5, None, limits)) == 10.0
     assert res.sheet[4] - res.sheet[0] <= 2
     _check_feasible(5, sheet_pairs(res.sheet, edges, gstar), g_min, T_mm)
+
+
+def test_matches_ishikawa_on_the_same_cost_tables():
+    """같은 unary · max_gap 을 넣으면 Ishikawa 최소 절단 (#105) 과 최적값이 같다."""
+    pytest.importorskip("maxflow")
+    from paper_theater.graph.ishikawa import solve_ishikawa
+
+    for seed in range(6):
+        for K in (2, 3, 5):
+            g = random_graph(7, 0.45, seed, nonadj=0.3)
+            unary, max_gap = random_costs(g, K, seed)
+            order = [(e.u, e.v) for e in live(g)]
+            penalty = {(e.u, e.v): e.w for e in live(g)}
+            cut = solve_ishikawa(
+                unary, order, same_sheet_penalty=penalty, max_gap=max_gap
+            )
+            res = solve_assign(g, K, unary=unary, max_gap=max_gap)
+            assert res.proven
+            assert res.cost == pytest.approx(cut.cost)
+
+
+# ---------------------------------------------------------------------------
+# Y5-1 연결성 절단면
+# ---------------------------------------------------------------------------
+
+
+def random_conn(
+    g: RegionGraph, seed: int, anchor_ratio: float = 0.3, extra: float = 0.15
+) -> Connectivity:
+    """adj 간선을 인접 쌍으로 쓰고 쌍을 조금 더 얹은 연결성. 모든 영역이 고정 영역에 닿게 한다."""
+    rng = np.random.default_rng(seed + 900)
+    ids = [v.region_id for v in g.vertices]
+    pairs = {(min(e.u, e.v), max(e.u, e.v)) for e in live(g) if e.type == "adj"}
+    for a, b in itertools.combinations(ids, 2):
+        if rng.random() < extra:
+            pairs.add((a, b))
+    anchored = {v for v in ids if rng.random() < anchor_ratio}
+    while True:
+        conn = Connectivity(frozenset(ids), frozenset(pairs), frozenset(anchored))
+        stuck = unreachable(conn)
+        if not stuck:
+            return conn
+        anchored.add(stuck[0])
+
+
+def chain(anchored) -> tuple[RegionGraph, Connectivity]:
+    """0 → 1 → 2 (w = 5, 4) 가 한 줄로 맞닿아 있다."""
+    g = build(3, [(0, 1, 5.0, "adj"), (1, 2, 4.0, "adj")])
+    return g, connectivity_from_graph(g, anchored)
+
+
+@pytest.mark.parametrize("K", [2, 3])
+@pytest.mark.parametrize("seed", range(10))
+def test_connectivity_matches_brute_force(seed, K):
+    n = 5 + seed % 3  # 5..7
+    g = random_graph(n, 0.45, seed, nonadj=0.3)
+    conn = random_conn(g, seed)
+    unary, max_gap = random_costs(g, K, seed)
+    if seed % 2:  # 절반은 단항 비용 없이 (빈 시트를 지우는 제약이 켜지는 경로)
+        unary = None
+    if seed % 3 == 0:
+        max_gap = None
+    res = solve_assign(g, K, unary=unary, max_gap=max_gap, connectivity=conn)
+    assert res.proven
+    assert res.cost == pytest.approx(brute_force(g, K, unary, max_gap, conn))
+    assert res.lower_bound == pytest.approx(res.cost)
+    assert find_unanchored(res.sheet, conn) == []
+    for e in live(g):
+        assert res.sheet[e.u] <= res.sheet[e.v]
+    for (u, v), G in (max_gap or {}).items():
+        assert res.sheet[v] - res.sheet[u] <= G
+    assert 1 <= res.n_vertices <= n
+    free = solve_assign(g, K, unary=unary, max_gap=max_gap)
+    assert res.cost >= free.cost - 1e-9  # 제약을 더했으니 나빠질 수만 있다
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_connectivity_with_four_sheets_matches_brute_force(seed):
+    g = random_graph(6, 0.5, seed)
+    conn = random_conn(g, seed, anchor_ratio=0.2)
+    res = solve_assign(g, 4, connectivity=conn)
+    assert res.proven
+    assert res.cost == pytest.approx(brute_force(g, 4, None, None, conn))
+    assert find_unanchored(res.sheet, conn) == []
+
+
+def test_connectivity_pulls_floating_regions_back():
+    # 고정이 0 뿐이면 1, 2 는 0 과 같은 시트에 있어야만 프레임에 이어진다
+    g, conn = chain([0])
+    free = solve_assign(g, 3)
+    assert free.sheet == {0: 0, 1: 1, 2: 2} and free.cost == 0.0
+    assert find_unanchored(free.sheet, conn) == [(1,), (2,)]
+    res = solve_assign(g, 3, connectivity=conn)
+    assert res.proven
+    assert res.sheet == {0: 0, 1: 0, 2: 0} and res.cost == 9.0
+    # 2 도 고정이면 1 은 0 이나 2 한쪽에만 붙으면 된다 — 싼 간선 (1 → 2, w = 4) 을 포기한다
+    g, conn = chain([0, 2])
+    res = solve_assign(g, 3, connectivity=conn)
+    assert res.sheet == {0: 0, 1: 1, 2: 1} and res.cost == 4.0
+    # 모두 고정이면 연결성은 아무것도 막지 않는다
+    g, conn = chain([0, 1, 2])
+    res = solve_assign(g, 3, connectivity=conn)
+    assert (res.sheet, res.cost, res.n_cuts) == (free.sheet, 0.0, 0)
+
+
+def test_connectivity_adds_cuts_for_components_larger_than_one_region():
+    # 0 — 1 — 2 — 3 이 한 줄로 맞닿고 양 끝 (0, 3) 이 고정이다. 0 → 1, 3 → 2 를 가르고 싶어서
+    # 연결성이 없으면 {1, 2} 가 뒤 시트에 함께 뜬다. 1 과 2 는 서로가 「프레임 쪽 이웃」 이라
+    # 처음부터 넣는 영역 하나짜리 절단면으로는 이 해를 막지 못하고, 풀다가 {1, 2} 를 잘라야 한다
+    g = build(4, [(0, 1, 5.0, "adj"), (3, 2, 5.0, "adj"), (1, 2, 0.0, "adj")])
+    conn = connectivity_from_graph(g, [0, 3])
+    free = solve_assign(g, 2)
+    assert free.cost == 0.0 and find_unanchored(free.sheet, conn) == [(1, 2)]
+    res = solve_assign(g, 2, connectivity=conn)
+    assert res.proven
+    assert res.cost == pytest.approx(brute_force(g, 2, None, None, conn)) == 5.0
+    assert find_unanchored(res.sheet, conn) == []
+    assert res.n_cuts >= 1 and res.n_rounds >= 2
+
+
+def test_connectivity_keeps_earliest_tie_break():
+    # 1 과 2 는 고정이고 간선이 없다. cost 는 어디에 두든 0 이라 모두 맨 앞 시트다
+    g = build(3, [(0, 1, 5.0, "adj")])
+    conn = Connectivity(frozenset(range(3)), frozenset({(0, 1)}), frozenset({0, 1, 2}))
+    assert assign(g, 4, connectivity=conn) == {0: 0, 1: 1, 2: 0}
+
+
+def test_connectivity_without_edges_is_all_front():
+    g = build(3, [])
+    conn = Connectivity(
+        frozenset(range(3)), frozenset({(0, 1), (1, 2)}), frozenset({0})
+    )
+    res = solve_assign(g, 4, connectivity=conn)
+    assert res.proven and res.sheet == {0: 0, 1: 0, 2: 0} and res.cost == 0.0
+
+
+def test_connectivity_errors():
+    g, _ = chain([0])
+    with pytest.raises(ValueError):  # 정점이 다르다
+        solve_assign(
+            g,
+            2,
+            connectivity=Connectivity(
+                frozenset({0, 1}), frozenset(), frozenset({0, 1})
+            ),
+        )
+    with pytest.raises(ValueError):  # 어떤 배정으로도 프레임에 닿을 수 없는 영역
+        solve_assign(g, 2, connectivity=connectivity_from_graph(g, []))
+    floating = Connectivity(frozenset(range(3)), frozenset({(0, 1)}), frozenset({0}))
+    with pytest.raises(ValueError):
+        solve_assign(g, 2, connectivity=floating)
+
+
+def test_same_input_with_connectivity_gives_same_result():
+    g = random_graph(8, 0.45, 4, nonadj=0.3)
+    conn = random_conn(g, 4)
+    unary, max_gap = random_costs(g, 3, 4)
+    a = solve_assign(g, 3, unary=unary, max_gap=max_gap, connectivity=conn)
+    b = timed_solve_assign(g, 3, unary=unary, max_gap=max_gap, connectivity=conn)[0]
+    assert (a.cost, a.sheet, a.n_cuts, a.n_rounds) == (
+        b.cost,
+        b.sheet,
+        b.n_cuts,
+        b.n_rounds,
+    )
+    assert snapshot(g) == snapshot(g)
+
+
+def test_tiny_time_limit_with_connectivity_never_returns_a_floating_sheet():
+    g = random_graph(9, 0.4, 2, nonadj=0.3)
+    conn = random_conn(g, 2, anchor_ratio=0.15)
+    res = solve_assign(g, 4, connectivity=conn, time_limit_s=1e-6)
+    assert not res.proven or find_unanchored(res.sheet, conn) == []
+    if res.sheet is None:
+        assert res.cost == math.inf
+    else:
+        assert find_unanchored(res.sheet, conn) == []
+    assert res.lower_bound <= brute_force(g, 4, None, None, conn) + 1e-9
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_forced_merge_keeps_the_optimum(seed):
+    """같은 시트 강제 영역을 합쳐 풀어도 전수 탐색과 같다 — 일부만 합쳐지는 경우를 고른다."""
+    n = 7
+    g = random_graph(n, 0.4, seed + 40, nonadj=0.3)
+    conn = random_conn(g, seed + 40, anchor_ratio=0.35, extra=0.3)
+    K = 2 + seed % 2
+    unary, max_gap = random_costs(g, K, seed + 40)
+    if seed % 2:
+        unary = None
+    res = solve_assign(g, K, unary=unary, max_gap=max_gap, connectivity=conn)
+    assert res.proven
+    assert res.cost == pytest.approx(brute_force(g, K, unary, max_gap, conn))
+    assert set(res.sheet) == set(range(n))
+    assert find_unanchored(res.sheet, conn) == []
+    groups = forced_groups(conn)
+    # 순서 순환으로 더 묶일 수 있어 덩어리 수보다 같거나 적다
+    assert 1 <= res.n_vertices <= n - sum(len(m) - 1 for m in groups)
+    for members in groups:  # 묶인 영역은 같은 시트
+        assert len({res.sheet[v] for v in members}) == 1
+
+
+def test_forced_merge_sample_has_partial_and_no_collapse():
+    """위 테스트의 표본에 「일부만 합쳐짐」 과 「안 합쳐짐」 이 모두 들어 있다 (표본이 한쪽으로 쏠리지 않게)."""
+    sizes = []
+    for seed in range(30):
+        g = random_graph(7, 0.4, seed + 40, nonadj=0.3)
+        conn = random_conn(g, seed + 40, anchor_ratio=0.35, extra=0.3)
+        sizes.append(7 - sum(len(m) - 1 for m in forced_groups(conn)))
+    assert sum(1 < x < 7 for x in sizes) >= 5
+    assert sizes.count(7) >= 5
+
+
+def test_forced_merge_reports_reduced_size_and_respects_max_vertices():
+    # 0 만 고정인 한 줄 — 1 은 0 뒤에, 2 는 1 뒤에 있어 셋이 한 영역으로 합쳐진다
+    g, conn = chain([0])
+    res = solve_assign(g, 3, connectivity=conn, max_vertices=1)
+    assert res.proven and res.n_vertices == 1
+    assert res.sheet == {0: 0, 1: 0, 2: 0} and res.cost == 9.0
+    # 연결성이 없으면 정점 3 개 그대로라 상한 1 에 걸린다
+    assert solve_assign(g, 3, max_vertices=1).sheet is None
+    assert solve_assign(g, 3, max_vertices=1).n_vertices == 3
+
+
+def test_regions_tied_by_order_are_not_treated_as_touching():
+    """순서 때문에 같은 시트가 된 영역들은 맞닿은 것이 아니다 — 한쪽이 고정이라고 다른 쪽이 붙지 않는다.
+
+    0 · 5 고정, 1 은 둘 사이 (0 — 1 — 5), 4 는 1 에 둘러싸였다. 2 는 고정 영역 3 에만 붙어 있고
+    1 · 4 와는 떨어져 있다. 순서 1 ≤ 2 ≤ 4 와 「4 는 1 과 같은 시트」 때문에 1 · 2 · 3 · 4 가 모두
+    같은 시트지만, {1, 4} 가 프레임에 이어지려면 여전히 0 이나 5 와 같은 시트여야 한다.
+    """
+    g = build(
+        6,
+        [
+            (0, 1, 5.0, "adj"),
+            (1, 5, 5.0, "adj"),
+            (1, 2, 1.0, "nonadj"),
+            (2, 4, 1.0, "nonadj"),
+        ],
+    )
+    conn = Connectivity(
+        frozenset(range(6)),
+        frozenset({(0, 1), (1, 5), (1, 4), (2, 3)}),
+        frozenset({0, 3, 5}),
+    )
+    res = solve_assign(g, 3, connectivity=conn)
+    assert res.proven
+    assert find_unanchored(res.sheet, conn) == []
+    assert res.cost == pytest.approx(brute_force(g, 3, None, None, conn)) == 7.0
+    assert len({res.sheet[v] for v in (1, 2, 3, 4)}) == 1
+    assert res.n_vertices == 3  # {0}, {1, 2, 3, 4}, {5}

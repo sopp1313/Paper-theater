@@ -437,8 +437,12 @@ class OptimizationSpec:
     판정값은 항상 이 값이다 (graph/acyclic.py).
     """
 
-    exact_solve_max_vertices: int = 30
-    """정확해를 시도하는 정점 수 상한 (G5). 초과하면 근사만 보고한다."""
+    exact_solve_max_vertices: int = 50
+    """정확해를 시도하는 정점 수 상한 (G5). 초과하면 근사만 보고한다.
+
+    연결성을 넣어 풀 때는 같은 시트에 놓일 수밖에 없는 영역을 합친 뒤의 수에 건다
+    (graph/assign_ilp.py). 30 → 50: 2026-10-11, 근거는 docs/constants.md.
+    """
 
     exact_solve_timeout_s: int = 600
     """장당 10분. G5 기준."""

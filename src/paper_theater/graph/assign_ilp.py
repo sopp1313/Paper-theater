@@ -1,6 +1,6 @@
-"""정수계획 시트 배정 — 연결성 제외 (Y4-6 · Y5 목적 확장, 제안서 3.2).
+"""정수계획 시트 배정 (Y4-6 · Y5-1, 제안서 3.2).
 
-담당: 이예은 · 작업 항목: Y4-6, Y5-1 (목적 확장)
+담당: 이예은 · 작업 항목: Y4-6, Y5-1
 
 순환 처리 (``acyclic``) 뒤의 DAG 에서 시트 배정의 정확해를 python-mip + CBC 로 구한다.
 시트는 ``0..K-1`` 이고 0 이 맨 앞이다.
@@ -22,7 +22,37 @@
   ``geometry.place`` 의 ``(b − a)·g_min ≤ g*`` 에 맞춘 값은 :func:`gap_limits` 가 만든다.
 - ``unary`` · ``max_gap`` 의 이름과 형식은 ``graph/ishikawa.py`` ``solve_ishikawa`` 와 같다. 같은 사전을
   양쪽에 넣으면 같은 문제다 (거기의 ``same_sheet_penalty`` 가 여기서는 간선의 w 다).
-- 연결성 절단면, 최소 폭, 지지 비용, 분절 항은 이번 범위 밖이다.
+- 연결성 (선택, ``connectivity``): 시트마다 영역들이 프레임에 고정된 영역까지 이어져야 한다
+  (지지 없이 연결되는 배정만 허용하는 제한 문제, 제안서 3.2 「정확해」). 아래 「연결성 절단면」.
+- 최소 폭, 지지 비용, 분절 항은 범위 밖이다.
+
+연결성 절단면
+------------
+연결성은 한 번에 쓰지 않고 어긴 것만 더한다. 연결성 없이 풀고, 해에서 프레임에 이어지지 않는
+성분 S (``connectivity.find_unanchored``) 를 찾아 S 의 영역 u 와 모든 시트 k 에
+
+    x[u,k] ≤ Σ_{v ∈ N(S)} x[v,k]
+
+를 더한 뒤 다시 푼다. 어긴 성분이 없을 때까지 되풀이한다. S 에 고정 영역이 없다는 것은 시트와
+무관하므로 모든 k 에 한꺼번에 넣는다. 매번 푸는 문제는 원래 문제의 완화라서 그 최적값은 하한이고,
+어긴 성분이 없는 최적해는 원래 문제의 최적해다. python-mip 의 lazy 콜백 대신 이 되풀이를 쓰는 것은
+결과가 결정적이고 2 단계에도 같은 절단면을 그대로 쓸 수 있어서다 (docs/constants.md).
+
+풀기 전에 문제를 줄인다. 어떤 연결된 배정에서도 같은 시트에 놓일 수밖에 없는 영역들을 변수
+하나로 합친다. 두 단계다.
+
+1. 덩어리 — 관문 뒤에 있는 영역을 관문과 묶는다 (``connectivity.forced_groups``). 맞닿은 영역들로
+   이어진 덩어리라 연결성 판정도 덩어리 단위로 접는다.
+2. 같은 시트 묶음 — 덩어리끼리 순서 제약이 순환을 이루면 (a ≤ b ≤ a) 모두 같은 시트라 변수를
+   하나로 합친다. 다만 이 덩어리들은 서로 **맞닿아 있지 않을 수 있어** 연결성 판정은 덩어리
+   단위 그대로 둔다 (접으면 떨어진 조각이 이어진 것으로 잘못 판정된다).
+
+합친 영역 안의 간선은 늘 같은 시트라 그 w 는 상수로 빼 두었다가 되돌리고, 단항 비용은 더하고,
+간격 상한은 작은 쪽을 남긴다. 최적값이 바뀌지 않는 축소이고, ``max_vertices`` 는 줄인 뒤의
+변수 묶음 수에 건다. 결과의 시트 맵과 cost 는 원래 정점 기준이다.
+
+모든 영역을 시트 0 에 두면 순서 · 간격 상한 · 연결성을 다 지키므로 해는 늘 있다. 다만 전체 인접
+그래프에서 고정 영역에 닿을 수 없는 영역이 있으면 문제 자체가 불가능해 ValueError 다.
 
 입력
 ----
@@ -57,9 +87,18 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 
 import mip
+import networkx as nx
 
 from paper_theater.config import CFG
 from paper_theater.graph.bounds import min_sheets
+from paper_theater.graph.connectivity import (
+    Connectivity,
+    contract_connectivity,
+    find_unanchored,
+    forced_groups,
+    separator,
+    unreachable,
+)
 from paper_theater.graph.cycles import EdgeScope, is_dag, scope_graph
 from paper_theater.graph.structures import RegionGraph
 from paper_theater.metrics.optimality_gap import ExactSolveResult
@@ -75,6 +114,8 @@ __all__ = [
 Edges = list[tuple[int, int, float]]
 Unary = Mapping[int, Sequence[float]]
 Gaps = Mapping[tuple[int, int], int]
+Cut = tuple[tuple[int, ...], tuple[int, ...]]
+"""(S, C) — 고정 영역이 없는 영역 집합과, S 를 고정 영역과 갈라놓는 바깥 영역들."""
 
 
 def _cost(edges: Edges, sheet: Mapping[int, int], unary: Unary | None = None) -> float:
@@ -123,6 +164,18 @@ def _check_gaps(edges: Edges, max_gap: Gaps) -> dict[tuple[int, int], int]:
     return out
 
 
+def _check_connectivity(ids: list[int], conn: Connectivity) -> Connectivity:
+    if conn.vertices != frozenset(ids):
+        raise ValueError(
+            "connectivity and graph have different vertices: "
+            "contract_connectivity with the same merge groups as the graph"
+        )
+    stuck = unreachable(conn)
+    if stuck:
+        raise ValueError(f"regions {stuck} cannot reach any anchored region")
+    return conn
+
+
 def gap_limits(
     graph: RegionGraph,
     scope: EdgeScope = "all",
@@ -163,11 +216,14 @@ def _model(
     *,
     unary: Unary | None,
     gaps: Gaps,
+    cuts: Sequence[Cut] = (),
+    compact: bool = False,
     cap: float | None,
 ):
-    """공통 제약 (정점마다 시트 하나, 순서, 간격 상한, sep) 이 든 모델. cost 식도 함께 돌려준다.
+    """공통 제약 (정점마다 시트 하나, 순서, 간격 상한, 절단면, sep) 이 든 모델. cost 식도 함께 돌려준다.
 
-    cap 이 있으면 ``cost ≤ cap`` 을 더한다 (2 단계).
+    cap 이 있으면 ``cost ≤ cap`` 을 더한다 (2 단계). compact 면 쓰는 시트를 앞에서부터 빈틈없이
+    채우게 한다 (시트 j+1 을 쓰면 시트 j 도 쓴다).
     """
     opt = CFG.optimization
     m = mip.Model(sense=mip.MINIMIZE, solver_name=mip.CBC)
@@ -190,6 +246,19 @@ def _model(
         if g < k - 1:  # 그 이상이면 시트 차가 넘을 수 없다
             # Σ_j (y[u,j] − y[v,j]) = sheet[v] − sheet[u]. j = k-1 항은 0 이라 뺀다
             m += mip.xsum(y(u, j) - y(v, j) for j in range(k - 1)) <= g
+    for component, outside in cuts:
+        for j in range(k):
+            reach = mip.xsum(x[v, j] for v in outside)
+            for u in component:
+                m += x[u, j] <= reach
+    if compact and k > 1:
+        used = [m.add_var(var_type=mip.BINARY) for _ in range(k)]
+        for j in range(k):
+            for v in ids:
+                m += x[v, j] <= used[j]
+            m += used[j] <= mip.xsum(x[v, j] for v in ids)
+        for j in range(k - 1):
+            m += used[j + 1] <= used[j]
     sep = [m.add_var(var_type=mip.BINARY) for _ in edges]
     for s, (u, v, _) in zip(sep, edges):
         m += s <= mip.xsum(y(u, j) - y(v, j) for j in range(k))
@@ -205,8 +274,10 @@ def _read(ids: list[int], x, k: int) -> dict[int, int]:
     return {v: max(range(k), key=lambda j: x[v, j].x) for v in ids}
 
 
-def _unsolved() -> ExactSolveResult:
-    return ExactSolveResult(cost=math.inf, lower_bound=0.0, proven=False, sheet=None)
+def _unsolved(n_vertices: int) -> ExactSolveResult:
+    return ExactSolveResult(
+        cost=math.inf, lower_bound=0.0, proven=False, sheet=None, n_vertices=n_vertices
+    )
 
 
 def timed_solve_assign(
@@ -216,13 +287,14 @@ def timed_solve_assign(
     *,
     unary: Unary | None = None,
     max_gap: Gaps | None = None,
+    connectivity: Connectivity | None = None,
     time_limit_s: float | None = None,
     max_vertices: int | None = None,
 ) -> tuple[ExactSolveResult, float, float]:
     """:func:`solve_assign` 와 1 단계 · 2 단계 풀이 시간 [s] (``time.perf_counter``).
 
     2 단계를 하지 않았으면 (증명 실패, 시간 소진, 자명한 입력) 그 시간은 0 이다. 모델을
-    만드는 시간은 해당 단계에 들어간다.
+    만드는 시간과 절단면을 더해 다시 푸는 시간은 해당 단계에 들어간다.
     """
     opt = CFG.optimization
     if K < 1:
@@ -243,48 +315,181 @@ def timed_solve_assign(
     ]
     costs = None if unary is None else _check_unary(ids, unary, K)
     gaps = {} if max_gap is None else _check_gaps(edges, max_gap)
-    if len(sub) > cap_n:
-        return _unsolved(), 0.0, 0.0
-    if not edges and costs is None:  # 제약도 목적도 없다 — 모두 맨 앞 시트
-        sheet = {v: 0 for v in ids}
-        return ExactSolveResult(0.0, 0.0, True, sheet), 0.0, 0.0
+    conn = None if connectivity is None else _check_connectivity(ids, connectivity)
+
+    # 연결성이 있으면 같은 시트에 놓일 수밖에 없는 영역을 합쳐 문제를 줄인다 (모듈 설명).
+    # 아래는 줄인 문제 (ids · edges · costs · gaps · conn) 를 풀고, 끝에서 원래 정점으로 되돌린다
+    full_ids, full_edges, full_costs, full_conn = ids, edges, costs, conn
+    rep = {v: v for v in ids}  # 영역 → 같은 시트 묶음의 대표 (변수 하나)
+    tied = {v: v for v in ids}  # 덩어리 → 같은 시트 묶음의 대표
+    offset = 0.0  # 합친 영역 안의 간선 w 합 — 어떤 배정에서도 내는 비용
+    if conn is not None:
+        # 1. 덩어리: 관문 뒤 영역을 관문과 묶는다. 이어진 덩어리라 연결성도 함께 접는다
+        blocks = forced_groups(conn)
+        block = {v: v for v in ids}
+        for members in blocks:
+            for v in members:
+                block[v] = members[0]
+        conn = contract_connectivity(conn, blocks)
+        # 2. 같은 시트 묶음: 덩어리끼리 순서가 순환을 이루면 변수만 합친다 (연결성은 덩어리 단위)
+        ahead = nx.DiGraph()
+        ahead.add_nodes_from(conn.vertices)
+        ahead.add_edges_from(
+            (block[u], block[v]) for u, v, _ in edges if block[u] != block[v]
+        )
+        tied = {b: b for b in conn.vertices}
+        for component in nx.strongly_connected_components(ahead):
+            for b in component:
+                tied[b] = min(component)
+        rep = {v: tied[block[v]] for v in ids}
+    if len(set(rep.values())) < len(full_ids):
+        ids = sorted(set(rep.values()))
+        merged: dict[tuple[int, int], float] = {}
+        for u, v, w in full_edges:
+            pair = (rep[u], rep[v])
+            if pair[0] == pair[1]:
+                offset += w
+            else:
+                merged[pair] = merged.get(pair, 0.0) + w
+        edges = [(u, v, w) for (u, v), w in sorted(merged.items())]
+        if full_costs is not None:
+            costs = {r: [0.0] * K for r in ids}
+            for v in full_ids:
+                for j in range(K):
+                    costs[rep[v]][j] += full_costs[v][j]
+        folded: dict[tuple[int, int], int] = {}
+        for (u, v), g in gaps.items():
+            pair = (rep[u], rep[v])
+            if pair[0] != pair[1]:
+                folded[pair] = min(g, folded.get(pair, g))
+        gaps = dict(sorted(folded.items()))
+    size = dict.fromkeys(ids, 0)
+    for v in full_ids:
+        size[rep[v]] += 1
+
+    def restore(reduced: Mapping[int, int]) -> dict[int, int]:
+        return {v: reduced[rep[v]] for v in full_ids}
+
+    n = len(ids)
+    if n > cap_n:
+        return _unsolved(n), 0.0, 0.0
+    if not edges and costs is None:
+        # 제약도 목적도 없다 — 모두 맨 앞 시트 (연결성도 지킨다). 합친 영역 안의 w 만 남는다
+        sheet = {v: 0 for v in full_ids}
+        return ExactSolveResult(offset, offset, True, sheet, n_vertices=n), 0.0, 0.0
 
     # K_eff: 최장 경로 + 1 장을 넘는 시트는 cost 를 줄이지 못한다 (DAG 면 그만큼으로 cost 0).
-    # 이 축소는 목적이 「같은 시트 w 합」뿐이고 간격 상한이 없을 때만 성립한다. 단항 비용이 있으면
-    # 시트를 더 써서 비용을 줄일 수 있고, 간격 상한이 있으면 cost 0 이 보장되지 않으므로 K 를
-    # 그대로 쓴다. 연결성 제약이 들어올 때도 K 를 그대로 써야 한다 (docs/constants.md).
-    k = K if (costs is not None or gaps) else min(K, min_sheets(sub))
+    # 이 축소는 목적이 「같은 시트 w 합」뿐이고 다른 제약이 없을 때만 성립한다. 단항 비용이 있으면
+    # 시트를 더 써서 비용을 줄일 수 있고, 간격 상한이나 연결성이 있으면 cost 0 이 보장되지 않아
+    # 시트를 더 나눠 이득을 볼 수 있으므로 K 를 그대로 쓴다 (docs/constants.md).
+    extended = costs is not None or bool(gaps) or conn is not None
+    k = K if extended else min(K, min_sheets(sub))
 
-    t0 = time.perf_counter()
-    m1, x1, cost1 = _model(ids, edges, k, unary=costs, gaps=gaps, cap=None)
-    m1.objective = mip.minimize(cost1)
-    status = m1.optimize(max_seconds=limit)
-    t1 = time.perf_counter() - t0
+    # 처음부터 넣는 절단면: 고정이 아닌 영역은 혼자서는 프레임에 이어질 수 없으니, 그 영역이 있는
+    # 시트에는 이웃 가운데 하나가 반드시 함께 있어야 한다 (S 가 영역 하나인 절단면). 풀이 횟수를
+    # 크게 줄인다. n_cuts 에는 풀다가 더한 것만 센다
+    # 절단면은 덩어리 집합 S 에서 찾고, 부등식은 변수 (같은 시트 묶음) 로 쓴다
+    cuts: list[Cut] = []
+    known: set[tuple[int, ...]] = set()
 
-    if status == mip.OptimizationStatus.OPTIMAL:
-        proven = True
-    elif status in (
+    def add_cut(component: tuple[int, ...]) -> None:
+        known.add(component)
+        inside = tuple(sorted({tied[b] for b in component}))
+        outside = tuple(sorted({tied[b] for b in separator(component, conn)}))
+        # 바깥 덩어리가 S 와 같은 묶음이면 늘 같은 시트라 부등식이 저절로 성립한다 — 넣지 않는다
+        if not set(inside) & set(outside):
+            cuts.append((inside, outside))
+
+    if conn is not None:
+        for b in sorted(conn.vertices):
+            if b not in conn.anchored:
+                add_cut((b,))
+    n_static = len(cuts)
+    # 단항 비용이 없으면 cost 는 영역끼리 같은 시트인지 · 앞뒤인지에만 달려 있어, 빈 시트를 지우고
+    # 번호를 당겨도 cost · 순서 · 간격 상한 · 연결성이 그대로다. 그래서 「앞에서부터 빈틈없이 쓴다」
+    # 를 걸어도 최적값이 같고, 번호만 다른 같은 해들을 한꺼번에 잘라낸다 (연결성이 있을 때만 켠다)
+    compact = conn is not None and costs is None
+
+    def separate(candidate: Mapping[int, int]) -> int:
+        """candidate 에서 프레임에 이어지지 않는 성분 수. 새 성분은 cuts 에 절단면으로 더한다."""
+        if conn is None:
+            return 0
+        placed = {b: candidate[tied[b]] for b in conn.vertices}
+        found = find_unanchored(placed, conn)
+        for component in found:
+            if component not in known:
+                add_cut(component)
+        return len(found)
+
+    # 해가 없을 때 CBC 하한은 아주 큰 값이다. 모두 시트 0 에 둔 해 (순서 · 간격 상한 · 연결성을 늘
+    # 지킨다) 의 cost 가 늘 실행 가능하니 C* 는 그 이하이고, 하한도 그 이하로 자른다
+    all_front = _cost(edges, {v: 0 for v in ids}, costs) + offset
+    solved = (
+        mip.OptimizationStatus.OPTIMAL,
         mip.OptimizationStatus.FEASIBLE,
         mip.OptimizationStatus.NO_SOLUTION_FOUND,
-    ):
-        proven = False
-    else:
-        raise RuntimeError(
-            f"CBC returned {status.name} on a problem that is always feasible"
-        )
-    # 해가 없을 때 CBC 하한은 아주 큰 값이다. 모두 시트 0 에 둔 해 (순서 · 간격 상한을 늘 지킨다)
-    # 의 cost 가 늘 실행 가능하니 C* 는 그 이하이고, 하한도 그 이하로 자른다
-    all_front = _cost(edges, {v: 0 for v in ids}, costs)
-    bound = min(max(0.0, float(m1.objective_bound)), all_front)
-    if m1.num_solutions == 0:
-        return ExactSolveResult(math.inf, bound, False, None), t1, 0.0
+    )
 
-    sheet = _read(ids, x1, k)
+    # 1 단계 — cost 최소화. 연결성을 어기면 절단면을 더해 다시 푼다
+    t0 = time.perf_counter()
+    sheet: dict[int, int] | None = None
+    proven = False
+    bound = 0.0
+    rounds = 0
+    while True:
+        remaining = limit - (time.perf_counter() - t0)
+        if remaining <= 0:
+            break
+        n_known = len(cuts)
+        m1, x1, cost1 = _model(
+            ids,
+            edges,
+            k,
+            unary=costs,
+            gaps=gaps,
+            cuts=cuts,
+            compact=compact,
+            cap=None,
+        )
+        m1.objective = mip.minimize(cost1)
+        status = m1.optimize(max_seconds=remaining)
+        rounds += 1
+        if status not in solved:
+            raise RuntimeError(
+                f"CBC returned {status.name} on a problem that is always feasible"
+            )
+        # 절단면은 모두 유효 부등식이라 매 회의 하한이 원래 문제의 하한이다. 가장 큰 것을 남긴다
+        bound = max(bound, min(max(0.0, float(m1.objective_bound) + offset), all_front))
+        if m1.num_solutions == 0:
+            break
+        candidate = _read(ids, x1, k)
+        if separate(candidate) == 0:
+            sheet = candidate
+            proven = status == mip.OptimizationStatus.OPTIMAL
+            break
+        if status != mip.OptimizationStatus.OPTIMAL:
+            break  # 시간이 다 됐고 후보는 연결성을 어긴다 — 해 없음으로 돌려준다
+        if len(cuts) == n_known:
+            raise RuntimeError(
+                "CBC returned a solution that violates connectivity cuts already added"
+            )
+    t1 = time.perf_counter() - t0
+    if sheet is None:
+        res = ExactSolveResult(
+            math.inf,
+            bound,
+            False,
+            None,
+            n_cuts=len(cuts) - n_static,
+            n_rounds=rounds,
+            n_vertices=n,
+        )
+        return res, t1, 0.0
+
     cost = _cost(edges, sheet, costs)
 
     t2 = 0.0
-    remaining = limit - t1
-    if proven and remaining > 0:
+    if proven and limit - t1 > 0:
         t0 = time.perf_counter()
         # 허용 오차가 「한 번 움직여 생기는 가장 작은 비용 변화」의 절반을 넘으면 그 변화를 일으켜도
         # 제약이 지켜져 최적이 아닌 해가 proven 으로 나간다. 변화의 단위는 양수 w (간선 하나를
@@ -298,26 +503,65 @@ def timed_solve_assign(
         tol = opt.exact_solve_stage2_tol
         if steps:
             tol = min(tol, min(steps) / 2)
-        m2, x2, _ = _model(ids, edges, k, unary=costs, gaps=gaps, cap=cost + tol)
-        m2.objective = mip.minimize(
-            mip.xsum(j * x2[v, j] for v in ids for j in range(k))
-        )
-        m2.start = [
-            (x2[v, j], 1.0 if sheet[v] == j else 0.0) for v in ids for j in range(k)
-        ]
-        status2 = m2.optimize(max_seconds=remaining)
-        t2 = time.perf_counter() - t0
-        if m2.num_solutions > 0 and status2 in (
-            mip.OptimizationStatus.OPTIMAL,
-            mip.OptimizationStatus.FEASIBLE,
-        ):
+        # 2 단계 — 동률 정리. 1 단계의 절단면을 그대로 쓰고, 여기서 어긴 성분도 더해 다시 푼다.
+        # 끝까지 연결된 해를 얻지 못하면 1 단계 해를 그대로 둔다
+        while True:
+            remaining = limit - t1 - (time.perf_counter() - t0)
+            if remaining <= 0:
+                break
+            n_known = len(cuts)
+            m2, x2, _ = _model(
+                ids,
+                edges,
+                k,
+                unary=costs,
+                gaps=gaps,
+                cuts=cuts,
+                compact=compact,
+                cap=cost + tol,
+            )
+            m2.objective = mip.minimize(
+                # 원래 정점 기준의 Σ sheet — 합친 영역은 구성원 수만큼 센다
+                mip.xsum(size[v] * j * x2[v, j] for v in ids for j in range(k))
+            )
+            m2.start = [
+                (x2[v, j], 1.0 if sheet[v] == j else 0.0) for v in ids for j in range(k)
+            ]
+            status2 = m2.optimize(max_seconds=remaining)
+            if m2.num_solutions == 0 or status2 not in (
+                mip.OptimizationStatus.OPTIMAL,
+                mip.OptimizationStatus.FEASIBLE,
+            ):
+                break
             sheet2 = _read(ids, x2, k)
             cost2 = _cost(edges, sheet2, costs)
-            if _feasible(edges, gaps, sheet2) and cost2 <= cost + tol:
+            if not (_feasible(edges, gaps, sheet2) and cost2 <= cost + tol):
+                break
+            if separate(sheet2) == 0:
                 sheet, cost = sheet2, cost2
+                break
+            if status2 != mip.OptimizationStatus.OPTIMAL or len(cuts) == n_known:
+                break
+        t2 = time.perf_counter() - t0
 
-    lower = cost if proven else min(bound, cost)
-    return ExactSolveResult(cost, lower, proven, sheet), t1, t2
+    full_sheet = restore(sheet)
+    # 줄인 문제의 해를 원래 영역 · 원래 연결성으로 다시 검사한다. 축소나 절단면이 틀렸다면 여기서 걸린다
+    if full_conn is not None and find_unanchored(full_sheet, full_conn):
+        raise RuntimeError(
+            "solution violates connectivity on the original regions: reduction is wrong"
+        )
+    full_cost = _cost(full_edges, full_sheet, full_costs)
+    lower = full_cost if proven else min(bound, full_cost)
+    res = ExactSolveResult(
+        full_cost,
+        lower,
+        proven,
+        full_sheet,
+        n_cuts=len(cuts) - n_static,
+        n_rounds=rounds,
+        n_vertices=n,
+    )
+    return res, t1, t2
 
 
 def solve_assign(
@@ -327,6 +571,7 @@ def solve_assign(
     *,
     unary: Unary | None = None,
     max_gap: Gaps | None = None,
+    connectivity: Connectivity | None = None,
     time_limit_s: float | None = None,
     max_vertices: int | None = None,
 ) -> ExactSolveResult:
@@ -343,6 +588,10 @@ def solve_assign(
             K, 값은 유한하고 0 이상. 없으면 단항 비용 0.
         max_gap: ``{(u, v): G}``. ``sheet[v] − sheet[u] ≤ G``. ``(u, v)`` 는 scope 범위의 살아 있는
             간선이어야 하고 G 는 0 이상의 정수. 없으면 제약 없음. :func:`gap_limits` 참조.
+        connectivity: 영역 인접 관계와 프레임에 고정된 영역 (``graph/connectivity.py``). 주면
+            시트마다 모든 영역이 고정 영역까지 이어지는 배정만 허용한다. 정점이 그래프와 같아야
+            하므로 축약한 그래프에는 ``contract_connectivity`` 로 접은 것을 넘긴다. 없으면 연결성을
+            보지 않는다.
         time_limit_s: 두 단계 합 시간 제한 [s]. 기본은 ``CFG.optimization.exact_solve_timeout_s``.
         max_vertices: 정확해를 시도하는 정점 수 상한. 기본은
             ``CFG.optimization.exact_solve_max_vertices``. 규모 측정에서 넘겨 쓴다.
@@ -351,16 +600,20 @@ def solve_assign(
         ``ExactSolveResult(cost, lower_bound, proven, sheet)``. ``sheet`` 는 scope 그래프의
         region_id → 시트 번호 (0 이 맨 앞, ``[0, K)`` 안). 시간 초과면 찾은 해와 하한을 그대로
         돌려주고 ``proven=False`` 다. 해를 못 찾았거나 정점 수가 상한을 넘으면 ``cost=inf``,
-        ``sheet=None``, ``proven=False``.
+        ``sheet=None``, ``proven=False``. ``connectivity`` 가 있으면 시간 안에 연결된 해에 이르지
+        못한 경우도 해 없음이다 (연결성을 어긴 중간 해는 돌려주지 않는다). 이때도 ``lower_bound``
+        는 유효하다. ``n_cuts`` 는 절단면을 건 성분 수, ``n_rounds`` 는 1 단계를 푼 횟수.
 
     보장
         - 살아 있는 간선 u → v 마다 ``sheet[u] ≤ sheet[v]``, ``max_gap`` 이 있는 쌍은 그 상한 이내.
+        - ``connectivity`` 가 있으면 ``find_unanchored(sheet, connectivity)`` 가 비어 있다.
         - ``cost`` 는 시트 맵에서 다시 합산한 값이다 (같은 시트 w 합 + 단항 비용).
         - 입력 그래프는 바뀌지 않는다.
 
     오류
         ValueError: K < 1, time_limit_s <= 0, scope 범위의 순환, 맞지 않는 ``unary`` · ``max_gap``
-            (빠지거나 모르는 정점, 길이 ≠ K, 음수 · 무한, 간선이 아닌 쌍, 음수 · 비정수 간격).
+            (빠지거나 모르는 정점, 길이 ≠ K, 음수 · 무한, 간선이 아닌 쌍, 음수 · 비정수 간격),
+            그래프와 정점이 다르거나 고정 영역에 닿을 수 없는 영역이 있는 ``connectivity``.
     """
     return timed_solve_assign(
         graph,
@@ -368,6 +621,7 @@ def solve_assign(
         scope,
         unary=unary,
         max_gap=max_gap,
+        connectivity=connectivity,
         time_limit_s=time_limit_s,
         max_vertices=max_vertices,
     )[0]
@@ -380,6 +634,7 @@ def assign(
     *,
     unary: Unary | None = None,
     max_gap: Gaps | None = None,
+    connectivity: Connectivity | None = None,
     time_limit_s: float | None = None,
     max_vertices: int | None = None,
 ) -> dict[int, int]:
@@ -395,6 +650,7 @@ def assign(
         scope,
         unary=unary,
         max_gap=max_gap,
+        connectivity=connectivity,
         time_limit_s=time_limit_s,
         max_vertices=max_vertices,
     )
