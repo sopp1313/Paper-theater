@@ -62,6 +62,7 @@ import numpy as np
 __all__ = [
     "PieceWidth",
     "ThinComponent",
+    "check_mask_width",
     "check_sheet_width",
     "provisional_rule",
     "thin_mask",
@@ -222,6 +223,73 @@ def _thin_components(
     ]
 
 
+def _scale(
+    shape: tuple[int, ...], w_min_mm: float | None, mm_per_px: float | None
+) -> tuple[float, float]:
+    """(w_min_px, mm_per_px). 안 준 값은 config 에서 채운다."""
+    from paper_theater.config import CFG
+
+    if len(shape) != 2:
+        raise ValueError(f"labels 는 2차원이어야 한다: {shape}")
+    if mm_per_px is None:
+        if max(shape) != CFG.output.long_side_px:
+            raise ValueError(
+                f"장변 {max(shape)} px ≠ {CFG.output.long_side_px} px: "
+                "s 가 틀어진다. mm_per_px 를 명시할 것"
+            )
+        mm_per_px = CFG.s_mm_per_px
+    if w_min_mm is None:
+        w_min_mm = CFG.optimization.min_sheet_width_mm
+    return w_min_mm / mm_per_px, mm_per_px
+
+
+def _check_mask(
+    mask: np.ndarray, sheet: int, w_min_px: float, mm_per_px: float, rule: Rule
+) -> list[PieceWidth]:
+    """시트 하나의 마스크를 4-연결 조각으로 나눠 조각마다 가는 성분을 내고 판정한다."""
+    from scipy.ndimage import find_objects
+    from scipy.ndimage import label as label_components
+
+    r_px = w_min_px / 2
+    px_area_mm2 = mm_per_px * mm_per_px
+    thin = thin_mask(mask, w_min_px)
+    comp, _ = label_components(mask, structure=_CROSS)
+    out: list[PieceWidth] = []
+    for i, box in enumerate(find_objects(comp)):
+        if box is None:
+            continue
+        piece = comp[box] == i + 1
+        comps = _thin_components(piece, thin[box], px_area_mm2)
+        out.append(
+            PieceWidth(
+                sheet,
+                i,
+                int(piece.sum()),
+                tuple(comps),
+                tuple(rule(c, r_px) for c in comps),
+            )
+        )
+    return out
+
+
+def check_mask_width(
+    mask: np.ndarray,
+    sheet: int = 0,
+    w_min_mm: float | None = None,
+    mm_per_px: float | None = None,
+    rule: Rule = provisional_rule,
+) -> list[PieceWidth]:
+    """시트 한 장의 마스크 (그 시트에 놓인 영역의 합집합) 만 검사한다.
+
+    :func:`check_sheet_width` 가 시트마다 하는 일과 같고, 결과의 ``sheet`` 칸에는 넘긴 번호가
+    들어간다. 배정을 조금씩 바꿔 가며 바뀐 시트만 다시 잴 때 쓴다 (``graph/assign_penalty.py``).
+    빈 마스크면 빈 목록이다. 인자의 기본값과 오류는 :func:`check_sheet_width` 와 같다.
+    """
+    mask = np.asarray(mask, bool)
+    w_min_px, mm_per_px = _scale(mask.shape, w_min_mm, mm_per_px)
+    return _check_mask(mask, sheet, w_min_px, mm_per_px, rule)
+
+
 def check_sheet_width(
     labels: np.ndarray,
     sheet: Mapping[int, int],
@@ -235,26 +303,8 @@ def check_sheet_width(
     ``mm_per_px`` 를 안 주면 ``CFG.s_mm_per_px`` 를 쓰고, 장변이 ``CFG.long_side_px``
     가 아니면 ``ValueError``. ``rule`` 기본값은 J3-12 확정 전 임시다.
     """
-    from scipy.ndimage import find_objects
-    from scipy.ndimage import label as label_components
-
-    from paper_theater.config import CFG
-
     labels = np.asarray(labels)
-    if labels.ndim != 2:
-        raise ValueError(f"labels 는 2차원이어야 한다: {labels.shape}")
-    if mm_per_px is None:
-        if max(labels.shape) != CFG.output.long_side_px:
-            raise ValueError(
-                f"장변 {max(labels.shape)} px ≠ {CFG.output.long_side_px} px: "
-                "s 가 틀어진다. mm_per_px 를 명시할 것"
-            )
-        mm_per_px = CFG.s_mm_per_px
-    if w_min_mm is None:
-        w_min_mm = CFG.optimization.min_sheet_width_mm
-    w_min_px = w_min_mm / mm_per_px
-    r_px = w_min_px / 2
-    px_area_mm2 = mm_per_px * mm_per_px
+    w_min_px, mm_per_px = _scale(labels.shape, w_min_mm, mm_per_px)
 
     rids = np.unique(labels)
     missing = [int(r) for r in rids if int(r) not in sheet]
@@ -265,21 +315,5 @@ def check_sheet_width(
 
     out: list[PieceWidth] = []
     for k in sorted(set(sheet_arr.tolist())):
-        mask = per_px_sheet == k
-        thin = thin_mask(mask, w_min_px)
-        comp, _ = label_components(mask, structure=_CROSS)
-        for i, box in enumerate(find_objects(comp)):
-            if box is None:
-                continue
-            piece = comp[box] == i + 1
-            comps = _thin_components(piece, thin[box], px_area_mm2)
-            out.append(
-                PieceWidth(
-                    k,
-                    i,
-                    int(piece.sum()),
-                    tuple(comps),
-                    tuple(rule(c, r_px) for c in comps),
-                )
-            )
+        out.extend(_check_mask(per_px_sheet == k, k, w_min_px, mm_per_px, rule))
     return out
