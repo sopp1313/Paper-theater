@@ -464,11 +464,11 @@ class OptimizationSpec:
     판정값은 항상 이 값이다 (graph/acyclic.py).
     """
 
-    exact_solve_max_vertices: int = 50
+    exact_solve_max_vertices: int = 60
     """정확해를 시도하는 정점 수 상한 (G5). 초과하면 근사만 보고한다.
 
     연결성을 넣어 풀 때는 같은 시트에 놓일 수밖에 없는 영역을 합친 뒤의 수에 건다
-    (graph/assign_ilp.py). 30 → 50: 2026-10-11, 근거는 docs/constants.md.
+    (graph/assign_ilp.py). 30 → 50 (2026-10-11) → 60 (2026-10-12), 근거는 docs/constants.md.
     """
 
     exact_solve_timeout_s: int = 600
@@ -486,12 +486,12 @@ class OptimizationSpec:
     exact_solve_stage2_tol: float = 1e-6
     """2단계 (동률 정리) 의 「cost ≤ C* + tol」 허용 오차 [px] 의 상한. 쓰는 값은 min(이 값, 양수 w 최솟값/2). 근거는 docs/constants.md."""
 
-    min_sheet_width_mm: Any = Tbd(
-        "min_sheet_width_mm",
-        due="3주차 (손 절단 표본 1호)",
-        note="w_min. 두꺼운 종이 커터칼 손 절단에서 실측한다.",
-    )
-    """w_min — 재료 최소 폭 [mm]."""
+    min_sheet_width_mm: float = 1.0
+    """w_min — 재료 최소 폭 [mm]. 이보다 가는 다리는 손 절단에서 찢어진다.
+
+    다리 실험 실측 (정아람, 2026-10-12 확정). 국소 폭 검사 (geometry/width.py) 와 연결 기준
+    (graph/connectivity.py — 영역끼리 · 프레임과 맞닿은 폭의 하한) 이 같은 값을 쓴다.
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -614,6 +614,11 @@ class Config:
     def w_f_px(self) -> float:
         """프레임 테두리 띠 폭을 픽셀로 [px]."""
         return self.output.mm_to_px(self.output.w_f_mm)
+
+    @property
+    def w_min_px(self) -> float:
+        """재료 최소 폭을 픽셀로 [px]."""
+        return self.output.mm_to_px(self.optimization.min_sheet_width_mm)
 
     @property
     def max_sheets_by_thickness(self) -> int:

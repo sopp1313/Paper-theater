@@ -168,11 +168,11 @@ def anchored_from_labels(
 
 
 def _contact_px(min_contact_px: float | None) -> float:
-    """접촉 폭 하한 [px]. 안 주면 재료 최소 폭 w_min (config 가 미정이면 그 자리에서 예외)."""
+    """접촉 폭 하한 [px]. 안 주면 재료 최소 폭 ``CFG.w_min_px``."""
     if min_contact_px is None:
         from paper_theater.config import CFG
 
-        min_contact_px = CFG.optimization.min_sheet_width_mm / CFG.s_mm_per_px
+        min_contact_px = CFG.w_min_px
     if not min_contact_px > 0:
         raise ValueError(f"min_contact_px must be > 0, got {min_contact_px}")
     return float(min_contact_px)
@@ -191,8 +191,7 @@ def anchored_on_frame_ring(
     고리에서, 영역마다 가장 긴 연속 구간의 화소 수를 센다. 고리라서 모서리를 감싸거나 시작점에
     걸친 접점도 한 구간이다. 한 영역이 고리를 다 차지하면 고리 전체가 한 구간이다.
 
-    ``min_contact_px`` 기본값은 재료 최소 폭 ``CFG.optimization.min_sheet_width_mm`` 을 px 로 바꾼
-    값이다 (config 에서 아직 미정이면 예외가 난다 — 그때는 값을 직접 넘긴다).
+    ``min_contact_px`` 기본값은 재료 최소 폭 ``CFG.w_min_px`` (1 mm ≈ 6.92 px) 다.
 
     오류
         ValueError: 띠가 너무 넓어 안쪽에 2 × 2 화소도 남지 않을 때, 음수 · 0 인 인자.

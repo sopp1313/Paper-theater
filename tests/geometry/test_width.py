@@ -155,5 +155,80 @@ def test_check_sheet_width_guards():
         check_sheet_width(labels, {0: 0}, w_min_mm=2.0)  # 1024 가 아닌데 s 미지정
     with pytest.raises(ValueError, match="배정"):
         check_sheet_width(labels, {}, w_min_mm=2.0, mm_per_px=0.5)
-    with pytest.raises(NotImplementedError):
-        check_sheet_width(labels, {0: 0}, mm_per_px=0.5)  # w_min 은 아직 Tbd
+    # w_min 을 안 주면 config 값 (1 mm) 을 쓴다
+    default = check_sheet_width(labels, {0: 0}, mm_per_px=0.5)
+    assert default == check_sheet_width(labels, {0: 0}, w_min_mm=1.0, mm_per_px=0.5)
+
+
+def _thin_components_one_by_one(piece, thin, px_area_mm2):
+    """가는 성분을 하나씩 팽창시켜 세는 기준 구현 (느리다). 한꺼번에 세는 본 구현과 견준다."""
+    from scipy.ndimage import binary_dilation, distance_transform_edt
+    from scipy.ndimage import label as label_components
+
+    cross = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], np.uint8)
+    thin = thin & piece
+    covered = piece & ~thin
+    cov_lab, n_cov = label_components(covered, structure=cross)
+    thin_lab, n_thin = label_components(thin, structure=cross)
+    dist = distance_transform_edt(~covered) if n_cov else None
+    out = []
+    for j in range(1, n_thin + 1):
+        comp = thin_lab == j
+        area = int(comp.sum())
+        if n_cov == 0:
+            kind, depth = "whole", None
+        else:
+            touching = np.unique(cov_lab[binary_dilation(comp, cross) & covered])
+            kind = "neck" if touching.size >= 2 else "spur"
+            depth = float(dist[comp].max())
+        out.append(ThinComponent(kind, depth, area, area * px_area_mm2))
+    return out
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_thin_components_match_the_one_by_one_reference(seed):
+    """굵은 덩어리 · 목 · 가시 · 톱니가 섞인 마스크에서 종류 · 깊이 · 면적이 기준 구현과 같다."""
+    from scipy.ndimage import binary_dilation
+
+    from paper_theater.geometry.width import _thin_components
+
+    rng = np.random.default_rng(seed)
+    piece = np.zeros((70, 90), bool)
+    for _ in range(5):  # 굵은 덩어리
+        r, c = int(rng.integers(8, 50)), int(rng.integers(8, 70))
+        piece[r : r + int(rng.integers(10, 18)), c : c + int(rng.integers(10, 18))] = (
+            True
+        )
+    for _ in range(6):  # 덩어리를 잇거나 삐져나온 가는 띠
+        r, c = int(rng.integers(5, 65)), int(rng.integers(5, 60))
+        if rng.random() < 0.5:
+            piece[r : r + int(rng.integers(1, 4)), c : c + int(rng.integers(8, 28))] = (
+                True
+            )
+        else:
+            piece[r : r + int(rng.integers(8, 28)), c : c + int(rng.integers(1, 4))] = (
+                True
+            )
+    piece &= ~(
+        binary_dilation(piece) & (rng.random(piece.shape) < 0.03)
+    )  # 가장자리 톱니
+    thin = thin_mask(piece, 6.0)
+    got = _thin_components(piece, thin, 0.25)
+    want = _thin_components_one_by_one(piece, thin, 0.25)
+    assert got == want
+    assert len(got) >= 3
+
+
+def test_thin_components_whole_piece():
+    """굵은 부분이 하나도 없으면 전부 whole 이고 깊이는 없다."""
+    from paper_theater.geometry.width import _thin_components
+
+    piece = np.zeros((20, 40), bool)
+    piece[5:7, 3:20] = True
+    piece[12:14, 10:35] = True  # 떨어진 가는 띠 둘
+    got = _thin_components(piece, thin_mask(piece, 8.0), 1.0)
+    assert got == _thin_components_one_by_one(piece, thin_mask(piece, 8.0), 1.0)
+    assert [(c.kind, c.depth_px, c.area_px) for c in got] == [
+        ("whole", None, 34),
+        ("whole", None, 50),
+    ]

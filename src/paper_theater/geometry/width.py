@@ -45,7 +45,7 @@
 
 단위
 ----
-w_min 은 mm 다 (``CFG.optimization.min_sheet_width_mm``, 아직 Tbd). ``w_min_px =
+w_min 은 mm 다 (``CFG.optimization.min_sheet_width_mm`` = 1 mm, 다리 실험). ``w_min_px =
 w_min_mm / s``, s = ``CFG.s_mm_per_px`` 는 장변 ``CFG.long_side_px`` 기준이라, 장변이
 다른 마스크에 쓰면 폭이 틀어진다. 그런 입력은 ``mm_per_px`` 를 명시해야 한다.
 """
@@ -171,8 +171,12 @@ class PieceWidth:
 def _thin_components(
     piece: np.ndarray, thin: np.ndarray, px_area_mm2: float
 ) -> list[ThinComponent]:
-    """조각 하나(자른 창) 안의 가는 성분을 종류 · 깊이 · 면적으로 나눈다."""
-    from scipy.ndimage import binary_dilation, distance_transform_edt
+    """조각 하나(자른 창) 안의 가는 성분을 종류 · 깊이 · 면적으로 나눈다.
+
+    성분마다 따로 돌지 않고 창 전체에서 한 번에 센다 — 가는 성분은 경계의 톱니까지 합쳐 한 장에
+    수천 개라, 성분마다 팽창을 돌리면 한 번 검사에 10 초가 넘는다.
+    """
+    from scipy.ndimage import distance_transform_edt
     from scipy.ndimage import label as label_components
 
     thin = thin & piece
@@ -181,20 +185,41 @@ def _thin_components(
     covered = piece & ~thin
     cov_lab, n_cov = label_components(covered, structure=_CROSS)
     thin_lab, n_thin = label_components(thin, structure=_CROSS)
-    dist = distance_transform_edt(~covered) if n_cov else None
+    area = np.bincount(thin_lab.ravel(), minlength=n_thin + 1)
+    if n_cov == 0:
+        return [
+            ThinComponent("whole", None, int(area[j]), int(area[j]) * px_area_mm2)
+            for j in range(1, n_thin + 1)
+        ]
 
-    out = []
-    for j in range(1, n_thin + 1):
-        comp = thin_lab == j
-        area = int(comp.sum())
-        if n_cov == 0:
-            kind, depth = "whole", None
-        else:
-            touching = np.unique(cov_lab[binary_dilation(comp, _CROSS) & covered])
-            kind = "neck" if touching.size >= 2 else "spur"
-            depth = float(dist[comp].max())
-        out.append(ThinComponent(kind, depth, area, area * px_area_mm2))
-    return out
+    # 가는 성분마다 4-이웃으로 맞닿은 굵은 성분의 수. 맞닿은 (가는 라벨, 굵은 라벨) 쌍을 네 방향에서
+    # 모아 중복을 지운 뒤 가는 라벨별로 센다
+    pairs = []
+    for t, c in (
+        (thin_lab[:, :-1], cov_lab[:, 1:]),
+        (thin_lab[:, 1:], cov_lab[:, :-1]),
+        (thin_lab[:-1, :], cov_lab[1:, :]),
+        (thin_lab[1:, :], cov_lab[:-1, :]),
+    ):
+        touching = (t > 0) & (c > 0)
+        pairs.append(t[touching].astype(np.int64) * (n_cov + 1) + c[touching])
+    unique = np.unique(np.concatenate(pairs))
+    n_touching = np.bincount(unique // (n_cov + 1), minlength=n_thin + 1)
+
+    # 돌출 깊이 — 성분 화소에서 가장 가까운 굵은 화소까지 거리의 최댓값
+    dist = distance_transform_edt(~covered)
+    depth = np.zeros(n_thin + 1)
+    np.maximum.at(depth, thin_lab[thin], dist[thin])
+
+    return [
+        ThinComponent(
+            "neck" if n_touching[j] >= 2 else "spur",
+            float(depth[j]),
+            int(area[j]),
+            int(area[j]) * px_area_mm2,
+        )
+        for j in range(1, n_thin + 1)
+    ]
 
 
 def check_sheet_width(
@@ -206,7 +231,7 @@ def check_sheet_width(
 ) -> list[PieceWidth]:
     """시트마다 영역 합집합을 4-연결 조각으로 나눠 가는 성분을 원자료로 내고 ``rule`` 로 판정한다.
 
-    ``w_min_mm`` 을 안 주면 config 값을 쓴다 (Tbd 면 그 자리에서 예외).
+    ``w_min_mm`` 을 안 주면 config 값 (``CFG.optimization.min_sheet_width_mm``) 을 쓴다.
     ``mm_per_px`` 를 안 주면 ``CFG.s_mm_per_px`` 를 쓰고, 장변이 ``CFG.long_side_px``
     가 아니면 ``ValueError``. ``rule`` 기본값은 J3-12 확정 전 임시다.
     """
@@ -227,7 +252,7 @@ def check_sheet_width(
         mm_per_px = CFG.s_mm_per_px
     if w_min_mm is None:
         w_min_mm = CFG.optimization.min_sheet_width_mm
-    w_min_px = w_min_mm / mm_per_px  # Tbd 면 여기서 예외
+    w_min_px = w_min_mm / mm_per_px
     r_px = w_min_px / 2
     px_area_mm2 = mm_per_px * mm_per_px
 

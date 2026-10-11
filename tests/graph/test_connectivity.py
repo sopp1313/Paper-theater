@@ -33,8 +33,8 @@ from paper_theater.io.sources import JUDGED_SAMPLE
 
 _CROSS = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], np.uint8)
 
-ONE_MM_PX = 1.0 / CFG.s_mm_per_px
-"""다리 실험의 최소 폭 1 mm [px] (≈ 6.92). config 의 w_min 이 확정되기 전이라 여기서 직접 만든다."""
+ONE_MM_PX = CFG.w_min_px
+"""재료 최소 폭 w_min — 다리 실험의 1 mm [px] (≈ 6.92)."""
 
 
 def conn_of(n: int, pairs, anchored) -> Connectivity:
@@ -355,6 +355,16 @@ def test_frame_connectivity_on_fixtures(image_id):
     lengths |= {(p.a, p.b): p.boundary_len for p in fx.graph.undecided}
     assert all(lengths[pair] < ONE_MM_PX for pair in loose.pairs - conn.pairs)
     assert all(lengths[pair] >= ONE_MM_PX for pair in conn.pairs)
+
+
+def test_frame_connectivity_defaults_to_w_min():
+    fx = load_fixture_v1("p054_portrait_cc0", "all")
+    assert frame_connectivity(fx.graph, fx.labels) == frame_connectivity(
+        fx.graph, fx.labels, min_contact_px=CFG.w_min_px
+    )
+    assert anchored_on_frame_ring(fx.labels) == anchored_on_frame_ring(
+        fx.labels, min_contact_px=CFG.w_min_px, band_px=CFG.w_f_px
+    )
 
 
 def test_frame_connectivity_fixture_counts():
