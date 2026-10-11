@@ -455,10 +455,14 @@ G1 에 함께 기록할 값 (`docs/gates.md` G1). 원인 분류는 τ 마다 따
 | `E` (`allowed_exposure_mm2`) | 허용 노출 면적 | 3주차 | 손 절단 표본 1호, 간격별 노출 면적 실측 |
 | `potrace_backend` | 벡터화 백엔드 | 0-11e | 정아람 J1-9 |
 
-목적 함수 가중치 λ_s, λ_c, λ_w 는 제안서가 값을 정해두지 않았고 시트
+목적 함수 가중치 λ_s 는 제안서가 값을 정해두지 않았고 시트
 배정(3.2) 담당이 정하므로 `config.py` 에 아직 넣지 않았다. 정해지면 위 표에
 함께 올린다. λ_d 는 `depth_distortion_weight = 0.1` 로 정했다 (2026-10-12,
-근거는 `docs/assign-cost.md`).
+근거는 `docs/assign-cost.md`). λ_c 는 `support_weight = 1.0` 으로 정했다
+(2026-10-12) — 지지 길이와 같은 시트 가림 쌍의 w 가 모두 px 라서 「지지 1 px =
+가림 경계 1 px」 로 둔 것이다 (`graph/assign_local.py`). λ_w 는 `min_width_weight = 1.0` 으로
+정했다 (2026-10-12) — 최소 폭 위반 길이 (가는 부분의 넓이 / w_min) 도 px 라서 같은 근거다.
+10 장에서 0.5 · 1 · 2 의 결과가 거의 같았다.
 
 확정할 때 세 곳을 함께 고친다: `src/paper_theater/config.py`, 이 문서, 그리고 그 값을
 쓰기 시작한 커밋의 PR 본문에 근거.
