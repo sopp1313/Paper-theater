@@ -225,6 +225,7 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 | `edge_weight_eps` (ε) | 1e-3 | 간선 가중치 w = ε·\|Δd\| 계수 (비인접, confidence 없는 인접). 인접은 w = boundary_len × confidence. 2026-09-30 확정 |
 
 | `merge_loss_scale` (λ) | 1.0 | 순환 해소(`graph/acyclic.py`)에서 병합 비용 = λ·(내부 깊이 범위 × 내부 가림 경계 길이 px) 의 환산 계수. 삭제 비용 Σw(px)와 단위를 맞춘다. 깊이가 [0, 1] 정규화라 깊이 범위 1.0 = 경계 1 px 당 1 px 손실로 읽힌다. **경험적 근거 없는 관례값이며 결과를 보기 전에 고정했다.** 2026-10-06 확정 |
+| `depth_distortion_weight` (λ_d) | 0.1 | 배정 목적의 깊이 왜곡 Σ area·(d − 시트 중심 깊이)² 에 곱하는 계수 (`graph/assign_cost.py`). 단위가 달라 원리로 정해지지 않는다 — 판정 표본에서 깊이 왜곡이 보조 항이 되는 크기로 골랐다. 근거 · 민감도는 `docs/assign-cost.md` |
 
 `merge_loss` / `resolve_cycles` 의 `scale` 인자는 민감도 확인(참고값)용이고 **판정값은 항상 이 값(1.0)** 이다.
 병합 비용이 삭제 비용보다 작을 때만 병합하며 동률은 삭제다. 병합 손실의 경계 길이는 살아 있는 adj 간선만
@@ -295,7 +296,8 @@ w = 0 인 간선은 비용에 영향이 없어 최솟값 계산에서 뺀다 (�
 **목적 확장 — 단항 비용 · 간격 상한 (Y5, 2026-10-11).** `solve_assign(..., unary=, max_gap=)`.
 이름과 형식은 `graph/ishikawa.py` `solve_ishikawa` 와 같아 같은 사전을 양쪽에 넣는다.
 - `unary = {region_id: [K 개]}` 를 주면 목적에 `Σ_v unary[v][sheet[v]]` 가 더해진다. 값의 정의 (깊이 왜곡 식, λ_d) 는
-  풀이기가 정하지 않고 부르는 쪽이 정한다 — **아직 미정이다.** 0 이상의 유한한 값만 받는다 (`ExactSolveResult` 의 하한이
+  풀이기가 정하지 않고 부르는 쪽이 정한다 — 정의는 `docs/assign-cost.md`, 만드는 곳은 `graph/assign_cost.py` 다
+  (2026-10-12). 0 이상의 유한한 값만 받는다 (`ExactSolveResult` 의 하한이
   0 이상이어야 해서다. 음수가 필요하면 영역마다 최솟값을 빼서 넘긴다).
 - `max_gap = {(u, v): G}` 를 주면 `sheet[v] − sheet[u] ≤ G` 가 걸린다. 모두 시트 0 에 두면 늘 지켜지므로 실행 불가능해지지
   않는다.
@@ -442,9 +444,10 @@ G1 에 함께 기록할 값 (`docs/gates.md` G1). 원인 분류는 τ 마다 따
 | `E` (`allowed_exposure_mm2`) | 허용 노출 면적 | 3주차 | 손 절단 표본 1호, 간격별 노출 면적 실측 |
 | `potrace_backend` | 벡터화 백엔드 | 0-11e | 정아람 J1-9 |
 
-목적 함수 가중치 λ_d, λ_s, λ_c, λ_w 는 제안서가 값을 정해두지 않았고 시트
+목적 함수 가중치 λ_s, λ_c, λ_w 는 제안서가 값을 정해두지 않았고 시트
 배정(3.2) 담당이 정하므로 `config.py` 에 아직 넣지 않았다. 정해지면 위 표에
-함께 올린다.
+함께 올린다. λ_d 는 `depth_distortion_weight = 0.1` 로 정했다 (2026-10-12,
+근거는 `docs/assign-cost.md`).
 
 확정할 때 세 곳을 함께 고친다: `src/paper_theater/config.py`, 이 문서, 그리고 그 값을
 쓰기 시작한 커밋의 PR 본문에 근거.

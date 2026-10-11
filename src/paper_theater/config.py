@@ -435,9 +435,18 @@ class ConfidenceSpec:
 class OptimizationSpec:
     """순환 처리·시트 배정 파라미터 (제안서 3.1~3.2)."""
 
-    # 목적 함수 가중치 λ_d, λ_s, λ_c, λ_w 는 제안서가 값을 정해두지 않았고,
+    # 목적 함수 가중치 λ_s, λ_c, λ_w 는 제안서가 값을 정해두지 않았고,
     # 시트 배정(3.2) 담당인 이예은이 정한다. 여기에 1.0 같은 그럴듯한 값을
     # 미리 박아두면 그 값으로 실험이 돌아간 뒤에야 알게 된다.
+    # λ_d 는 아래 depth_distortion_weight 로 정했다.
+
+    depth_distortion_weight: float = 0.1
+    """λ_d — 깊이 왜곡 Σ area·(d − 시트 중심 깊이)² 에 곱하는 계수 (graph/assign_cost.py).
+
+    같은 시트 가림 쌍의 w 합 [px] 과 더한다. 단위가 달라 (px² × 깊이²) 원리로 정해지는 값이
+    아니고, 판정 표본 3 장에서 깊이 왜곡이 보조 항이 되는 크기로 골랐다 (2026-10-12).
+    근거와 민감도는 docs/assign-cost.md.
+    """
 
     edge_weight_eps: float = 1e-3
     """ε — 간선 가중치 w = ε·|Δd| 의 계수. 비인접 간선과 confidence 가 없는 인접 간선에 쓴다.
