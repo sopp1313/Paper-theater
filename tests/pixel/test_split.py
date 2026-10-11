@@ -149,7 +149,7 @@ def test_fragments_are_absorbed_into_the_other_half():
     got = split_mask(depth, mask, smooth_weight=1.0, min_area_px=100, min_width_px=1)
     assert got is not None
     near, far = got
-    assert far[60:, :6].all() is np.False_ and near[60:, :6].all()  # 파편은 가까운 쪽에 흡수됐다
+    assert not far[60:, :6].any() and near[60:, :6].all()  # 파편은 가까운 쪽에 흡수됐다
     assert far[:30, 40:].all() and int(far.sum()) == 720
     assert len(split_mod._find_pieces(far)) == 1 and len(split_mod._find_pieces(near)) == 1
 
