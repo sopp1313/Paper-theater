@@ -331,12 +331,16 @@ def test_fill_plan_merges_fronts_of_same_back():
 
 
 def test_fill_plan_records_band_width_per_front():
-    """계획에는 앞 영역마다 쓴 띠 폭이 같은 순서로 남는다. 안 주면 최대 띠 폭이다."""
+    """계획에는 앞 영역마다 쓴 띠 폭이 같은 순서로 남는다. 안 주면 g* 에서 드러나는 폭이다."""
+    from paper_theater.pixel.band import compute_band_width_px
+
     labels = _three_columns()
     plan = build_fill_plans(labels, [(0, 1), (2, 1)], band_px=1)[1]
     assert plan.front_band_px == (1.0, 1.0)
     default = build_fill_plans(labels, [(0, 1)])[1]
-    assert default.front_band_px == (CFG.max_exposure_band_px,)
+    gstar_px = compute_band_width_px(CFG.placement.gstar_mm)
+    assert default.front_band_px == (gstar_px,)
+    assert gstar_px < CFG.max_exposure_band_px  # #88 의 기본값(최대 띠 폭)보다 좁다
 
 
 def test_fill_plan_takes_band_width_per_pair():

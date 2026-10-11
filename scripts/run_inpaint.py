@@ -19,7 +19,14 @@
     inpaint.json         쓴 띠 폭, 둘레 폭, 영역별 앞 영역 · 띠 폭 · 띠 넓이 · 걸린 시간
     inpaint_preview.png  띠가 넓은 영역 몇 개. 왼쪽 원본, 오른쪽 층 (빨간 선이 채운 띠)
 
-띠 폭은 넷 중 하나로 정한다. 아무것도 안 주면 최대 띠 폭(약 126 px)이다.
+띠 폭은 넷 중 하나로 정한다. 아무것도 안 주면 g* (``CFG.placement.gstar_mm``, 7 mm) 에서
+드러나는 폭(약 17.6 px)이다. 배치(geometry/place.py)가 제약을 거는 쌍은 시트 간격이 g* 를
+넘지 않으므로 그보다 넓게 채울 일이 없다.
+
+예외: 순환을 풀면서 지워진 간선(graph/acyclic.py)은 배치가 제약을 걸지 않는다. 그 쌍의
+앞 영역이 여전히 앞 시트에 놓이고 간격이 g* 보다 넓으면 기본 폭으로는 모자란다. 배치 결과
+(시트별 z)가 나오면 쌍마다 실제 간격 z[뒤] − z[앞] 을 ``--pair-gap-json`` 으로 줄 것.
+그 어댑터는 따로 붙인다.
 
     --band-px 30              모든 쌍에 30 px
     --gap-mm 3                모든 쌍에 간격 3 mm 에서 드러나는 폭 (gap·tanθ/s)
@@ -156,7 +163,9 @@ def load_band_spec(args):
             widths_px,
             f"쌍별 간격 {len(widths_px)}쌍 ({Path(args.pair_gap_json).name})",
         )
-    return CFG.max_exposure_band_px, f"{CFG.max_exposure_band_px:.1f}px (최대)"
+    gstar_mm = CFG.placement.gstar_mm
+    width_px = compute_band_width_px(gstar_mm)
+    return width_px, f"{width_px:.1f}px (g* {gstar_mm:g}mm)"
 
 
 def main() -> int:
@@ -172,7 +181,7 @@ def main() -> int:
     )
     band_group = ap.add_mutually_exclusive_group()
     band_group.add_argument(
-        "--band-px", type=float, default=None, help="띠 폭 [px]. 기본은 최대 띠 폭"
+        "--band-px", type=float, default=None, help="띠 폭 [px]. 기본은 g* 에서 드러나는 폭"
     )
     band_group.add_argument(
         "--gap-mm",
