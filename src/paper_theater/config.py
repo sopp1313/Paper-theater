@@ -163,15 +163,12 @@ class ModelSpec:
     lama_model_id: str = "simple-lama-inpainting"
     """LaMa 인페인팅. 4주차 연결 예정."""
 
-    potrace_backend: Any = Tbd(
-        "potrace_backend",
-        due="0-11e (= 정아람 J1-9, 한 번만 한다)",
-        note=(
-            "potracer / pypotrace / 시스템 potrace + subprocess 중 하나. "
-            "벡터화 담당인 정아람이 정한다."
-        ),
-    )
-    """벡터화 백엔드. **미정** — 0-11e 와 정아람 J1-9 가 같은 항목이다."""
+    potrace_backend: str = "potracer"
+    """벡터화 백엔드. potracer 0.0.4 (순수 파이썬). 0-11e = 정아람 J1-9 에서 확정 (2026-10-13).
+
+    3인 모두 Windows 라 pip 하나로 설치되는 것을 골랐다. 시트 수가 한 자릿수라 속도는
+    병목이 아니다. 근거는 docs/constants.md.
+    """
 
     @property
     def sam_checkpoint_path(self) -> Path:
@@ -549,6 +546,39 @@ class PlacementSpec:
 
 
 # ---------------------------------------------------------------------------
+# 도면 — 매팅 · 벡터화 (정아람)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DrawingSpec:
+    """시트 마스크 → 매팅 → potrace → SVG (J4-3, J5-1)."""
+
+    trimap_band_px: int = 8
+    """trimap 미정 띠의 반폭 [px]. **임시** — J1-10 툴체인 검증 때 쓴 값이며 실측 근거가 없다."""
+
+    alpha_threshold: float = 0.5
+    """마스크 하나를 매팅할 때 alpha ≥ 이 값이면 전경. **임시** (위와 같다)."""
+
+    matting_tile_px: int = 128
+    """매팅을 푸는 타일 한 변 [px]. 결과에는 거의 영향이 없고 시간 · 메모리를 정한다."""
+
+    potrace_alphamax: float = 1.0
+    """potrace 모서리 판정 문턱. 0 이면 다각형, 클수록 매끄럽다. potrace 기본값 그대로다."""
+
+    flatten_tol_px: float = 0.1
+    """베지어 곡선을 꺾은선으로 바꿀 때 허용 오차 [px] (≈ 0.014 mm). 칼날 폭보다 훨씬 작다."""
+
+    vector_iou_min: float = 0.99
+    """J5-1 완료 기준. 시트 SVG 를 다시 래스터화한 것과 시트 마스크의 IoU 하한.
+
+    실물 사진을 돌리기 **전에** 정했다 (2026-10-13). 합성 도형 (지름 120 px 원 0.992,
+    구멍 있는 고리 0.986) 보다 높은 것은 시트가 프레임 띠를 포함해 훨씬 크기 때문이다.
+    어긋난 화소가 모두 마스크 경계 1 px 안이어야 한다는 조건과 함께 본다.
+    """
+
+
+# ---------------------------------------------------------------------------
 # 실행 환경
 # ---------------------------------------------------------------------------
 
@@ -587,6 +617,7 @@ class Config:
     confidence: ConfidenceSpec = field(default_factory=ConfidenceSpec)
     optimization: OptimizationSpec = field(default_factory=OptimizationSpec)
     placement: PlacementSpec = field(default_factory=PlacementSpec)
+    drawing: DrawingSpec = field(default_factory=DrawingSpec)
     runtime: RuntimeSpec = field(default_factory=RuntimeSpec)
 
     # ---- 유도값. 손으로 계산해 적지 않는다 -----------------------------
@@ -634,6 +665,15 @@ class Config:
     def w_min_px(self) -> float:
         """재료 최소 폭을 픽셀로 [px]."""
         return self.output.mm_to_px(self.optimization.min_sheet_width_mm)
+
+    @property
+    def potrace_turdsize(self) -> int:
+        """potrace turdsize [px²]. 지름 w_min 원판의 넓이 (내림) — 1 mm 에서 37.
+
+        넓이 기준이라 가늘고 긴 조각은 지우지 못한다. 폭 검사를 대체하지 않는다
+        (geometry/vectorize.py 머리말).
+        """
+        return math.floor(math.pi * (self.w_min_px / 2) ** 2)
 
     @property
     def max_sheets_by_thickness(self) -> int:

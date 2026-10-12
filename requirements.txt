@@ -73,8 +73,8 @@ mip==2.0.0
 # ---- 기하·도면 ----
 shapely==2.1.2
 pymatting==1.1.16
-# potrace 백엔드는 0-11e(= 정아람 J1-9)에서 정한다. 정해지면 여기에 추가한다.
-# 후보: potracer(순수 파이썬) / pypotrace / 시스템 potrace + subprocess
+# potrace 백엔드: 0-11e(= 정아람 J1-9) 에서 potracer 로 확정 (docs/constants.md). 모듈 이름은 potrace 다
+potracer==0.0.4
 
 # ---- 개발 ----
 pydantic==2.13.5

@@ -80,26 +80,25 @@ z가 확정되면 실제 간격으로 1회 재검사하여, 불필요했던 간�
 | 깊이 추정 | `depth-anything/Depth-Anything-V2-Small-hf` | Small로 시작. 정확도 부족이 관측되면 Base 검토 |
 | 영역 분할 | **SAM `vit_b`** (`sam_vit_b_01ec64.pth`, 375 MB) | 정점 30~80개 목표면 충분하다 |
 | 인페인팅 | `simple-lama-inpainting` 0.1.2 | `--no-deps` 로 설치한다. 방법은 `requirements.txt` |
-| 벡터화 | **미정** | 0-11e = 정아람 J1-9. 벡터화 담당이 정한다 |
+| 벡터화 | **potracer 0.0.4** | 0-11e = 정아람 J1-9 (2026-10-13 확정). 아래 「potrace 백엔드」 |
 | 추론 장치 | **CPU** | 팀 환경에 NVIDIA GPU 없음 (Intel Iris Xe) |
 
 **버전이 다르면 3인의 분할 결과가 달라져 지표 비교가 무의미해진다.**
 해시는 `scripts/weights.lock.json`에 고정한다.
 
-### potrace 백엔드 — 미정 (0-11e)
+### potrace 백엔드 — potracer 확정 (0-11e, 2026-10-13)
 
-**0-11e 는 정아람 J1-9 와 같은 항목이므로 한 번만 한다.** 벡터화 담당이
-정하고 그 결과를 이 표에 적는다.
+**0-11e 는 정아람 J1-9 와 같은 항목이므로 한 번만 한다.** `potracer` 0.0.4 로 정했다
+(`config.ModelSpec.potrace_backend`, `requirements.txt`).
 
 | 방법 | 참고 |
 | --- | --- |
 | `pypotrace` | 빠르다. libpotrace 헤더가 필요해 Windows 설치가 까다롭다 |
-| `potracer` (순수 파이썬) | 설치가 쉽다. 느리다 |
+| **`potracer` (순수 파이썬)** | **채택.** 설치가 쉽다. 느리다 |
 | 시스템 `potrace` + subprocess | 설치가 쉽다. 배포 시 외부 의존성이 남는다 |
 
-3인이 Windows를 쓴다는 점과, 시트 수가 한 자릿수라 속도가 병목이 아니라는
-점이 판단 재료다. 정해지면 `src/paper_theater/config.py` 의
-`potrace_backend` 와 이 표를 함께 고친다.
+3인이 Windows를 쓰고, 시트 수가 한 자릿수라 속도가 병목이 아니다. 판정 표본 3장
+(시트 3~4장) 에서 매팅까지 포함해 장당 5~50 초이고, 그중 시간 대부분은 매팅이다.
 
 ### 장치 선택 근거 (0-14)
 
@@ -194,6 +193,28 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 
 `g_min` = 3 mm 이므로 시트를 하나 건너뛰는 가림 간선(`2·g_min = 6 mm ≤ g*`)까지는 배치되고,
 둘 이상 건너뛰면 `(b−a)·g_min ≥ 9 mm > g*` 가 되어 배치가 불가능하다 (`PlacementInfeasible`). 배정 쪽 제약으로 넣을지는 예은과 협의 중이다.
+
+## 도면 — 매팅 · 벡터화 (J4-3, J5-1)
+
+`config.DrawingSpec`. 쓰는 곳은 `geometry/matting.py` · `geometry/vectorize.py` · `geometry/drawing.py`.
+
+| 상수 | 값 | 비고 |
+| --- | --- | --- |
+| `drawing.trimap_band_px` | 8 px | trimap 미정 띠 반폭. **임시** — J1-10 툴체인 검증 값, 실측 근거 없음 |
+| `drawing.alpha_threshold` | 0.5 | 마스크 하나를 매팅할 때 전경 문턱. **임시** (위와 같다) |
+| `drawing.matting_tile_px` | 128 px | 매팅 타일 한 변. 결과가 아니라 시간 · 메모리를 정한다 |
+| `drawing.potrace_alphamax` | 1.0 | potrace 모서리 문턱 (potrace 기본값). 0 이면 다각형 |
+| `drawing.flatten_tol_px` | 0.1 px | 베지어 곡선 → 꺾은선 허용 오차 (≈ 0.014 mm) |
+| `drawing.vector_iou_min` | 0.99 | J5-1 완료 기준. 시트 SVG 를 다시 래스터화한 것과 시트 마스크의 IoU 하한. 어긋난 화소가 모두 경계 1 px 안이어야 한다는 조건과 함께 본다. **실물 사진을 돌리기 전에 정했다** (2026-10-13) |
+| `potrace_turdsize` (유도값) | 37 px² | 지름 w_min 원판의 넓이. 넓이 기준이라 **폭 검사를 대체하지 않는다** (가늘고 긴 조각은 남는다). 폭은 `geometry/width.py` |
+
+- **프레임 띠**는 사진 **안쪽** 테두리다. 테두리 거리가 `ceil(w_f_px)` = 35 px 보다 작은 화소이고, 연결 기준
+  `anchored_on_frame_ring` 이 재는 고리 바로 바깥까지다. 시트 외곽은 사진 직사각형 그대로 (W·s) × (H·s) mm 다.
+- **좌표.** SVG 원점은 사진 왼쪽 위, 단위 mm, 화소 (r, c) ↔ [c·s, (c+1)·s] × [r·s, (r+1)·s]. 작업 해상도 PNG 를
+  25.4 / s ≈ 175.7 dpi 로 저장하면 SVG 와 같은 크기로 겹친다.
+- **매팅은 라벨맵 전체에 한 번** (`matte_labels`) 하고 시트 마스크는 그 합집합이다. 시트마다 매팅하면 시트끼리
+  겹치거나 빈틈이 생긴다.
+- 커프 오프셋은 기존 `placement.kerf_offset_mm` (0) 을 쓴다. 검증 IoU 는 오프셋 전 도형으로 잰다.
 
 ## 관계 신뢰도 가중치 (제안서 2.3)
 
@@ -453,7 +474,6 @@ G1 에 함께 기록할 값 (`docs/gates.md` G1). 원인 분류는 τ 마다 따
 | --- | --- | --- | --- |
 | `τ` (`merge_depth_range_tau`) | 인접 영역 병합 후 허용 깊이 범위 상한 | 2주차 | L2-4에서 3~4값 스윕 |
 | `E` (`allowed_exposure_mm2`) | 허용 노출 면적 | 3주차 | 손 절단 표본 1호, 간격별 노출 면적 실측 |
-| `potrace_backend` | 벡터화 백엔드 | 0-11e | 정아람 J1-9 |
 
 목적 함수 가중치 λ_s 는 제안서가 값을 정해두지 않았고 시트
 배정(3.2) 담당이 정하므로 `config.py` 에 아직 넣지 않았다. 정해지면 위 표에
@@ -478,6 +498,7 @@ G1 에 함께 기록할 값 (`docs/gates.md` G1). 원인 분류는 τ 마다 따
 | `CFG.fill_confidence_tau_c_px` | `τ_c / s` | 9.96 px |
 | `CFG.w_f_px` | `w_f / s` | 34.6 px |
 | `CFG.w_min_px` | `w_min / s` | 6.92 px |
+| `CFG.potrace_turdsize` | `floor(π·(w_min_px/2)²)` | 37 px² |
 | `CFG.max_sheets_by_thickness` | `T_mm // g_min + 1` | 17 |
 
 시트 수 상한은 두께 제약(위)과 Mirsky 정리 기반 상한(가림 그래프 최장 경로
