@@ -216,6 +216,28 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
   겹치거나 빈틈이 생긴다.
 - 커프 오프셋은 기존 `placement.kerf_offset_mm` (0) 을 쓴다. 검증 IoU 는 오프셋 전 도형으로 잰다.
 
+## 조립 — 탭 · 슬롯 · 바닥판 (J5-2)
+
+`config.AssemblySpec`. 쓰는 곳은 `geometry/assembly.py`. 슬롯 여유는 기존 `placement.slot_clearance_mm` 이다.
+
+| 상수 | 값 | 비고 |
+| --- | --- | --- |
+| `assembly.sheet_thickness_mm` | 0.24 mm | 시트 종이 두께. 실측 (정아람, 2026-10-13). `g_min` (시트 간격) 과 다른 값이다 |
+| `placement.slot_clearance_mm` | 0.5 mm | 슬롯 여유 (제안서 5절 기본값). J3-8 확정값이 다르면 이것만 고친다 |
+| `assembly.tab_width_mm` | 10 mm | 하단 탭 폭. **임시** — 실측 근거 없음 |
+| `assembly.tab_height_mm` | 5 mm | 하단 탭이 시트 아래로 나온 길이. **임시** |
+| `assembly.tab_count` | 2 | 시트당 하단 탭 수. 폭을 등분한 칸의 가운데 |
+| `assembly.base_margin_mm` | 5 mm | 바닥판 앞 · 뒤 · 좌우 여백. **임시** (w_f 와 같게 둠) |
+| `assembly.side_tab_ratio` | 없음 (끔) | 시트 높이 / 하단 탭 폭 합 이 이 값을 넘으면 좌우 측면 지지 탭과 옆벽. 임계는 표본에서 확인한다 |
+| `assembly.z_tol_mm` | 0.01 mm | 슬롯 중심과 배치 z 의 허용 오차. z 를 그대로 쓰므로 수치 오차 수준 |
+
+- **슬롯 폭** (z 방향) = 두께 + 여유 = 0.74 mm. **슬롯 길이** (x 방향) = 탭 폭 + 여유 = 10.5 mm.
+- **슬롯 사이 재료** = 이웃 시트 간격 − 슬롯 폭. 간격이 `g_min` (3 mm) 이면 2.26 mm 로 `w_min` (1 mm) 을 넘는다.
+  정합 검사가 이 값과 슬롯 크기 · x · z 를 **도형에서 다시 재서** 확인한다 (`check_assembly`).
+- **좌표.** 시트는 J5-1 그대로 (x-y 정면, 탭은 y > H). 바닥판은 (X, Y) = (x + 여백, z + 여백 + 슬롯 폭 / 2)
+  — x 가 시트와 같은 축이라 탭 위치가 그대로 슬롯 위치다.
+- 시트 번호는 절단선이 아닌 표식 층 (`<g id="mark">`) 에 시트 첫 탭과 바닥판 슬롯 줄 옆에 적는다. 0 이 맨 앞.
+
 ## 관계 신뢰도 가중치 (제안서 2.3)
 
 2주차에는 두 특징만 쓴다. 나머지 둘은 4주차 항목이므로 **가중치 0으로 두고
