@@ -128,6 +128,29 @@ def test_build_is_deterministic(built):
         assert again["files"][name]["sha256"] == record["files"][name]["sha256"]
 
 
+def test_default_folder_is_used_when_root_is_omitted(built, monkeypatch):
+    """root 를 안 주면 ``ASSIGN_OUT_DIR`` 을 읽는다 (root=None 으로 Path(None) 을 만들지 않는다)."""
+    from paper_theater.io import assign_out
+
+    out, record = built
+    monkeypatch.setattr(assign_out, "ASSIGN_OUT_DIR", out)
+    for exact in (False, True):
+        fx = load_assign(SMALL, exact=exact)
+        assert fx.K == record["K"]
+    cost, _ = load_assign_cost(SMALL)
+    assert cost.K == record["K"]
+
+
+def test_missing_default_output_says_how_to_make_it(tmp_path, monkeypatch):
+    from paper_theater.io import assign_out
+
+    monkeypatch.setattr(assign_out, "ASSIGN_OUT_DIR", tmp_path)
+    with pytest.raises(FileNotFoundError, match="run_assign"):
+        load_assign(SMALL)
+    with pytest.raises(FileNotFoundError, match="run_assign"):
+        load_assign_cost(SMALL)
+
+
 def test_missing_output_says_how_to_make_it(tmp_path):
     with pytest.raises(FileNotFoundError, match="run_assign"):
         load_assign(SMALL, root=tmp_path)

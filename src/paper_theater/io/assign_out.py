@@ -76,7 +76,7 @@ def load_assign(
     scope=fx.scope)`` 로 바로 배치할 수 있다.
     """
     path = (
-        Path(root)
+        _root(root)
         / image_id
         / ("assignment_exact.json" if exact else "assignment.json")
     )
