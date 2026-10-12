@@ -226,6 +226,7 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 
 | `merge_loss_scale` (λ) | 1.0 | 순환 해소(`graph/acyclic.py`)에서 병합 비용 = λ·(내부 깊이 범위 × 내부 가림 경계 길이 px) 의 환산 계수. 삭제 비용 Σw(px)와 단위를 맞춘다. 깊이가 [0, 1] 정규화라 깊이 범위 1.0 = 경계 1 px 당 1 px 손실로 읽힌다. **경험적 근거 없는 관례값이며 결과를 보기 전에 고정했다.** 2026-10-06 확정 |
 | `depth_distortion_weight` (λ_d) | 0.1 | 배정 목적의 깊이 왜곡 Σ area·(d − 시트 중심 깊이)² 에 곱하는 계수 (`graph/assign_cost.py`). 단위가 달라 원리로 정해지지 않는다 — 판정 표본에서 깊이 왜곡이 보조 항이 되는 크기로 골랐다. 근거 · 민감도는 `docs/assign-cost.md` |
+| `min_sheet_width_mm` (`w_min`) | 1.0 mm | 재료 최소 폭. 다리 실험에서 이보다 가늘면 찢어졌다 (정아람, 2026-10-12 확정 — 그 전까지 미정이었다). 국소 폭 검사 (`geometry/width.py`) 와 연결 기준 (`graph/connectivity.py`) 이 같은 값을 쓴다. 정수 화소로는 7 px 부터 통과한다 |
 
 `merge_loss` / `resolve_cycles` 의 `scale` 인자는 민감도 확인(참고값)용이고 **판정값은 항상 이 값(1.0)** 이다.
 병합 비용이 삭제 비용보다 작을 때만 병합하며 동률은 삭제다. 병합 손실의 경계 길이는 살아 있는 adj 간선만
@@ -329,8 +330,7 @@ cost 0 이 되고, 그보다 많은 시트는 cost 를 줄이지 못하므로 �
     쪼개지지 않는다.
   - 풀이기는 인접 쌍과 고정 영역 집합만 받으므로 기준이 바뀌어도 풀이기는 그대로다. 예전 임시 기준 F1 (`touches_frame`) · F2
     (`anchored_from_labels`, `supports.py` 의 G3 판정값) 는 견줘 볼 때만 쓴다. **G3 게이트 값은 F2 로 잰 그대로다 — 다시 재지 않았다.**
-  - `min_contact_px` 기본값은 `CFG.optimization.min_sheet_width_mm` 을 px 로 바꾼 값인데 **그 상수가 아직 미정 (Tbd) 이다.**
-    확정 전에는 값을 직접 넘긴다 (테스트와 아래 수치는 1 mm 를 넘겼다).
+  - `min_contact_px` 기본값은 `CFG.w_min_px` (`min_sheet_width_mm` = 1 mm 를 px 로 바꾼 값) 다.
   - fixtures/v1 10 장에서 F2 · 1 px 기준 대비 인접 쌍 1,264 → 1,216, 고정 영역 255 → 208. 어떤 배정으로도 프레임에 닿을 수 없는
     영역은 없다 (`unreachable`).
 - **풀이 방식.** 연결성 없이 풀고, 어긴 성분 S 마다 `x[u,k] ≤ Σ_{v∈C} x[v,k]` (u ∈ S, 모든 k) 를 더해 다시 푼다. python-mip 의
@@ -452,14 +452,17 @@ G1 에 함께 기록할 값 (`docs/gates.md` G1). 원인 분류는 τ 마다 따
 | 상수 | 뜻 | 확정 시점 | 확정 방법 |
 | --- | --- | --- | --- |
 | `τ` (`merge_depth_range_tau`) | 인접 영역 병합 후 허용 깊이 범위 상한 | 2주차 | L2-4에서 3~4값 스윕 |
-| `w_min` (`min_sheet_width_mm`) | 재료 최소 폭 | 3주차 | 손 절단 표본 1호에서 실측 |
 | `E` (`allowed_exposure_mm2`) | 허용 노출 면적 | 3주차 | 손 절단 표본 1호, 간격별 노출 면적 실측 |
 | `potrace_backend` | 벡터화 백엔드 | 0-11e | 정아람 J1-9 |
 
-목적 함수 가중치 λ_s, λ_c, λ_w 는 제안서가 값을 정해두지 않았고 시트
+목적 함수 가중치 λ_s 는 제안서가 값을 정해두지 않았고 시트
 배정(3.2) 담당이 정하므로 `config.py` 에 아직 넣지 않았다. 정해지면 위 표에
 함께 올린다. λ_d 는 `depth_distortion_weight = 0.1` 로 정했다 (2026-10-12,
-근거는 `docs/assign-cost.md`).
+근거는 `docs/assign-cost.md`). λ_c 는 `support_weight = 1.0` 으로 정했다
+(2026-10-12) — 지지 길이와 같은 시트 가림 쌍의 w 가 모두 px 라서 「지지 1 px =
+가림 경계 1 px」 로 둔 것이다 (`graph/assign_local.py`). λ_w 는 `min_width_weight = 1.0` 으로
+정했다 (2026-10-12) — 최소 폭 위반 길이 (가는 부분의 넓이 / w_min) 도 px 라서 같은 근거다.
+10 장에서 0.5 · 1 · 2 의 결과가 거의 같았다.
 
 확정할 때 세 곳을 함께 고친다: `src/paper_theater/config.py`, 이 문서, 그리고 그 값을
 쓰기 시작한 커밋의 PR 본문에 근거.
@@ -474,6 +477,7 @@ G1 에 함께 기록할 값 (`docs/gates.md` G1). 원인 분류는 τ 마다 따
 | `CFG.g_min_px` | `g_min / s` | 20.8 px |
 | `CFG.fill_confidence_tau_c_px` | `τ_c / s` | 9.96 px |
 | `CFG.w_f_px` | `w_f / s` | 34.6 px |
+| `CFG.w_min_px` | `w_min / s` | 6.92 px |
 | `CFG.max_sheets_by_thickness` | `T_mm // g_min + 1` | 17 |
 
 시트 수 상한은 두께 제약(위)과 Mirsky 정리 기반 상한(가림 그래프 최장 경로
