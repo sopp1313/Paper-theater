@@ -67,16 +67,21 @@ def test_known_tbd_set():
     pending = {
         CFG.models.potrace_backend,
         CFG.pixel.merge_depth_range_tau,
-        CFG.optimization.min_sheet_width_mm,
         CFG.placement.allowed_exposure_mm2,
     }
     names = {t.name for t in pending if is_tbd(t)}
     assert names == {
         "potrace_backend",
         "merge_depth_range_tau",
-        "min_sheet_width_mm",
         "allowed_exposure_mm2",
     }
+
+
+def test_min_sheet_width_decided_in_mm():
+    """w_min 은 mm 로 저장하고 (1 mm, 다리 실험) 쓸 때 px 로 바꾼다."""
+    assert CFG.optimization.min_sheet_width_mm == pytest.approx(1.0)
+    assert CFG.w_min_px == pytest.approx(1.0 / CFG.s_mm_per_px)
+    assert 6.9 < CFG.w_min_px < 7.0  # 6.92 px — 정수 화소로는 7 px 부터 통과
 
 
 def test_fill_confidence_tau_c_decided_in_mm():

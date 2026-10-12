@@ -42,6 +42,12 @@ class ExactSolveResult:
     """최적성 증명 여부. 정점 수 상한 초과나 시간 초과면 False."""
     sheet: dict[int, int] | None = None
     """찾은 배정. 해가 없으면 None."""
+    n_cuts: int = 0
+    """연결성 절단면을 건 성분 수 (1 · 2 단계 합). 연결성 없이 풀었으면 0."""
+    n_rounds: int = 0
+    """1 단계에서 정수계획을 푼 횟수 (절단면을 더할 때마다 다시 푼다). 풀지 않았으면 0."""
+    n_vertices: int = 0
+    """정수계획에 들어간 정점 수. 연결성이 있으면 같은 시트에 놓일 수밖에 없는 영역을 합친 뒤의 수다."""
 
     def __post_init__(self) -> None:
         if not self.lower_bound >= 0.0:  # nan 도 거부
