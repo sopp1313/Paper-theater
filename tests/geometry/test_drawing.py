@@ -17,7 +17,9 @@ from paper_theater.geometry.drawing import (
     print_dpi,
     sheet_masks,
 )
-from paper_theater.graph.connectivity import anchored_on_frame_ring
+from paper_theater.graph.adjacency import build_adjacency
+from paper_theater.graph.connectivity import anchored_on_frame_ring, find_unanchored
+from paper_theater.io.sources import JUDGED_SAMPLE
 
 pytest.importorskip("potrace")
 shapely = pytest.importorskip("shapely")
@@ -37,7 +39,15 @@ def toy_labels() -> np.ndarray:
     return labels
 
 
-SHEET = {0: 1, 1: 0, 2: 0}  # 원 · 막대는 앞 시트 0, 배경은 뒤 시트 1
+def contact_labels(contact: int) -> np.ndarray:
+    """toy_labels 에서 원 대신 직사각형 region 1 이 막대 (region 2) 와 contact px 만 맞닿는다."""
+    labels = toy_labels()
+    labels[labels == 1] = 0
+    labels[40:70, 60 : 110 + contact] = 1  # 막대 (행 70~, 열 110~) 와 열 110.. 의 contact px
+    return labels
+
+
+SHEET ={0: 1, 1: 0, 2: 0}  # 원 · 막대는 앞 시트 0, 배경은 뒤 시트 1
 
 
 def build(**kw):
@@ -134,7 +144,7 @@ def test_floating_piece_is_recorded():
     assert all(d.n_floating == 0 for d in out.sheets)
 
 
-@pytest.mark.parametrize("image_id", ["p054_portrait_cc0", "p046_object_cc0"])
+@pytest.mark.parametrize("image_id", JUDGED_SAMPLE)
 def test_label_connectivity_matches_frame_connectivity(image_id):
     """매팅 전 라벨맵에서는 예은의 frame_connectivity (그래프 경계 길이) 와 똑같다."""
     from paper_theater.graph.connectivity import frame_connectivity
@@ -159,6 +169,26 @@ def test_contact_narrower_than_w_min_is_not_connected():
         None, labels, SHEET, matte=False, mm_per_px=S, frame_px=FRAME_PX
     )
     assert out.sheets[0].floating == ()
+
+
+@pytest.mark.parametrize("contact", [7, 6])
+def test_label_connectivity_measures_contact_on_labels(contact):
+    """접촉 폭은 라벨맵에서 다시 잰다. 매팅으로 폭이 바뀌면 그래프의 boundary_len 이 아니라 이 값을 따른다.
+
+    w_min (6.92 px) 바로 양쪽 — 7 px 은 이어지고 6 px 은 끊긴다.
+    """
+    assert 6 < CFG.w_min_px <= 7  # 이게 깨지면 아래 7 / 6 을 새 w_min 양쪽으로 옮긴다
+    labels = contact_labels(contact)
+    assert build_adjacency(labels).pairs[(1, 2)] == contact
+
+    conn = label_connectivity(labels, band_px=FRAME_PX)
+    assert 2 in conn.anchored and 1 not in conn.anchored
+    if contact >= CFG.w_min_px:
+        assert (1, 2) in conn.pairs
+        assert find_unanchored(SHEET, conn) == []
+    else:
+        assert (1, 2) not in conn.pairs
+        assert find_unanchored(SHEET, conn) == [(1,)]
 
 
 def test_kerf_offset_grows_outward():
@@ -197,6 +227,35 @@ def test_matting_snaps_to_photo_edges():
     before = np.count_nonzero((shifted == 1) ^ truth)
     after = np.count_nonzero(circle ^ truth)
     assert after < before / 3
+
+
+@pytest.mark.parametrize("label_c, photo_c", [(4, 7), (9, 6)])
+def test_floating_follows_contact_after_matting(label_c, photo_c):
+    """매팅이 접촉 폭을 w_min 너머로 옮기면 떠 있는 조각 판정은 매팅 후 폭을 따른다.
+
+    라벨맵은 label_c px, 사진 색 경계는 photo_c px 로 맞닿는다. 매팅이 라벨맵을 사진에 맞추므로
+    판정은 photo_c 기준이어야 한다. 매팅 전 라벨맵이나 그래프의 boundary_len 으로 재도록
+    되돌리면 이 테스트가 깨진다.
+    """
+    assert 6 < CFG.w_min_px <= 7  # 이게 깨지면 7 / 6 을 새 w_min 양쪽으로 옮긴다
+    labels = contact_labels(label_c)
+    colors = np.array([(20, 50, 150), (230, 120, 30), (40, 180, 60)], np.uint8)
+    image = colors[contact_labels(photo_c)]
+
+    before = build_adjacency(labels).pairs[(1, 2)]
+    assert before == label_c
+    assert (before >= CFG.w_min_px) != (photo_c >= CFG.w_min_px)  # 매팅이 w_min 을 건너게 한다
+
+    out = build_sheet_drawings(image, labels, SHEET, mm_per_px=S, frame_px=FRAME_PX, band=5)
+    assert out.matting == {0: "matted", 1: "matted", 2: "matted"}
+    assert out.matting_reverted == ()
+    assert build_adjacency(out.labels).pairs[(1, 2)] == photo_c
+
+    floating = () if photo_c >= CFG.w_min_px else ((1,),)
+    assert out.sheets[0].floating == floating
+    # 매팅 전 라벨맵으로 쟀다면 반대로 나온다
+    stale = find_unanchored(SHEET, label_connectivity(labels, band_px=FRAME_PX))
+    assert tuple(stale) != floating
 
 
 def test_print_dpi():
