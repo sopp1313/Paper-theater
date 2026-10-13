@@ -8,15 +8,25 @@
 - ``depth``    float32 [0,1], 클수록 멂 (depth.py)
 - ``boundary`` 쌍별 경계 화소. **예은 Y1-12 의 출력**을 그대로 받는다.
                키 ``"{a}-{b}"`` (a < b), 값 int32 [N, 2] = (row, col)
+- ``uncertainty`` (선택) float32 H×W, 0 이상. 화소별 깊이 불확실도 (depth.py 의
+               tta_std, L4-1). 없으면 그 특징은 None 이다
 
 출력 — 간선 하나당
 -----------------
 direction  +1 = a 가 b 를 가린다 (a 가 앞) · −1 = 반대 · 0 = 정하지 못함
 kind       "adjacent" (L2-8) 또는 "nonadjacent" (L2-10)
 confidence 0..1. L2-11 임시식. 측정할 수 없으면 None
-features   depth_diff, boundary_len_px, depth_uncertainty(None), t_junction(None)
+features   depth_diff, boundary_len_px, depth_uncertainty, t_junction(None)
 
-None 인 두 특징은 4주차 항목이다. 0.0 으로 채우지 않는다 — 0.0 은 "측정했고 0".
+측정하지 않은 특징은 None 이다. 0.0 으로 채우지 않는다 — 0.0 은 "측정했고 0".
+t_junction 은 아직 없다 (L2-9).
+
+depth_uncertainty (L5-4)
+------------------------
+방향을 정한 밴드 화소(a 쪽 + b 쪽)의 불확실도 **평균**이다. L2-1a 에서 방식을 고를 때
+잰 값과 같은 정의다 (docs/constants.md). 비인접 쌍은 밴드가 없어 None 이고,
+``uncertainty`` 를 안 주면 인접 쌍도 None 이다. 가중치 ``w_depth_uncertainty`` 는 0 이라
+신뢰도는 바뀌지 않는다.
 
 L2-8 방향 결정
 -------------
@@ -43,6 +53,7 @@ from paper_theater.pixel.segment import _adjacency_counts
 __all__ = [
     "BoundaryLengthsMissing",
     "adjacent_edges",
+    "band_uncertainty",
     "boundary_lengths",
     "confidence",
     "direction_from_medians",
@@ -292,7 +303,8 @@ def confidence(depth_diff: float, boundary_len_px: float, scale: float | None = 
     return float(x / (x + scale))
 
 
-def _band_medians(labels, depth, pts, a, b, k):
+def _band_pixels(labels, pts, a, b, k):
+    """경계 화소 ``pts`` 의 ±k 밴드 안에서 a 또는 b 에 속한 화소의 1차원 인덱스."""
     h, w = labels.shape
     off = np.arange(-k, k + 1)
     dr, dc = np.meshgrid(off, off, indexing="ij")
@@ -301,11 +313,24 @@ def _band_medians(labels, depth, pts, a, b, k):
     ok = (rr >= 0) & (rr < h) & (cc >= 0) & (cc < w)
     lin = np.unique(rr[ok] * w + cc[ok])
     lab = labels.ravel()[lin]
-    dep = depth.ravel()[lin]
-    da, db = dep[lab == a], dep[lab == b]
-    if da.size == 0 or db.size == 0:
+    return lin[lab == a], lin[lab == b]
+
+
+def _band_medians(labels, depth, pts, a, b, k):
+    lin_a, lin_b = _band_pixels(labels, pts, a, b, k)
+    if lin_a.size == 0 or lin_b.size == 0:
         return None, None, 0, 0
+    da, db = depth.ravel()[lin_a], depth.ravel()[lin_b]
     return float(np.median(da)), float(np.median(db)), int(da.size), int(db.size)
+
+
+def band_uncertainty(labels, uncertainty, pts, a, b, k) -> float | None:
+    """L5-4. 밴드 안 a·b 화소의 불확실도 평균. 밴드에 a 나 b 화소가 없으면 None."""
+    lin_a, lin_b = _band_pixels(labels, pts, a, b, k)
+    if lin_a.size == 0 or lin_b.size == 0:
+        return None
+    values = uncertainty.ravel()[np.concatenate([lin_a, lin_b])]
+    return float(np.mean(values))
 
 
 def adjacent_edges(
@@ -315,16 +340,24 @@ def adjacent_edges(
     *,
     lengths: dict[str, int] | None = None,
     band: int | None = None,
+    uncertainty: np.ndarray | None = None,
 ) -> list[dict]:
-    """L2-8 + L2-11. 인접 쌍마다 간선 하나."""
+    """L2-8 + L2-11 (+ L5-4). 인접 쌍마다 간선 하나.
+
+    ``uncertainty`` 를 주면 밴드 화소의 불확실도 평균이 ``features.depth_uncertainty``
+    에 들어간다 (:func:`band_uncertainty`). 안 주면 None 이다.
+    """
     if labels.shape != depth.shape:
         raise ValueError(f"라벨맵 {labels.shape} 과 깊이맵 {depth.shape} 크기가 다르다")
+    if uncertainty is not None and uncertainty.shape != labels.shape:
+        raise ValueError(f"라벨맵 {labels.shape} 과 불확실도맵 {uncertainty.shape} 크기가 다르다")
     band = CFG.pixel.boundary_band_px if band is None else band
     lengths = boundary_lengths(labels) if lengths is None else lengths
     edges = []
     for key in sorted(boundary, key=lambda s: tuple(int(x) for x in s.split("-"))):
         a, b = (int(x) for x in key.split("-"))
-        ma, mb, na, nb = _band_medians(labels, depth, boundary[key], a, b, band)
+        pts = boundary[key]
+        ma, mb, na, nb = _band_medians(labels, depth, pts, a, b, band)
         L = int(lengths.get(key, 0))
         if ma is None:
             # 밴드에 한쪽 화소가 없다 = 측정하지 못함. 0.0 은 "측정했고 0" 이라 쓰지 않는다
@@ -332,7 +365,11 @@ def adjacent_edges(
             continue
         d = direction_from_medians(ma, mb)
         diff = abs(ma - mb)
-        edges.append(_edge(a, b, d, "adjacent", ma, mb, diff, L, confidence(diff, L), na, nb))
+        e = _edge(a, b, d, "adjacent", ma, mb, diff, L, confidence(diff, L), na, nb)
+        if uncertainty is not None:
+            unc = band_uncertainty(labels, uncertainty, pts, a, b, band)
+            e["features"]["depth_uncertainty"] = None if unc is None else round(unc, 5)
+        edges.append(e)
     return edges
 
 

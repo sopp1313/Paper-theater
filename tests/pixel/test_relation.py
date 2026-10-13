@@ -11,6 +11,7 @@ import pytest
 from paper_theater.pixel.relation import (
     BoundaryLengthsMissing,
     adjacent_edges,
+    band_uncertainty,
     boundary_lengths,
     confidence,
     direction_from_medians,
@@ -473,3 +474,79 @@ def test_csr_accepts_label_zero(tmp_path):
     out = load_boundary(npz_path)
     assert "0-1" in out
     assert len(out["0-1"]) == 16
+
+
+# --- L5-4 depth_uncertainty -------------------------------------------------
+
+
+def _two_regions_with_band():
+    """왼쪽 0 · 오른쪽 1, 경계 화소는 열 9. 밴드 ±1 이면 열 8·9 (a 쪽) 와 열 10 (b 쪽) 이 든다."""
+    labels = np.zeros((6, 20), np.int32)
+    labels[:, 10:] = 1
+    depth = np.full((6, 20), 0.2, np.float32)
+    depth[:, 10:] = 0.8
+    pts = np.array([[r, 9] for r in range(6)], np.int64)
+    return labels, depth, {"0-1": pts}
+
+
+def test_depth_uncertainty_is_band_mean_of_both_sides():
+    """밴드 안 a 쪽·b 쪽 화소의 불확실도 평균이다. 밴드 밖 값은 섞이지 않는다."""
+    labels, depth, boundary = _two_regions_with_band()
+    unc = np.full((6, 20), 9.0, np.float32)  # 밴드 밖은 큰 값
+    unc[:, 8:10] = 0.1  # a 쪽 밴드 (12 화소)
+    unc[:, 10] = 0.4  # b 쪽 밴드 (6 화소)
+    (e,) = adjacent_edges(labels, depth, boundary, band=1, uncertainty=unc)
+    assert e["features"]["depth_uncertainty"] == pytest.approx(0.2, abs=1e-5)  # (1.2+2.4)/18
+    assert band_uncertainty(labels, unc, boundary["0-1"], 0, 1, 1) == pytest.approx(0.2)
+    # 다른 특징·신뢰도는 그대로다 (가중치 0)
+    assert e["direction"] == 1
+    assert e["features"]["depth_diff"] == pytest.approx(0.6, abs=1e-5)
+
+
+def test_depth_uncertainty_mean_weights_pixels_not_sides():
+    """양쪽 화소 수가 다르면 화소 단위 평균이다 (쪽별 평균의 평균이 아니다)."""
+    labels, depth, boundary = _two_regions_with_band()
+    labels[:, 9] = 1  # 경계가 8|9 로 옮겨져 a 쪽 밴드는 열 8 (6 화소), b 쪽은 열 9·10 (12 화소)
+    unc = np.zeros((6, 20), np.float32)
+    unc[:, 8] = 0.0
+    unc[:, 9:11] = 0.3
+    (e,) = adjacent_edges(labels, depth, boundary, band=1, uncertainty=unc)
+    assert e["features"]["depth_uncertainty"] == pytest.approx(0.2, abs=1e-5)
+
+
+def test_depth_uncertainty_stays_none_without_map():
+    labels, depth, boundary = _two_regions_with_band()
+    (e,) = adjacent_edges(labels, depth, boundary, band=1)
+    assert e["features"]["depth_uncertainty"] is None
+
+
+def test_depth_uncertainty_none_when_band_has_one_side_only():
+    """밴드에 한쪽 화소가 없으면 방향처럼 불확실도도 None 이다. 0 이 아니다."""
+    labels, depth, _ = _two_regions_with_band()
+    far_from_1 = np.array([[2, 1], [3, 1]], np.int64)  # 영역 0 안쪽
+    unc = np.full((6, 20), 0.5, np.float32)
+    (e,) = adjacent_edges(labels, depth, {"0-1": far_from_1}, band=1, uncertainty=unc)
+    assert e["direction"] == 0
+    assert e["features"]["depth_uncertainty"] is None
+    assert band_uncertainty(labels, unc, far_from_1, 0, 1, 1) is None
+
+
+def test_depth_uncertainty_zero_is_kept_as_zero():
+    """측정했고 0 이면 0.0 이다 — None 과 구별된다."""
+    labels, depth, boundary = _two_regions_with_band()
+    unc = np.zeros((6, 20), np.float32)
+    (e,) = adjacent_edges(labels, depth, boundary, band=1, uncertainty=unc)
+    assert e["features"]["depth_uncertainty"] == 0.0
+
+
+def test_uncertainty_shape_mismatch_raises():
+    labels, depth, boundary = _two_regions_with_band()
+    with pytest.raises(ValueError, match="크기"):
+        adjacent_edges(labels, depth, boundary, band=1, uncertainty=np.zeros((6, 21), np.float32))
+
+
+@need_fx
+def test_nonadjacent_edges_have_no_uncertainty(toy):
+    labels, depth, boundary, _ = toy
+    for e in nonadjacent_edges(labels, depth, set(boundary)):
+        assert e["features"]["depth_uncertainty"] is None
