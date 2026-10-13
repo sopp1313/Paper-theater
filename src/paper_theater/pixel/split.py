@@ -25,7 +25,9 @@ L2-6(SLIC 세분)과 다르다. 저쪽은 정점 수가 모자랄 때 **아무 �
 영역 안의 화소를 노드로 두고 최소 절단을 푼다 (Boykov–Jolly 꼴).
 
 - **자료항** — 영역 깊이를 두 무리로 나눈 대표값 ``near_level`` / ``far_level`` 을 잡고, 화소가
-  어느 쪽에 가까운지로 source/sink 용량을 준다
+  어느 쪽에 가까운지로 source/sink 용량을 준다. ``edge_band_px`` 를 주면 영역 가장자리
+  그 폭의 화소는 양쪽 비용을 같게(0.5) 두고, 대표값도 안쪽 화소로만 잡는다 — 아래
+  「가장자리 번짐」을 보라
 - **평활항** — 4-이웃 사이 용량을 ``exp(-(Δdepth)² / 2σ²)`` 로 준다. 깊이가 급히
   바뀌는 자리는 용량이 작아 **거기서 잘린다**. σ 는 이웃 깊이 차의 표준편차다
 - ``smooth_weight`` 로 두 항의 균형을 잡는다. 크면 절단선이 짧고 매끈해진다.
@@ -41,7 +43,22 @@ L2-6(SLIC 세분)과 다르다. 저쪽은 정점 수가 모자랄 때 **아무 �
 
 - ``split_labels`` — 자른 뒤 성분별 깊이 범위가 충분히 줄지 않으면 되돌린다 (``min_gain``)
 - ``split_region`` — 두 쪽의 중앙값 깊이 차가 ``split_min_depth_gap`` 이하이면 자르지
-  않는다. 실사진에서는 ``min_gain`` 0.5 를 넘는 영역이 거의 없어서다 (318개 중 16개)
+  않는다. 실사진에서는 ``min_gain`` 0.5 를 넘는 영역이 거의 없어서다 (318개 중 16개).
+  또 자른 조각 중 하나라도 **통째로** 재료 최소 폭 w_min 보다 가늘면 자르지 않는다
+
+가장자리 번짐
+-------------
+깊이 추정은 물체 경계에서 흐려져, 영역 테두리 1~3 px 이 바깥(대개 뒤쪽) 깊이를 따라간다.
+판정 표본 p046 팔 영역은 안쪽 0.30, 테두리 1 px 0.43, 바깥 0.425 였다. 테두리를 그대로
+자료항에 넣으면 이 화소들이 먼 쪽으로 가서 **테두리를 따라 가는 띠**가 잘려 나온다. 판정
+표본 10장에서 w_min 검사를 조각 전체에 걸면 132개 절단 중 1개만 남은 원인이 이것이었다.
+그래서 ``split_region`` 은 ``boundary_band_px`` (방향 판정 밴드와 같은 3 px) 를 가장자리
+폭으로 넘긴다. 사진 테두리는 번짐이 아니므로 가장자리로 치지 않는다.
+
+조각 전체에 w_min 검사(Y3-12 ``check_sheet_width``)를 거는 대신 **통째로 가는 조각**만
+거부하는 이유 — 판정 표본 10장 영역 603개 중 433개(72 %)가 자르기 전부터 어딘가 w_min 보다 가는 부분을 갖고 있다.
+그 부분은 자르기와 상관없고, 배정의 최소 폭 벌점이 따로 센다. 자르기가 책임질 것은
+문틀 띠처럼 조각 자체가 종이로 오릴 수 없는 경우다.
 
 입출력
 ------
@@ -219,6 +236,19 @@ def _collect_neighbor_pairs(
     return first_nodes, second_nodes, np.concatenate(step_parts).astype(np.float64)
 
 
+def _edge_band(mask: np.ndarray, width_px: int) -> np.ndarray:
+    """영역 안에서 영역 밖 화소까지 거리가 ``width_px`` 이하인 화소 (bool, 같은 형상).
+
+    거리는 유클리드다. 사진 테두리는 영역 밖으로 치지 않는다 — 깊이 번짐은 다른 물체와
+    맞닿은 곳에서만 생기기 때문이다. ``width_px`` 가 0 이거나 영역이 화면 전체이면 없다.
+    """
+    from scipy.ndimage import distance_transform_edt
+
+    if width_px <= 0 or mask.all():
+        return np.zeros_like(mask)
+    return mask & (distance_transform_edt(mask) <= width_px)
+
+
 def split_mask(
     depth_map: np.ndarray,
     mask: np.ndarray,
@@ -226,6 +256,7 @@ def split_mask(
     smooth_weight: float,
     min_area_px: int | None = None,
     min_width_px: int | None = None,
+    edge_band_px: int = 0,
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """영역 하나를 최소 절단으로 둘로 나눈다. 나눌 수 없으면 ``None``.
 
@@ -238,6 +269,11 @@ def split_mask(
     ``smooth_weight`` 는 기본값이 없다. 평활항과 자료항의 균형이라 사진마다
     적정값이 달라, 아직 근거 있는 한 값을 고를 수 없다. 부르는 쪽이 정한다.
 
+    ``edge_band_px`` 는 영역 가장자리에서 깊이를 믿지 않을 폭이다 (모듈 설명 「가장자리
+    번짐」). 0 이면 끈다 (기본값 — ``split_labels`` 는 예전 그대로). 그 폭 안의 화소는
+    자료항이 양쪽 0.5 로 같아 평활항만 보고 이웃을 따라간다. 대표값 두 개도 안쪽 화소로
+    잡는다. 안쪽 화소가 ``min_area_px`` 보다 적으면 전체 화소로 잡는다.
+
     ``None`` 을 주는 경우
       - 영역이 너무 작다
       - 깊이가 사실상 한 값이다 (두 무리가 갈리지 않는다)
@@ -248,6 +284,8 @@ def split_mask(
     pixel_cfg = CFG.pixel
     if smooth_weight <= 0:
         raise ValueError(f"평활항 무게는 양수여야 한다: {smooth_weight}")
+    if edge_band_px < 0:
+        raise ValueError(f"가장자리 폭은 0 이상이어야 한다: {edge_band_px}")
     min_area_px = pixel_cfg.min_region_area_px if min_area_px is None else min_area_px
     min_width_px = pixel_cfg.min_region_width_px if min_width_px is None else min_width_px
 
@@ -258,8 +296,12 @@ def split_mask(
     if num_pixels < 2 * min_area_px:
         return None  # 잘라도 한쪽이 최소 면적을 못 넘는다
 
+    edge_mask = _edge_band(mask, edge_band_px)
     depths = depth_map[mask]
-    near_level, far_level = _estimate_two_levels(depths)
+    is_edge = edge_mask[mask]
+    is_inner = ~is_edge
+    level_depths = depths[is_inner] if int(is_inner.sum()) >= min_area_px else depths
+    near_level, far_level = _estimate_two_levels(level_depths)
     if far_level - near_level <= 0:
         return None
 
@@ -272,6 +314,8 @@ def split_mask(
     span = max(far_level - near_level, 1e-6)
     near_costs = np.abs(depths - near_level) / span
     far_costs = np.abs(depths - far_level) / span
+    near_costs[is_edge] = 0.5  # 가장자리는 어느 쪽에도 기울지 않는다
+    far_costs[is_edge] = 0.5
     for index in range(len(nodes)):
         graph.add_tedge(nodes[index], float(far_costs[index]), float(near_costs[index]))
 
@@ -316,30 +360,34 @@ def _count_cut_pairs(new_labels: np.ndarray, mask: np.ndarray) -> int:
     return int(horizontal.sum()) + int(vertical.sum())
 
 
-def _passes_sheet_width(new_labels: np.ndarray, mask: np.ndarray, piece_ids: list[int]) -> bool:
-    """자른 조각들이 재료 최소 폭 w_min(Y3-12 검사기)을 지키는가 (L5-2).
+def _has_whole_thin_piece(new_labels: np.ndarray, mask: np.ndarray, piece_ids: list[int]) -> bool:
+    """자른 조각 중 **통째로** 재료 최소 폭 w_min 보다 가는 것이 있는가.
 
-    w_min(``optimization.min_sheet_width_mm``, J3-12)이 아직 정해지지 않았으면 검사를
-    건너뛰고 True 다. 그때까지는 화소 폭 ``min_region_width_px`` 만 지킨다.
+    "통째로" = 지름 w_min 원판이 조각 안 어디에도 들어가지 못한다 (``thin_mask`` 가 조각
+    전체). 일부만 가는 조각은 거부하지 않는다 — 모듈 설명 「가장자리 번짐」을 보라.
+    w_min(``optimization.min_sheet_width_mm``)이 미정이면 검사하지 않고 False 다.
+
     영역의 경계 상자만 잘라 검사한다. 상자는 한 줄 여유를 두되 사진 가장자리에서는
-    자르지 않아, 가장자리를 재료로 보는 검사기의 규칙이 그대로 적용된다.
+    자르지 않는다. ``thin_mask`` 가 배열 바깥을 재료로 보므로, 사진 테두리는 재료로,
+    다른 영역과의 경계는 빈 곳으로 다뤄진다.
     """
     from paper_theater.config import is_tbd
-    from paper_theater.geometry.width import check_sheet_width
+    from paper_theater.geometry.width import thin_mask
 
     if is_tbd(CFG.optimization.min_sheet_width_mm):
-        return True
+        return False
     rows, cols = np.nonzero(mask)
     box = (
         slice(max(int(rows.min()) - 1, 0), min(int(rows.max()) + 2, mask.shape[0])),
         slice(max(int(cols.min()) - 1, 0), min(int(cols.max()) + 2, mask.shape[1])),
     )
-    dummy = -1
-    crop = np.where(mask[box], new_labels[box], dummy)
-    sheet = {dummy: 0}
-    sheet.update({piece_id: index + 1 for index, piece_id in enumerate(piece_ids)})
-    results = check_sheet_width(crop, sheet, mm_per_px=CFG.s_mm_per_px)
-    return all(r.ok for r in results if r.sheet != 0)
+    region = mask[box]
+    crop = new_labels[box]
+    for piece_id in piece_ids:
+        piece = region & (crop == piece_id)
+        if not (piece & ~thin_mask(piece, CFG.w_min_px)).any():
+            return True
+    return False
 
 
 def split_region(
@@ -349,6 +397,7 @@ def split_region(
     *,
     smooth_weight: float | None = None,
     min_depth_gap: float | None = None,
+    edge_band_px: int | None = None,
 ) -> tuple[np.ndarray, int] | None:
     """영역 하나를 둘로 나눈 새 라벨맵과 절단선 길이. 나눌 수 없으면 ``None``.
 
@@ -364,6 +413,8 @@ def split_region(
         smooth_weight: 평활항 무게. 안 주면 ``CFG.pixel.split_smooth_weight``.
         min_depth_gap: 자른 두 쪽의 중앙값 깊이 차 하한. 안 주면
             ``CFG.pixel.split_min_depth_gap`` (병합 τ 와 같은 값).
+        edge_band_px: 깊이를 믿지 않을 영역 가장자리 폭 [px]. 안 주면
+            ``CFG.pixel.boundary_band_px`` (3). 0 이면 끈다 (:func:`split_mask`).
 
     출력
         나눌 수 없으면 ``None``. 부르는 쪽은 병합으로 처리한다.
@@ -383,14 +434,16 @@ def split_region(
     보장
         - 입력 배열은 바뀌지 않는다.
         - 돌려준 조각은 모두 ``min_region_area_px`` · ``min_region_width_px`` 를 지킨다.
-          그보다 작은 파편은 반대쪽에 흡수된다 (:func:`_absorb_fragments`). w_min(Y3-12)이
-          정해지면 재료 최소 폭도 검사한다 (L5-2). 못 지키면 ``None`` 이다.
+          그보다 작은 파편은 반대쪽에 흡수된다 (:func:`_absorb_fragments`).
+        - 통째로 재료 최소 폭 w_min 보다 가는 조각은 없다 (L5-2). 있으면 ``None`` 이다.
+          일부만 가는 조각은 허용한다 — 그 부분은 배정의 최소 폭 벌점이 센다.
         - 자른 두 쪽의 중앙값 깊이 차가 ``min_depth_gap`` 을 넘는다. 넘지 못하면 ``None``
           이다 — 병합 규칙이 다시 합칠 두 영역을 만드는 셈이기 때문이다.
 
     오류
         ValueError: ``labelmap`` 이 2 차원 정수 배열이 아닐 때, ``depth`` 와 크기가 다를 때,
-            ``region_id`` 가 ``labelmap`` 에 없을 때, ``smooth_weight`` 가 양수가 아닐 때.
+            ``region_id`` 가 ``labelmap`` 에 없을 때, ``smooth_weight`` 가 양수가 아닐 때,
+            ``edge_band_px`` 가 음수일 때.
     """
     labelmap = np.asarray(labelmap)
     depth = np.asarray(depth)
@@ -407,8 +460,10 @@ def split_region(
         smooth_weight = CFG.pixel.split_smooth_weight
     if min_depth_gap is None:
         min_depth_gap = CFG.pixel.split_min_depth_gap
+    if edge_band_px is None:
+        edge_band_px = CFG.pixel.boundary_band_px
 
-    halves = split_mask(depth, mask, smooth_weight=smooth_weight)
+    halves = split_mask(depth, mask, smooth_weight=smooth_weight, edge_band_px=edge_band_px)
     if halves is None:
         return None
     near, far = halves
@@ -429,7 +484,7 @@ def split_region(
         new_ids.append(next_id)
         next_id += 1
 
-    if not _passes_sheet_width(new_labels, mask, new_ids):
+    if _has_whole_thin_piece(new_labels, mask, new_ids):
         return None
     return new_labels, _count_cut_pairs(new_labels, mask)
 
