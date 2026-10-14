@@ -377,6 +377,13 @@ def load_config(path: Path) -> dict:
     for key in ("name", "variants"):
         if key not in cfg:
             raise SystemExit(f"{path}: '{key}' 가 없다")
+    if not isinstance(cfg["variants"], list) or not cfg["variants"]:
+        raise SystemExit(f"{path}: variants 가 비었다 — 변형이 하나 이상 있어야 한다")
+    if not cfg.get("metrics", ["direction"]):
+        raise SystemExit(f"{path}: metrics 가 비었다")
+    for v in cfg["variants"]:
+        if not isinstance(v, dict) or not v.get("name"):
+            raise SystemExit(f"{path}: 이름 없는 변형이 있다 — {v!r}")
     unknown = [m for m in cfg.get("metrics", ["direction"]) if m not in METRICS]
     if unknown:
         raise SystemExit(f"모르는 지표 {unknown}. 있는 것: {sorted(METRICS)}")
@@ -393,27 +400,66 @@ def load_config(path: Path) -> dict:
 
 def image_ids(cfg: dict, override: list[str] | None) -> tuple[str, ...]:
     if override:
-        return tuple(override)
-    images = cfg.get("images", "direction_eval")
-    if isinstance(images, str):
-        if images not in IMAGE_SETS:
-            raise SystemExit(f"모르는 사진 묶음 '{images}'. 있는 것: {sorted(IMAGE_SETS)}")
-        return tuple(IMAGE_SETS[images]())
-    return tuple(images)
+        ids = tuple(override)
+    else:
+        images = cfg.get("images", "direction_eval")
+        if isinstance(images, str):
+            if images not in IMAGE_SETS:
+                raise SystemExit(f"모르는 사진 묶음 '{images}'. 있는 것: {sorted(IMAGE_SETS)}")
+            ids = tuple(IMAGE_SETS[images]())
+        else:
+            ids = tuple(images)
+    if not ids:
+        raise SystemExit("돌릴 사진이 없다 — images 가 비었다")
+    return ids
 
 
-def run(cfg: dict, ids: tuple[str, ...], log=print) -> tuple[list[dict], list[dict]]:
-    """(per_image 줄, summary 줄)."""
+def preflight(cfg: dict, ids: tuple[str, ...]) -> dict[str, Inputs]:
+    """돌리기 전에 입력을 모두 읽고, 중간에 멈출 일을 미리 잡는다.
+
+    - 불확실도 보류를 쓰는 변형이 있으면 모든 사진에 ``uncertainty`` 가 있어야 한다
+    - ``direction`` 지표를 쓰면 모든 사진에 주석이 있고, 주석자 구성이 사진마다 같아야 한다
+      (``aggregate_direction`` 이 κ 를 한 표로 모으려면 같아야 한다)
+    """
+    inputs = {image_id: load_inputs(image_id) for image_id in ids}
+    settings = [settings_of(cfg.get("base", {}), v.get("set", {})) for v in cfg["variants"]]
+    if any(s["relation.uncertainty_abstain"] is not None for s in settings):
+        lacking = [i for i, x in inputs.items() if x.uncertainty is None]
+        if lacking:
+            raise SystemExit(f"불확실도 보류 변형이 있는데 불확실도가 없는 사진: {lacking}")
+    if "direction" in cfg.get("metrics", ["direction"]):
+        lacking = [i for i, x in inputs.items() if not x.annotations]
+        if lacking:
+            raise SystemExit(
+                f"주석이 없는 사진: {lacking}. 방향 정확도는 주석이 있는 사진에서만 — "
+                "images 를 direction_eval 로 두거나 metrics 에서 direction 을 뺀다"
+            )
+        who = {i: tuple(sorted(x.annotations)) for i, x in inputs.items()}
+        if len(set(who.values())) > 1:
+            groups: dict[tuple, list[str]] = {}
+            for image_id, names in who.items():
+                groups.setdefault(names, []).append(image_id)
+            detail = "; ".join(f"{list(k)}: {v}" for k, v in groups.items())
+            raise SystemExit(
+                f"사진마다 주석자가 다르다 — 방향 정확도를 한 표로 모을 수 없다 ({detail}). "
+                "--images 로 주석자가 같은 사진만 고른다"
+            )
+    return inputs
+
+
+def run(
+    cfg: dict, ids: tuple[str, ...], log=print, on_variant=None
+) -> tuple[list[dict], list[dict]]:
+    """(per_image 줄, summary 줄). ``on_variant(per_image, summary)`` 는 변형 하나가 끝날 때마다
+    부른다 — 뒤 변형에서 멈춰도 앞 변형의 결과가 남게 바로 저장하는 데 쓴다."""
     metrics = cfg.get("metrics", ["direction"])
-    inputs = {}
+    inputs = preflight(cfg, ids)
     per_image, summary = [], []
     for variant in cfg["variants"]:
         settings = settings_of(cfg.get("base", {}), variant.get("set", {}))
         raw: dict[str, list] = {m: [] for m in metrics}
         t0 = time.perf_counter()
         for image_id in ids:
-            if image_id not in inputs:
-                inputs[image_id] = load_inputs(image_id)
             state = run_image(inputs[image_id], settings)
             row = {"variant": variant["name"], "image_id": image_id}
             for m in metrics:
@@ -427,6 +473,8 @@ def run(cfg: dict, ids: tuple[str, ...], log=print) -> tuple[list[dict], list[di
         total["seconds"] = round(time.perf_counter() - t0, 2)
         summary.append(total)
         log(f"{variant['name']}: " + _brief(total))
+        if on_variant is not None:
+            on_variant(per_image, summary)
     return per_image, summary
 
 
@@ -480,13 +528,14 @@ def main(argv=None) -> int:
 
     cfg = load_config(args.config)
     ids = image_ids(cfg, args.images)
-    per_image, summary = run(cfg, ids)
-
     out = args.out / cfg["name"]
     out.mkdir(parents=True, exist_ok=True)
-    write_csv(out / "per_image.csv", per_image)
-    write_csv(out / "summary.csv", summary)
-    (out / "summary.md").write_text(markdown(summary), encoding="utf-8", newline="\n")
+
+    def save(per_image: list[dict], summary: list[dict]) -> None:
+        write_csv(out / "per_image.csv", per_image)
+        write_csv(out / "summary.csv", summary)
+        (out / "summary.md").write_text(markdown(summary), encoding="utf-8", newline="\n")
+
     manifest = {
         "work_item": "L6-1",
         "created": date.today().isoformat(),
@@ -508,6 +557,7 @@ def main(argv=None) -> int:
     (out / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
+    run(cfg, ids, on_variant=save)  # 변형마다 표를 바로 저장한다
     print(f"→ {out}")
     return 0
 

@@ -9,6 +9,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -80,6 +81,78 @@ def test_config_errors_are_caught_before_running(tmp_path):
     for doc in bad:
         with pytest.raises(SystemExit):
             MOD.load_config(write_config(tmp_path, doc))
+
+
+def test_empty_lists_are_rejected_up_front(tmp_path):
+    """빈 variants · metrics · images, 이름 없는 변형은 돌리기 전에 막는다 (IndexError 대신)."""
+    for doc in (
+        {"name": "t", "variants": []},
+        {"name": "t", "variants": [{"name": "a"}], "metrics": []},
+        {"name": "t", "variants": [{"set": {}}]},
+    ):
+        with pytest.raises(SystemExit):
+            MOD.load_config(write_config(tmp_path, doc))
+    with pytest.raises(SystemExit):
+        MOD.image_ids({"images": []}, None)
+
+
+def fake_inputs(annotators, uncertainty=True):
+    return SimpleNamespace(
+        annotations={w: {(0, 1): 1} for w in annotators},
+        uncertainty=np.zeros((2, 2)) if uncertainty else None,
+    )
+
+
+def test_preflight_stops_before_running_when_annotators_differ(monkeypatch):
+    """사진마다 주석자가 다르면 돌리기 전에 이유를 말하고 멈춘다 (aggregate 에서 터지기 전에)."""
+    fakes = {"a": fake_inputs(["yungyo"]), "b": fake_inputs(["yungyo", "yeeun"])}
+    monkeypatch.setattr(MOD, "load_inputs", lambda image_id: fakes[image_id])
+    cfg = {"name": "t", "variants": [{"name": "기준", "set": {}}]}
+    with pytest.raises(SystemExit, match="주석자가 다르다"):
+        MOD.preflight(cfg, ("a", "b"))
+    assert MOD.preflight(cfg | {"metrics": ["edges"]}, ("a", "b")), "direction 이 없으면 괜찮다"
+
+
+def test_preflight_needs_uncertainty_only_when_abstaining(monkeypatch):
+    fakes = {"a": fake_inputs(["yungyo"], uncertainty=False)}
+    monkeypatch.setattr(MOD, "load_inputs", lambda image_id: fakes[image_id])
+    base = {"name": "t", "variants": [{"name": "기준", "set": {}}]}
+    assert MOD.preflight(base, ("a",))
+    abstain = base | {
+        "variants": [{"name": "보류", "set": {"relation.uncertainty_abstain": 0.1}}]
+    }
+    with pytest.raises(SystemExit, match="불확실도"):
+        MOD.preflight(abstain, ("a",))
+
+
+def test_results_are_saved_after_each_variant(tmp_path, monkeypatch):
+    """뒤 변형에서 멈춰도 앞 변형의 표는 남는다."""
+    monkeypatch.setattr(MOD, "load_inputs", lambda image_id: fake_inputs(["yungyo"]))
+    calls = []
+
+    def run_image(inputs, settings):
+        calls.append(settings["depth.upsample"])
+        if settings["depth.upsample"] == "naive_blur":
+            raise RuntimeError("두 번째 변형에서 멈춤")
+        return SimpleNamespace(edges=[{"direction": 1}, {"direction": 0}])
+
+    monkeypatch.setattr(MOD, "run_image", run_image)
+    doc = {
+        "name": "t",
+        "images": ["a"],
+        "metrics": ["edges"],
+        "variants": [
+            {"name": "기준", "set": {}},
+            {"name": "블러", "set": {"depth.upsample": "naive_blur"}},
+        ],
+    }
+    cfg = write_config(tmp_path, doc)
+    with pytest.raises(RuntimeError):
+        MOD.main([str(cfg), "--out", str(tmp_path / "out")])
+    out = tmp_path / "out" / "t"
+    rows = (out / "summary.csv").read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 2 and rows[1].startswith("기준,1,2,1")
+    assert (out / "manifest.json").exists(), "manifest 는 돌리기 전에 쓴다"
 
 
 def test_image_sets():
