@@ -121,7 +121,7 @@ def load_fixture_v3(
     cyc = json.loads((d / "cycles.json").read_text(encoding="utf-8"))
     for name, got in (
         ("assignment.json", doc["imageId"]),
-        ("cycles.json", cyc["imageId"]),
+        ("cycles.json", cyc["image_id"]),
     ):
         if got != image_id:
             raise ValueError(f"{d / name}: imageId {got} ≠ {image_id}")
@@ -140,7 +140,7 @@ def load_fixture_v3(
         sheet={int(k): int(s) for k, s in entry["regionToSheet"].items()},
         method=entry["method"],
         cycle_method=cyc["method"],
-        merge_groups=tuple(tuple(g) for g in cyc["mergeGroups"]),
+        merge_groups=tuple(tuple(g) for g in cyc["merge_groups"]),
         deleted=tuple((u, v) for u, v in cyc["deleted"]),
         cycles=cyc,
     )

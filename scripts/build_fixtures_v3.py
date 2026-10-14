@@ -33,11 +33,13 @@
     깊이 · 라벨맵은 v1 (``tests/fixtures/v1/<id>/depth.npz · labels.npz``) 을 그대로 쓴다.
     manifest 의 ``images.<id>.v1_files`` 가 그 해시다 — v1 이 바뀌면 다시 만든다.
 
-cycles.json
-    imageId, scope, method (greedy | ilp), scale (λ), totalCost, lowerBound, proven,
-    mergeGroups [[region_id, ...]], deleted [[u, v], ...],
-    components [{members, choice (delete | merge), deleted, deleteCost, mergeCost,
-                 depthRange, boundaryLen, forcedDelete, proven, lowerBound}]
+cycles.json (``CycleResolution`` 의 필드 이름 그대로, snake_case)
+    image_id, scope, method (greedy | ilp), scale (λ), total_cost, lower_bound, proven,
+    merge_groups [[region_id, ...]], deleted [[u, v], ...],
+    components [{members, choice (delete | merge), deleted, forced_delete, delete_cost,
+                 merge_cost, depth_range, boundary_len, undecided_boundary_len,
+                 proven, lower_bound}]
+    members · deleted 의 id 는 축약 전 region_id. merge 를 고른 성분은 deleted 가 [].
     그리디로 만들면 proven · lowerBound 는 null 이다 (증명을 시도하지 않았다).
 
 난수를 쓰지 않아 같은 컴퓨터에서는 같은 파일이 나온다. 정확해는 시간 제한에 걸리지 않는 한 결정적이다.
@@ -99,29 +101,33 @@ def file_record(path: Path) -> dict:
 
 
 def cycles_doc(image_id: str, res) -> dict:
-    """``CycleResolution`` → cycles.json."""
+    """``CycleResolution`` → cycles.json. 필드 이름은 파이썬 필드 그대로 (snake_case) 다.
+
+    뷰어 (정아람) 의 ``CyclesFile`` · ``CycleComponent`` 타입과 맞춘 것이다.
+    """
     return {
-        "imageId": image_id,
+        "image_id": image_id,
         "scope": res.scope,
         "method": res.method,
         "scale": res.scale,
-        "totalCost": res.total_cost,
-        "lowerBound": res.lower_bound,
+        "total_cost": res.total_cost,
+        "lower_bound": res.lower_bound,
         "proven": res.proven,
-        "mergeGroups": [list(g) for g in res.merge_groups],
+        "merge_groups": [list(g) for g in res.merge_groups],
         "deleted": [list(e) for e in res.deleted],
         "components": [
             {
                 "members": list(c.members),
                 "choice": c.choice,
                 "deleted": [list(e) for e in c.deleted],
-                "deleteCost": c.delete_cost,
-                "mergeCost": c.merge_cost,
-                "depthRange": c.depth_range,
-                "boundaryLen": c.boundary_len,
-                "forcedDelete": c.forced_delete,
+                "forced_delete": c.forced_delete,
+                "delete_cost": c.delete_cost,
+                "merge_cost": c.merge_cost,
+                "depth_range": c.depth_range,
+                "boundary_len": c.boundary_len,
+                "undecided_boundary_len": c.undecided_boundary_len,
                 "proven": c.proven,
-                "lowerBound": c.lower_bound,
+                "lower_bound": c.lower_bound,
             }
             for c in res.components
         ],

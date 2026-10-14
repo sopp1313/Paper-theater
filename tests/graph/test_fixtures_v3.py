@@ -73,7 +73,7 @@ def check_image(image_id: str, root: Path, rec: dict, method: str) -> None:
     resolved, res = resolve_cycles_with(fx.cycle_method, fx.graph, fx.scope)
     assert snapshot(fx.resolved) == snapshot(resolved)
     assert fx.merge_groups == res.merge_groups and fx.deleted == res.deleted
-    assert fx.cycles["totalCost"] == pytest.approx(res.total_cost)
+    assert fx.cycles["total_cost"] == pytest.approx(res.total_cost)
     assert {(e.u, e.v) for e in fx.resolved.edges if e.deleted} == set(fx.deleted)
     remaining = [
         tuple(c) for c in cyclic_components(scope_graph(fx.resolved, fx.scope))
@@ -83,6 +83,13 @@ def check_image(image_id: str, root: Path, rec: dict, method: str) -> None:
     assert rec["cycles"]["n_merge_groups"] == len(fx.merge_groups)
     if method == "ilp":
         assert fx.cycles["proven"] is True
+    # 뷰어 (정아람) 의 CyclesFile · CycleComponent 타입이 읽는 필드
+    assert {"image_id", "scope", "components"} <= set(fx.cycles)
+    for c in fx.cycles["components"]:
+        assert {"members", "choice", "deleted", "forced_delete"} <= set(c)
+        assert {"delete_cost", "merge_cost"} <= set(c)
+        assert c["choice"] in ("delete", "merge")
+        assert (c["deleted"] == []) == (c["choice"] == "merge")
 
     # 최종 배정 — 빈 시트 없음, 병합 그룹은 같은 시트, 순서를 지키고 깊이 배치가 된다
     assert set(fx.sheet) == {v.region_id for v in fx.graph.vertices}
