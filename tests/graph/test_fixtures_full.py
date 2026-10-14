@@ -51,6 +51,12 @@ def test_manifest_records_are_complete():
         assert set(r["files"]) == FILES, image_id
         assert r["depth_keys"] == ["depth", "raw", "uncertainty"], image_id
         assert r["n_regions"] > 0 and r["size_hw"][0] > 0, image_id
+        assert set(r["inputs"]) == {"depth", "labels"}, image_id
+        assert all(x["sha256"] for x in r["inputs"].values()), image_id
+        assert set(r["built_with"]) == {"python", "numpy", "scipy"}, image_id
+        assert r["depth_upsample"] == "guided_filter", image_id
+    assert MANIFEST["config"]["merge_hist_bins"] > 0
+    assert MANIFEST["failed"] == {}
 
 
 @pytest.mark.parametrize("image_id", IDS)
@@ -90,24 +96,77 @@ def test_judged_labels_equal_fixture_v1(image_id):
     assert np.array_equal(full, np.load(V1 / image_id / "labels.npz")["labels"])
 
 
-def test_builder_skips_unchanged_images(tmp_path):
-    """이미 만든 장 (manifest 해시 그대로) 은 다시 만들지 않는다. 입력이 있는 컴퓨터에서만."""
+def load_builder():
     import importlib.util
 
-    root = FIX.parents[2]
     spec = importlib.util.spec_from_file_location(
-        "build_fixtures_full", root / "scripts" / "build_fixtures_full.py"
+        "build_fixtures_full", FIX.parents[2] / "scripts" / "build_fixtures_full.py"
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    return mod
+
+
+def graph_shape(path: Path) -> tuple:
+    """그래프의 구조 (정점 · 간선 · 방향 미정 쌍). 소수점 값은 numpy · scipy 버전에 따라
+    끝자리가 달라질 수 있어 뺀다 — 해시로 비교하면 만든 사람의 환경을 검사하게 된다."""
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    return (
+        sorted(v["region_id"] for v in doc["vertices"]),
+        sorted((e["u"], e["v"], e["type"], e["deleted"]) for e in doc["edges"]),
+        sorted((u["a"], u["b"], u["kind"]) for u in doc["undecided"]),
+    )
+
+
+def test_builder_rebuilds_the_same_graph_and_skips_unchanged(tmp_path):
+    """같은 입력으로 다시 만들면 같은 구조의 그래프가 나오고, 입력 · 출력이 그대로면 건너뛴다."""
+    mod = load_builder()
     image_id = "p054_portrait_cc0"
     if not all(p.exists() for p in mod.sources(image_id)[:2]):
         pytest.skip("data/out 배치 산출물이 없는 컴퓨터")
     record = mod.build_image(image_id, tmp_path)
     saved = MANIFEST["images"][image_id]
     assert record["n_regions"] == saved["n_regions"] and record["n_edges"] == saved["n_edges"]
-    assert record["files"]["graph.json"] == saved["files"]["graph.json"], "같은 입력 → 같은 그래프"
+    assert record["inputs"] == saved["inputs"], "같은 입력 파일"
+    if (FIX / image_id / "graph.json").exists():
+        assert graph_shape(tmp_path / image_id / "graph.json") == graph_shape(
+            FIX / image_id / "graph.json"
+        )
     assert mod.is_built(image_id, record, tmp_path)
     (tmp_path / image_id / "graph.json").write_text("{}", encoding="utf-8")
-    assert not mod.is_built(image_id, record, tmp_path)
+    assert not mod.is_built(image_id, record, tmp_path), "출력이 바뀌면 다시 만든다"
     assert not mod.is_built(image_id, None, tmp_path)
+
+
+def test_changed_input_triggers_rebuild(tmp_path):
+    """입력 해시가 manifest 와 다르면 출력이 그대로여도 다시 만든다."""
+    mod = load_builder()
+    image_id = "p054_portrait_cc0"
+    if not all(p.exists() for p in mod.sources(image_id)[:2]):
+        pytest.skip("data/out 배치 산출물이 없는 컴퓨터")
+    record = mod.build_image(image_id, tmp_path)
+    stale = json.loads(json.dumps(record))
+    stale["inputs"]["depth"]["sha256"] = "0" * 64
+    assert not mod.is_built(image_id, stale, tmp_path)
+
+
+def test_missing_input_is_recorded_and_the_rest_continue(tmp_path, monkeypatch):
+    """입력이 없는 장은 failed 에 이유를 남기고 넘어가며, 끝에서 실패(1)로 끝난다."""
+    mod = load_builder()
+    ids = sorted(MANIFEST["images"])[:2]
+    real = mod.sources
+
+    def sources(image_id):
+        depth, labels, origin = real(image_id)
+        if image_id == ids[0]:
+            return tmp_path / "없음.npz", labels, origin
+        return depth, labels, origin
+
+    monkeypatch.setattr(mod, "sources", sources)
+    if not all(p.exists() for p in real(ids[1])[:2]):
+        pytest.skip("data/out 배치 산출물이 없는 컴퓨터")
+    out = tmp_path / "full"
+    assert mod.main([*ids, "--out", str(out)]) == 1
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert list(manifest["failed"]) == [ids[0]] and "입력이 없다" in manifest["failed"][ids[0]]
+    assert ids[1] in manifest["images"], "실패한 장 뒤의 장도 만들어진다"

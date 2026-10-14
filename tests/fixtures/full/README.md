@@ -30,6 +30,11 @@ python scripts/build_fixtures_full.py          # 80 장, 이미 만든 장은 �
 python scripts/build_fixtures_full.py <id>     # 그 장만
 ```
 
+입력(깊이 · 라벨맵)과 출력의 해시가 manifest 와 같은 장은 건너뛰고, 하나라도 바뀌면 다시
+만든다. 입력이 없거나 검사에 걸린 장은 manifest 의 `failed` 에 이유를 남기고 나머지를 계속
+만든다. 장마다 만든 환경(python · numpy · scipy)은 `built_with` 에 있다 — 버전이 다르면
+`graph.json` 의 소수점 끝자리가 달라질 수 있다.
+
 입력은 각자 컴퓨터의 `data/out/` 배치 산출물이다.
 
 | 무엇 | 어디서 |

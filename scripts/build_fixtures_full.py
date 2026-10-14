@@ -26,6 +26,16 @@ manifest 의 sha256 으로 확인한다.
     <id>/graph.json      graph_from_labels → io.schema.dump (fixtures/v1 과 같은 방법)
     <id>/assignment.json 최장 경로 레벨링 배정 (scope adj / all, fixtures/v1 과 같은 방법)
 
+다시 만들기
+    만든 장은 입력(깊이 · 라벨맵) 해시와 출력 해시가 manifest 와 그대로면 건너뛴다. 입력이
+    바뀌었거나 출력이 지워졌으면 다시 만든다. 입력이 없거나 검사에 걸린 장은 ``failed`` 에
+    이유와 함께 남기고 나머지를 계속 만든 뒤, 끝에서 실패(1)로 끝난다.
+
+환경 기록
+    장마다 만든 환경(python · numpy · scipy)을 ``built_with`` 에 남긴다. 같은 입력이어도
+    numpy · scipy 가 다르면 graph.json 의 소수점 끝자리가 달라질 수 있어서다. 최상위
+    ``environment`` 는 마지막으로 장을 만든 환경이고, ``--manifest-only`` 는 이것을 바꾸지 않는다.
+
 그래프는 불확실도 없이 만든다. 불확실도 가중치가 0 (``w_depth_uncertainty``) 이라 넣어도
 그래프가 같다 (#114 에서 확인). 특징이 필요하면 depth.npz 의 ``uncertainty`` 를 쓴다.
 """
@@ -35,6 +45,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import platform
 import shutil
 import sys
 import time
@@ -64,6 +75,10 @@ def _load_v1():
 
 
 V1 = _load_v1()
+
+
+class ImageError(Exception):
+    """한 장을 만들 수 없다 (입력이 없거나 검사에 걸렸다). 다른 장은 계속 만든다."""
 FIXTURE_DIR = ROOT / "tests" / "fixtures" / "full"
 TAU = V1.TAU
 SCOPES = V1.SCOPES
@@ -99,26 +114,56 @@ def sources(image_id: str) -> tuple[Path, Path, str]:
     return depth, out / SAM_PRESET / image_id / "labels.npy", f"{SAM_PRESET}+merge"
 
 
+def input_records(image_id: str) -> dict:
+    """입력 두 파일의 경로(data/out 기준)와 해시. 입력이 바뀌었는지 볼 때 쓴다."""
+    src_depth, src_labels, _origin = sources(image_id)
+    return {
+        name: {
+            "path": path.relative_to(CFG.data_out_dir).as_posix(),
+            "sha256": V1.sha256_of(path) if path.exists() else None,
+        }
+        for name, path in (("depth", src_depth), ("labels", src_labels))
+    }
+
+
+def depth_upsample(depth_npz: Path) -> str | None:
+    """깊이를 만들 때 쓴 업샘플 방식 (같은 폴더 depth.json 의 params). 기록이 없으면 None."""
+    meta = depth_npz.with_name("depth.json")
+    if not meta.exists():
+        return None
+    return json.loads(meta.read_text(encoding="utf-8")).get("params", {}).get("upsample")
+
+
+def built_with() -> dict:
+    """장을 만든 환경. graph.json 의 소수점 끝자리가 이 버전에 따라 달라질 수 있다."""
+    from importlib import metadata
+
+    return {
+        "python": platform.python_version(),
+        **{name: metadata.version(name) for name in ("numpy", "scipy")},
+    }
+
+
 def build_image(image_id: str, fixture_dir: Path = FIXTURE_DIR) -> dict:
     """한 장을 만들어 ``fixture_dir/<id>/`` 에 쓰고 manifest 기록을 돌려준다."""
     src_depth, src_labels, origin = sources(image_id)
     for p in (src_depth, src_labels):
         if not p.exists():
-            raise SystemExit(f"입력이 없다: {p}")
+            raise ImageError(f"입력이 없다: {p}")
     labels = np.load(src_labels)
     if labels.dtype != np.int32:
-        raise SystemExit(f"{image_id}: 라벨맵 dtype 이 int32 가 아니다: {labels.dtype}")
+        raise ImageError(f"라벨맵 dtype 이 int32 가 아니다: {labels.dtype}")
     with np.load(src_depth) as z:
         depth = z["depth"]
         keys = sorted(z.files)
     if depth.shape != labels.shape:
-        raise SystemExit(f"{image_id}: 깊이 {depth.shape} 와 라벨맵 {labels.shape} 크기가 다르다")
+        raise ImageError(f"깊이 {depth.shape} 와 라벨맵 {labels.shape} 크기가 다르다")
 
     n_raw = int(labels.max()) + 1
     if origin == "c_map":
         n_remerge = merge_regions(labels, depth, TAU).n_merges
         if n_remerge:
-            raise SystemExit(f"{image_id}: c_map 라벨맵이 이 깊이에서 {n_remerge}건 더 병합된다")
+            raise ImageError(f"c_map 라벨맵이 이 깊이에서 {n_remerge}건 더 병합된다")
         n_raw = None  # 병합 전 라벨맵은 c_map 에 없다
     else:
         labels = merge_regions(labels, depth, TAU).labels.astype(np.int32)
@@ -139,6 +184,9 @@ def build_image(image_id: str, fixture_dir: Path = FIXTURE_DIR) -> dict:
     h, w = labels.shape
     return {
         "labels_source": origin,
+        "inputs": input_records(image_id),
+        "depth_upsample": depth_upsample(src_depth),
+        "built_with": built_with(),
         "depth_keys": keys,
         "files": {
             name: {"sha256": V1.sha256_of(out / name), "bytes": (out / name).stat().st_size}
@@ -158,8 +206,16 @@ def build_image(image_id: str, fixture_dir: Path = FIXTURE_DIR) -> dict:
 
 
 def is_built(image_id: str, record: dict | None, fixture_dir: Path) -> bool:
-    """manifest 기록이 있고 파일 해시가 그대로면 이미 만든 장이다."""
+    """manifest 기록이 있고 입력 · 출력 해시가 모두 그대로면 이미 만든 장이다.
+
+    입력이 이 컴퓨터에 없으면 (드라이브에서 받기만 한 경우) 출력 해시만 본다 — 만든 장을
+    지우지 않으려고.
+    """
     if not record:
+        return False
+    current = input_records(image_id)
+    has_inputs = all(r["sha256"] is not None for r in current.values())
+    if has_inputs and record.get("inputs") != current:
         return False
     out = fixture_dir / image_id
     return all(
@@ -187,7 +243,12 @@ def summary(images: dict) -> dict:
 
 
 def write_manifest(
-    manifest_path: Path, old: dict, images: dict, all_ids: list[str]
+    manifest_path: Path,
+    old: dict,
+    images: dict,
+    all_ids: list[str],
+    failed: dict[str, str],
+    env: dict,
 ) -> list[str]:
     """manifest 를 쓰고 빠진 장 목록을 돌려준다. 장마다 불러 중간에 끊겨도 기록이 남는다."""
     images = {i: images[i] for i in all_ids if i in images}
@@ -195,6 +256,7 @@ def write_manifest(
     created = old.get("created") if old.get("images") == images else date.today().isoformat()
     lock = json.loads(V1.LOCK_PATH.read_text(encoding="utf-8"))["entries"]
     lock = lock["depth_anything_v2_small"]
+    upsample = sorted({r.get("depth_upsample") or "미기록" for r in images.values()})
     p, o, v = CFG.pixel, CFG.output, CFG.viewing
     manifest = {
         "fixture": "full",
@@ -206,7 +268,7 @@ def write_manifest(
             "model": CFG.models.depth_model_id,
             "revision": lock["revision"],
             "source": "data/out/<id>__unc/depth.npz (L5-7, 불확실도 포함)",
-            "upsample": "guided_filter",
+            "upsample": upsample[0] if len(upsample) == 1 else upsample,
             "normalization": p.depth_normalization,
         },
         "labels": {
@@ -220,12 +282,14 @@ def write_manifest(
             "g_min_mm": o.g_min_mm,
             "edge_weight_eps": CFG.optimization.edge_weight_eps,
             "depth_normalization": p.depth_normalization,
+            "merge_hist_bins": p.merge_hist_bins,
             "max_sheets_by_thickness": CFG.max_sheets_by_thickness,
         },
         "assignment": {"method": V1.METHOD, "scopes": list(SCOPES)},
-        "environment": environment(),
+        "environment": env,
         "n_images": len(images),
         "missing": missing,
+        "failed": failed,
         "summary": summary(images),
         "images": images,
     }
@@ -252,6 +316,8 @@ def main(argv=None) -> int:
     manifest_path = fixture_dir / "manifest.json"
     old = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
     images = dict(old.get("images", {}))
+    env = old.get("environment") or environment()  # --manifest-only 는 환경 기록을 바꾸지 않는다
+    failed: dict[str, str] = {}
 
     if not args.manifest_only:
         for image_id in all_ids:
@@ -260,18 +326,24 @@ def main(argv=None) -> int:
             if not args.ids and is_built(image_id, images.get(image_id), fixture_dir):
                 continue
             t = time.perf_counter()
-            r = images[image_id] = build_image(image_id, fixture_dir)
+            try:
+                r = build_image(image_id, fixture_dir)
+            except ImageError as err:  # 이 장만 건너뛰고 나머지는 계속 만든다
+                failed[image_id] = str(err)
+                print(f"{image_id}: 실패 — {err}", flush=True)
+                continue
+            images[image_id] = r
+            env = environment()
             print(
                 f"{image_id}: 영역 {r['n_regions']} · 간선 {r['n_edges']} · "
                 f"순환 {r['n_cyclic_components']} · {time.perf_counter() - t:.1f}s",
                 flush=True,
             )
-            write_manifest(manifest_path, old, images, all_ids)
+            write_manifest(manifest_path, old, images, all_ids, failed, env)
 
-    missing = write_manifest(manifest_path, old, images, all_ids)
-    print(f"→ {manifest_path} ({len(images)} 장, 빠짐 {len(missing)})")
-    return 0 if not missing else 1
-
+    missing = write_manifest(manifest_path, old, images, all_ids, failed, env)
+    print(f"→ {manifest_path} ({len(images)} 장, 빠짐 {len(missing)}, 실패 {len(failed)})")
+    return 0 if not missing and not failed else 1
 
 if __name__ == "__main__":
     raise SystemExit(main())
