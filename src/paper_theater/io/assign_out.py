@@ -56,6 +56,8 @@ class AssignOutput:
     """비용표의 열 수. 쓴 시트 수 (``n_sheets``) 보다 클 수 있다."""
     cost_columns: tuple[int, ...]
     """시트 k 가 비용표의 몇 번째 열인지."""
+    cycle_method: str = "greedy"
+    """순환 해소 방법 (``run_assign.py --cycles``). 이 기록이 없던 파일은 그리디로 만든 것이다."""
 
     @property
     def n_sheets(self) -> int:
@@ -72,8 +74,9 @@ def load_assign(
     """한 장의 배정과 v1 그래프 · 라벨맵. ``root`` 기본값은 ``ASSIGN_OUT_DIR``.
 
     기본은 만들 배정 (``assignment.json``, 국소 탐색) 이고, ``exact=True`` 면 비교용 정수계획
-    배정 (``assignment_exact.json``) 이다. ``place(fx.sheet, resolve_cycles(fx.graph, fx.scope)[0],
-    scope=fx.scope)`` 로 바로 배치할 수 있다.
+    배정 (``assignment_exact.json``) 이다.
+    ``place(fx.sheet, resolve_cycles_with(fx.cycle_method, fx.graph, fx.scope)[0], scope=fx.scope)``
+    로 바로 배치할 수 있다 (``graph.acyclic_ilp.resolve_cycles_with``).
     """
     path = (
         _root(root)
@@ -96,6 +99,7 @@ def load_assign(
         method=entry["method"],
         K=int(entry["K"]),
         cost_columns=tuple(int(c) for c in entry["costColumns"]),
+        cycle_method=entry.get("cycleMethod", "greedy"),
     )
 
 

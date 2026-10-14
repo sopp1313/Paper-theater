@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 
 from paper_theater.geometry.place import place
-from paper_theater.graph.acyclic import contract_merge_groups, resolve_cycles
+from paper_theater.graph.acyclic import contract_merge_groups
+from paper_theater.graph.acyclic_ilp import resolve_cycles_with
 from paper_theater.graph.assign_cost import assign_cost
 from paper_theater.graph.assign_local import violations
 from paper_theater.graph.connectivity import (
@@ -48,6 +49,14 @@ def built(tmp_path_factory):
     return out, record
 
 
+@pytest.fixture(scope="module")
+def built_ilp(tmp_path_factory):
+    """같은 장을 순환 해소 정확해 (``--cycles ilp``) 로."""
+    out = tmp_path_factory.mktemp("assign_ilp")
+    record = load_script().build_image(SMALL, out, ks=(2, 3), cycles="ilp")
+    return out, record
+
+
 def cost_sheet(fx, merge_groups) -> dict[int, int]:
     """펼친 배정 → 비용표의 id (축약 후) 와 열 번호."""
     inside = {r for g in merge_groups for r in g[1:]}
@@ -68,7 +77,8 @@ def check_image(image_id: str, root: Path, record: dict) -> None:
         assert len(fx.cost_columns) == fx.n_sheets
         assert list(fx.cost_columns) == sorted(set(fx.cost_columns))
 
-        resolved, res = resolve_cycles(fx.graph, SCOPE)
+        assert fx.cycle_method == record["cycles"]["method"]
+        resolved, res = resolve_cycles_with(fx.cycle_method, fx.graph, SCOPE)
         assert groups == res.merge_groups
         for u, v in scope_graph(resolved, SCOPE).edges:
             assert fx.sheet[u] <= fx.sheet[v], (u, v)
@@ -119,6 +129,22 @@ def test_build_one_image(built):
     assert record["K"] == min(record["curve"], key=lambda r: (r["total"], r["K"]))["K"]
     assert record["exact"]["proven"]
     check_image(SMALL, out, record)
+
+
+def test_build_with_exact_cycle_resolution(built, built_ilp):
+    out, record = built_ilp
+    cy, cy_greedy = record["cycles"], built[1]["cycles"]
+    assert cy["method"] == "ilp" and cy["proven"] is True
+    assert cy["lower_bound"] == pytest.approx(cy["cost"])
+    assert cy["cost"] <= cy_greedy["cost"] + 1e-9
+    assert cy_greedy["method"] == "greedy" and cy_greedy["proven"] is None
+    assert record["exact"]["proven"]
+    check_image(SMALL, out, record)
+
+
+def test_unknown_cycle_method_is_rejected(tmp_path):
+    with pytest.raises(ValueError):
+        load_script().build_image(SMALL, tmp_path, ks=(2,), cycles="nope")
 
 
 def test_build_is_deterministic(built):
