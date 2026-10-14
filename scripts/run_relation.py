@@ -4,8 +4,12 @@
     python scripts/run_relation.py p001_landscape_own__loose --boundary <예은 boundary.npz>
     python scripts/run_relation.py p001_landscape_own__loose/tau_0.10 --boundary ...
     python scripts/run_relation.py ... --no-nonadjacent
+    python scripts/run_relation.py p021_indoor_cc0 --boundary ... --depth <…__unc/depth.npz>
 
-입력: 폴더의 labels.npy, 그리고 깊이 (그 폴더 또는 상위 폴더의 depth.npz).
+입력: 폴더의 labels.npy, 그리고 깊이 (그 폴더 또는 상위 폴더의 depth.npz. ``--depth`` 로
+      다른 파일을 고를 수 있다 — ``run_depth.py --uncertainty --tag unc`` 결과처럼 깊이는
+      같고 불확실도만 더 있는 파일을 쓸 때). depth.npz 에 ``uncertainty`` 가 있으면 간선의
+      ``features.depth_uncertainty`` 를 채운다 (L5-4, 밴드 화소 평균). 없으면 None.
       ``--boundary`` 는 **예은 Y1-12 가 만든 경계 화소 파일**이다. 두 형식을
       받는다 — CSR(``pairs``/``bnd_ptr``/``bnd_yx``/``bnd_side``/``boundary_len``)
       과 쌍별 키(``"{a}-{b}"`` → int32 [N,2]). CSR 이면 경계 길이도 파일에서
@@ -26,6 +30,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 
+def _relative(path: Path) -> str:
+    """레포 안이면 상대 경로, 밖이면 그대로. relation.json 에 적는 용도."""
+    path = path.resolve()
+    try:
+        return path.relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -36,6 +49,11 @@ def main() -> int:
         "--lengths", default=None, help='예은 쪽 {"a-b": shared_boundary_px} JSON (선택)'
     )
     ap.add_argument("--no-nonadjacent", action="store_true", help="L2-10 비인접 후보를 건너뛴다")
+    ap.add_argument(
+        "--depth",
+        default=None,
+        help="쓸 depth.npz. 생략하면 폴더(또는 상위 폴더)의 것. 'uncertainty' 가 있으면 같이 쓴다",
+    )
     args = ap.parse_args()
 
     import numpy as np
@@ -52,12 +70,22 @@ def main() -> int:
 
     folder = CFG.data_out_dir / args.folder
     labels = np.load(folder / "labels.npy")
-    dep_p = next(
-        (p / "depth.npz" for p in (folder, folder.parent) if (p / "depth.npz").exists()), None
-    )
+    if args.depth is not None:
+        dep_p = Path(args.depth)
+        if not dep_p.exists():
+            raise SystemExit(f"--depth 파일이 없다: {dep_p.as_posix()}")
+    else:
+        dep_p = next(
+            (p / "depth.npz" for p in (folder, folder.parent) if (p / "depth.npz").exists()),
+            None,
+        )
     if dep_p is None:
         raise SystemExit("depth.npz 를 찾지 못했다. run_depth.py 를 먼저 돌릴 것.")
-    depth = np.load(dep_p)["depth"]
+    depth_npz = np.load(dep_p)
+    depth = depth_npz["depth"]
+    # 불확실도는 run_depth.py --uncertainty 로 쟀을 때만 들어 있다 (L4-1). 없으면 None 으로
+    # 두고 특징도 None 이다 — 0 으로 채우지 않는다
+    uncertainty = depth_npz["uncertainty"] if "uncertainty" in depth_npz.files else None
     boundary = load_boundary(args.boundary)
     # 라벨맵에서 센 경계 길이. 아래 두 검사(값 대조, 쌍 대조)가 같은 값을 쓴다.
     label_lengths = boundary_lengths(labels)
@@ -106,17 +134,19 @@ def main() -> int:
             f"없는 쌍 {len(extra)}개 {extra[:5]}. 같은 라벨맵으로 만든 파일인지 확인할 것"
         )
 
-    adj = adjacent_edges(labels, depth, boundary, lengths=lengths)
+    adj = adjacent_edges(labels, depth, boundary, lengths=lengths, uncertainty=uncertainty)
     non = [] if args.no_nonadjacent else nonadjacent_edges(labels, depth, set(boundary))
     doc = {
         "labels": (folder / "labels.npy").relative_to(ROOT).as_posix(),
-        "depth": dep_p.relative_to(ROOT).as_posix(),
+        "depth": _relative(dep_p),
+        "uncertainty": None if uncertainty is None else _relative(dep_p) + " ['uncertainty']",
         "boundary": Path(args.boundary).as_posix(),
         "params": {
             "boundary_band_px": CFG.pixel.boundary_band_px,
             "direction_min_depth_diff": CFG.pixel.direction_min_depth_diff,
             "confidence": "x/(x+scale), x=|Δd|·L, 임시 (L2-11)",
             "confidence_scale": CFG.pixel.confidence_scale,
+            "depth_uncertainty": "밴드 화소(a 쪽 + b 쪽) 불확실도 평균, 비인접·미측정은 null (L5-4)",
             "nonadjacent_radius_px": round(CFG.nonadjacent_radius_px, 2),
             "theta_deg": CFG.viewing.theta_deg,
         },
@@ -130,6 +160,15 @@ def main() -> int:
 
     c = Counter(e["direction"] for e in adj)
     print(f"[{args.folder}] 인접 {len(adj)}쌍 — +1 {c[1]} · -1 {c[-1]} · 미정 {c[0]}")
+    if uncertainty is None:
+        print("  불확실도 없음 (depth.npz 에 'uncertainty' 가 없다) → depth_uncertainty 는 null")
+    else:
+        filled = [e["features"]["depth_uncertainty"] for e in adj]
+        filled = [u for u in filled if u is not None]
+        print(
+            f"  depth_uncertainty 채움 {len(filled)}/{len(adj)}쌍"
+            + (f" · 중앙값 {float(np.median(filled)):.4f}" if filled else "")
+        )
     if not args.no_nonadjacent:
         print(
             f"  비인접 후보 {len(non)}쌍 (반경 {CFG.nonadjacent_radius_px:.0f}px, 참고용 — G1 판정은 인접 기준)"
