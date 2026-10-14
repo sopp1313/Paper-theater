@@ -30,9 +30,8 @@ dependencies = [
 #   머리말이 "CPU판과 CUDA판을 섞어 깔면 추론 결과가 달라진다" 고 막아둔 바로
 #   그 일이다. 설치 순서를 강제할 수 없는 pyproject 에 적는 것이 위험하다.
 # potrace
-#   백엔드가 아직 정해지지 않았다 (0-11e = J1-9). 정해지면 여기와
-#   requirements.txt 에 함께 적는다. 그때까지 tests/geometry 는
-#   ModuleNotFoundError 로 깨진다 — pytest.importorskip 이 필요하다.
+#   백엔드는 0-11e = J1-9 에서 potracer 0.0.4 로 확정했다 (docs/constants.md).
+#   버전은 requirements.txt 에 고정한다. 모듈 이름은 potrace 다.
 
 [project.optional-dependencies]
 place = ["cvxpy>=1.4"]   # 깊이 배치 (정아람)

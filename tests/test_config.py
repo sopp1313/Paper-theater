@@ -65,13 +65,11 @@ def test_known_tbd_set():
     의 미정 표를 함께 고치라는 신호다.
     """
     pending = {
-        CFG.models.potrace_backend,
         CFG.pixel.merge_depth_range_tau,
         CFG.placement.allowed_exposure_mm2,
     }
     names = {t.name for t in pending if is_tbd(t)}
     assert names == {
-        "potrace_backend",
         "merge_depth_range_tau",
         "allowed_exposure_mm2",
     }
@@ -97,9 +95,16 @@ def test_depth_uncertainty_method_decided():
     assert len(CFG.pixel.depth_uncertainty_variants) >= 3
 
 
-def test_potrace_backend_is_not_decided_here():
-    """0-11e 는 정아람 J1-9 와 같은 항목이다. 픽셀 도메인에서 정하지 않는다."""
-    assert is_tbd(CFG.models.potrace_backend)
+def test_potrace_backend_decided():
+    """0-11e = 정아람 J1-9 (2026-10-13): potracer. 근거는 docs/constants.md."""
+    assert CFG.models.potrace_backend == "potracer"
+    import potrace  # noqa: F401  potracer 의 모듈 이름
+
+
+def test_potrace_turdsize_is_w_min_disk_area():
+    """turdsize = 지름 w_min 원판의 넓이 (내림). w_min 1 mm ≈ 6.92 px 에서 37 px²."""
+    assert CFG.potrace_turdsize == math.floor(math.pi * (CFG.w_min_px / 2) ** 2)
+    assert CFG.potrace_turdsize == 37
 
 
 def test_device_is_cpu_by_default():

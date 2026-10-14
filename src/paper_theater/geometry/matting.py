@@ -32,8 +32,8 @@ pymatting 은 이때 오류를 내므로 해를 직접 채운다.
 
 상수
 ----
-아래 세 값은 **임시**다. J1-10 툴체인 검증 때 쓴 값이며 실측 근거가 없다. 실물
-사진 미리보기로 정한 뒤 ``config.py`` 로 옮긴다.
+정본은 ``CFG.drawing`` 이다 (아래 이름은 그 값을 가리킨다). 띠 폭과 임계값은 여전히
+**임시**다. J1-10 툴체인 검증 때 쓴 값이며 실측 근거가 없다.
 """
 
 from __future__ import annotations
@@ -43,6 +43,8 @@ from typing import Literal
 
 import numpy as np
 from scipy import ndimage
+
+from paper_theater.config import CFG
 
 __all__ = [
     "ALPHA_THRESHOLD",
@@ -58,13 +60,13 @@ __all__ = [
     "threshold_alpha",
 ]
 
-TRIMAP_BAND_PX = 8
+TRIMAP_BAND_PX = CFG.drawing.trimap_band_px
 """trimap 미정 띠의 반폭 [px]. 마스크를 이만큼 침식한 곳이 전경, 팽창한 곳 바깥이 배경."""
 
-ALPHA_THRESHOLD = 0.5
+ALPHA_THRESHOLD = CFG.drawing.alpha_threshold
 """마스크 하나를 매팅할 때 alpha ≥ 이 값이면 전경."""
 
-TILE_PX = 128
+TILE_PX = CFG.drawing.matting_tile_px
 """매팅을 푸는 타일 한 변 [px]. 결과에는 거의 영향이 없고 시간·메모리를 정한다."""
 
 MatteStatus = Literal["matted", "no_unknown", "no_fg", "no_bg"]
