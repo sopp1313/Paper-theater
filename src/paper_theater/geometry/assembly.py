@@ -19,7 +19,15 @@
   위치가 그대로 슬롯 위치다. Y 가 클수록 뒤쪽이다. 앞 여백 = 여백 + 슬롯 폭 / 2 (맨 앞 슬롯 앞에
   여백만큼 재료가 남는다).
 - **옆벽** (z-y 측면, 측면 지지 탭을 달 때만): 판 위 좌표 (X, Y) = (z + 앞 여백, y). y 는 시트와
-  같은 축이다. 왼쪽 · 오른쪽 벽은 같은 도면을 한 장씩 쓴다.
+  같은 축이다. 왼쪽 · 오른쪽 벽은 같은 도면을 한 장씩 쓴다 (한 장은 뒤집어 쓴다).
+
+옆벽 고정 (끼움)
+----------------
+옆벽도 풀 없이 끼운다. 옆벽 아래 가장자리 (Y > H) 에 하단 탭을 달고, 바닥판에 그 탭이 들어갈
+슬롯을 z 방향으로 길게 뚫는다. 옆벽 면은 시트 측면 탭이 시트 밖으로 나온 길이의 가운데,
+x = −탭 높이 / 2 와 x = W + 탭 높이 / 2 에 선다. 옆벽 X 축과 바닥판 Y 축은 둘 다 z + 앞 여백이라
+옆벽 탭 X 위치가 그대로 바닥판 슬롯 Y 위치다. 옆벽이 있으면 바닥판 좌우 여백을
+탭 높이 / 2 + 슬롯 폭 / 2 만큼 늘려 옆벽 슬롯 바깥에도 여백만큼 재료를 남긴다.
 
 표식
 ----
@@ -31,13 +39,19 @@
 -----------
 합친 뒤 도형 전체에 ``buffer(kerf)`` 를 한 번 건다. 바깥 윤곽은 커지고 슬롯 구멍은 작아진다 —
 칼이 깎아 내는 만큼 미리 보정하는 것이다. 정합 검사는 오프셋 **전** 도형으로 한다.
+
+정합 검사
+---------
+``check_assembly`` 는 판을 만들 때 쓴 슬롯 목록 (``Plate.slots``) 을 보지 않는다. 판 도형
+(``Plate.geometry``) 의 구멍을 직접 꺼내 재고, 기대 슬롯은 시트 · 옆벽의 **탭 도형** 과 배치 z
+에서 따로 구해 둘을 맞춘다. 그래서 ``difference`` 가 구멍을 못 뚫거나, 슬롯이 판 밖으로 나가
+홈이 되거나, 슬롯끼리 겹쳐 합쳐지면 개수 · 위치 · 크기 검사에 걸린다.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from itertools import pairwise
 
 from paper_theater.config import CFG
 from paper_theater.geometry.drawing import SheetDrawings
@@ -57,6 +71,7 @@ __all__ = [
     "side_tabs",
     "side_wall",
     "tab_centers",
+    "wall_tabs",
 ]
 
 MARK_FONT_MM = 2.5
@@ -125,6 +140,17 @@ class AssemblyParams:
         """바닥판 · 옆벽에서 z = 0 이 놓이는 자리. 여백 + 슬롯 폭 / 2."""
         return self.margin_mm + self.slot_width_mm / 2
 
+    @property
+    def wall_offset_mm(self) -> float:
+        """시트 옆 가장자리에서 옆벽 면까지 [mm]. 측면 탭이 밖으로 나온 길이의 가운데."""
+        return self.tab_height_mm / 2
+
+    def base_origin_mm(self, walls: bool) -> float:
+        """바닥판 X 에서 x = 0 이 놓이는 자리. 옆벽이 있으면 옆벽 슬롯 바깥에도 여백을 남긴다."""
+        if not walls:
+            return self.margin_mm
+        return self.margin_mm + self.wall_offset_mm + self.slot_width_mm / 2
+
 
 # ---------------------------------------------------------------------------
 # 탭
@@ -180,53 +206,106 @@ class Plate:
 
     name: str
     geometry: object
-    """슬롯을 뚫은 판 (커프 오프셋 전, shapely)."""
+    """슬롯을 뚫은 판 (커프 오프셋 전, shapely). 옆벽은 하단 탭까지 합친 것."""
     width_mm: float
     height_mm: float
     slots: dict[int, tuple[object, ...]]
-    """시트 번호 → 그 시트의 슬롯들 (shapely Polygon)."""
+    """시트 번호 → 그 시트의 슬롯들 (shapely Polygon). 만들 때 쓴 설계값이다 — 정합 검사는
+    이것을 보지 않고 ``geometry`` 의 구멍을 잰다."""
     slot_axis: str
     """판 위에서 z 방향인 축. 바닥판은 'Y', 옆벽은 'X'."""
+    origin_mm: float = 0.0
+    """z 가 아닌 축에서 시트 좌표 0 이 놓이는 자리. 바닥판은 X = x + origin, 옆벽은 0 (Y = y)."""
+    wall_slots: tuple[object, ...] = ()
+    """바닥판: 옆벽 하단 탭이 들어갈 슬롯 (설계값). 옆벽 · 옆벽 없는 바닥판은 비어 있다."""
+    tabs: tuple[object, ...] = ()
+    """옆벽: 바닥판에 끼우는 하단 탭 (판 좌표). 바닥판은 비어 있다."""
 
 
-def base_plate(z_mm: Mapping[int, float], width_mm: float, p: AssemblyParams) -> Plate:
-    """바닥판. 시트 k 의 슬롯은 Y = z_k + front, X = 탭 중심 + 여백."""
+def _plate_depth(z_mm: Mapping[int, float], p: AssemblyParams) -> float:
+    return max(z_mm.values()) + p.slot_width_mm + 2 * p.margin_mm
+
+
+def wall_tabs(depth_mm: float, height_mm: float, p: AssemblyParams) -> list:
+    """옆벽 하단 탭 (판 좌표). 판 깊이가 짧으면 수와 폭을 줄여 탭끼리 · 판 끝과 겹치지 않게 한다.
+
+    수 = min(tab_count, ⌊깊이 / (2 · 탭 폭)⌋) (최소 1), 폭 = min(탭 폭, 깊이 / (2 · 수)).
+    """
+    n = max(1, min(p.tab_count, int(depth_mm // (2 * p.tab_width_mm))))
+    half = min(p.tab_width_mm, depth_mm / (2 * n)) / 2
+    return [
+        _rect(cx - half, height_mm, cx + half, height_mm + p.tab_height_mm)
+        for cx in tab_centers(depth_mm, n)
+    ]
+
+
+def base_plate(
+    z_mm: Mapping[int, float],
+    width_mm: float,
+    p: AssemblyParams,
+    wall: Plate | None = None,
+) -> Plate:
+    """바닥판. 시트 k 의 슬롯은 Y = z_k + front, X = 탭 중심 + origin.
+
+    ``wall`` (옆벽) 을 주면 그 하단 탭이 들어갈 슬롯을 x = −벽 거리, W + 벽 거리 에 z 방향으로 뚫는다.
+    """
     import shapely
 
-    depth = max(z_mm.values()) + p.slot_width_mm + 2 * p.margin_mm
-    width = width_mm + 2 * p.margin_mm
+    origin = p.base_origin_mm(wall is not None)
+    depth = _plate_depth(z_mm, p)
+    width = width_mm + 2 * origin
     hw, hl = p.slot_width_mm / 2, p.slot_length_mm / 2
     slots = {
         k: tuple(
             _rect(
-                cx + p.margin_mm - hl,
+                cx + origin - hl,
                 z + p.front_mm - hw,
-                cx + p.margin_mm + hl,
+                cx + origin + hl,
                 z + p.front_mm + hw,
             )
             for cx in tab_centers(width_mm, p.tab_count)
         )
         for k, z in sorted(z_mm.items())
     }
-    holes = shapely.union_all([s for ss in slots.values() for s in ss])
+    wall_slots: tuple = ()
+    if wall is not None:
+        xs = (origin - p.wall_offset_mm, origin + width_mm + p.wall_offset_mm)
+        wall_slots = tuple(
+            _rect(
+                x - hw,
+                t.bounds[0] - p.clearance_mm / 2,
+                x + hw,
+                t.bounds[2] + p.clearance_mm / 2,
+            )
+            for x in xs
+            for t in wall.tabs
+        )
+    holes = shapely.union_all(
+        [s for ss in slots.values() for s in ss] + list(wall_slots)
+    )
     geom = _rect(0, 0, width, depth).difference(holes)
-    return Plate("base", geom, width, depth, slots, "Y")
+    return Plate("base", geom, width, depth, slots, "Y", origin, wall_slots)
 
 
 def side_wall(z_mm: Mapping[int, float], height_mm: float, p: AssemblyParams) -> Plate:
-    """옆벽 (측면 지지 탭용). 시트 k 의 슬롯은 X = z_k + front, Y = 높이 가운데."""
+    """옆벽 (측면 지지 탭용). 시트 k 의 슬롯은 X = z_k + front, Y = 높이 가운데.
+
+    아래 가장자리 (Y > H) 에 바닥판에 끼우는 하단 탭을 단다 (:func:`wall_tabs`).
+    """
     import shapely
 
-    depth = max(z_mm.values()) + p.slot_width_mm + 2 * p.margin_mm
+    depth = _plate_depth(z_mm, p)
     hw, hl = p.slot_width_mm / 2, p.slot_length_mm / 2
     cy = height_mm / 2
     slots = {
         k: (_rect(z + p.front_mm - hw, cy - hl, z + p.front_mm + hw, cy + hl),)
         for k, z in sorted(z_mm.items())
     }
+    tabs = tuple(wall_tabs(depth, height_mm, p))
     holes = shapely.union_all([s for ss in slots.values() for s in ss])
-    geom = _rect(0, 0, depth, height_mm).difference(holes)
-    return Plate("side_wall", geom, depth, height_mm, slots, "X")
+    body = shapely.union_all([_rect(0, 0, depth, height_mm), *tabs])
+    geom = body.difference(holes)
+    return Plate("side_wall", geom, depth, height_mm, slots, "X", 0.0, (), tabs)
 
 
 # ---------------------------------------------------------------------------
@@ -236,25 +315,31 @@ def side_wall(z_mm: Mapping[int, float], height_mm: float, p: AssemblyParams) ->
 
 @dataclass(frozen=True)
 class AssemblyCheck:
-    """정합 검사 결과. 값은 모두 도형에서 다시 잰 것이다 (설정값을 그대로 옮긴 것이 아니다)."""
+    """정합 검사 결과. 값은 모두 판 도형의 구멍을 다시 잰 것이다 (``Plate.slots`` 를 보지 않는다).
+
+    기대 슬롯은 시트 · 옆벽 탭 도형의 위치 · 폭과 배치 z 에서 구한다. 슬롯마다 두께 방향 (종이가
+    들어가는 방향) 과 길이 방향 (탭 폭 방향) 이 있다. 시트 슬롯은 두께 방향이 z 다.
+    """
 
     n_slots: int
+    """판 도형에서 찾은 구멍 수 (바닥판 + 옆벽 한 장)."""
     expected_slots: int
     slot_width_err_mm: float
-    """잰 슬롯 폭 − (종이 두께 + 여유) 의 절댓값 최대."""
+    """잰 구멍의 두께 방향 크기 − (종이 두께 + 여유) 의 절댓값 최대."""
     slot_length_err_mm: float
-    """잰 슬롯 길이 − (잰 탭 폭 + 여유) 의 절댓값 최대."""
+    """잰 구멍의 길이 방향 크기 − (잰 탭 폭 + 여유) 의 절댓값 최대."""
     slot_x_err_mm: float
-    """슬롯 중심 x − 탭 중심 x 의 절댓값 최대."""
+    """구멍 중심의 길이 방향 오차 최대 — 바닥판 시트 슬롯은 x, 옆벽 슬롯은 y, 바닥판 옆벽
+    슬롯은 z. 바닥판 옆벽 슬롯의 두께 방향 (x, 옆벽 면 위치) 오차도 여기 넣는다."""
     z_err_mm: float
-    """슬롯 중심 z − 배치 z 의 절댓값 최대."""
+    """시트 슬롯 구멍 중심 z − 배치 z 의 절댓값 최대 (바닥판 · 옆벽)."""
     min_web_mm: float
-    """슬롯 사이 · 슬롯과 판 가장자리 사이에 남는 재료 폭의 최솟값 (z 방향)."""
+    """구멍끼리 · 구멍과 판 바깥 윤곽 사이에 남은 재료 폭의 최솟값 (판 도형에서 잰 거리)."""
     parts_before: dict[int, int]
     parts_after: dict[int, int]
     """시트별 도형 조각 수 (탭 합치기 전 · 후)."""
     tabs_attached: bool
-    """모든 탭이 시트 재료와 넓이를 가지고 겹친다."""
+    """모든 탭이 시트 (옆벽 탭은 옆벽 판) 재료와 넓이를 가지고 겹친다."""
     problems: tuple[str, ...]
 
     @property
@@ -262,17 +347,84 @@ class AssemblyCheck:
         return not self.problems
 
 
-def _measure_slots(plate: Plate):
-    """판의 슬롯마다 (시트, z 방향 폭, 길이, z 축 중심, 다른 축 중심). 판 좌표."""
-    out = []
-    for k, ss in plate.slots.items():
-        for s in ss:
-            x0, y0, x1, y1 = s.bounds
-            if plate.slot_axis == "Y":  # 바닥판: z 는 Y, 길이는 X
-                out.append((k, y1 - y0, x1 - x0, (y0 + y1) / 2, (x0 + x1) / 2))
-            else:  # 옆벽: z 는 X, 길이는 Y
-                out.append((k, x1 - x0, y1 - y0, (x0 + x1) / 2, (y0 + y1) / 2))
-    return out
+@dataclass(frozen=True)
+class _Slot:
+    """판 좌표의 축 정렬 사각형 구멍. 중심 (cx, cy) · 크기 (sx, sy)."""
+
+    cx: float
+    cy: float
+    sx: float
+    sy: float
+    across: str
+    """두께 방향 축 ('X' 또는 'Y')."""
+    label: str
+    is_sheet: bool = True
+
+
+def _holes(plate: Plate, problems: list[str]) -> list:
+    """판 도형의 구멍 (shapely Polygon). 판이 한 조각이 아니거나 바깥 윤곽이 어긋나면 적는다."""
+    import shapely
+
+    g = plate.geometry
+    parts = list(shapely.get_parts(g))
+    if len(parts) != 1:
+        problems.append(f"{plate.name}: 판이 한 조각이 아니다 ({len(parts)} 조각)")
+    y1 = max([plate.height_mm, *(t.bounds[3] for t in plate.tabs)])
+    want = (0.0, 0.0, plate.width_mm, y1)
+    if not all(abs(a - b) <= 1e-6 for a, b in zip(g.bounds, want, strict=True)):
+        problems.append(f"{plate.name}: 바깥 윤곽 {g.bounds} ≠ {want}")
+    return [shapely.Polygon(r) for part in parts for r in part.interiors]
+
+
+def _measure(plate: Plate, expected: list[_Slot], problems: list[str]) -> dict:
+    """판의 구멍을 기대 슬롯과 하나씩 (가장 가까운 구멍) 맞춰 오차와 재료 폭을 잰다."""
+    import shapely
+
+    holes = _holes(plate, problems)
+    centers = [
+        ((h.bounds[0] + h.bounds[2]) / 2, (h.bounds[1] + h.bounds[3]) / 2)
+        for h in holes
+    ]
+    errs = {"width": 0.0, "length": 0.0, "offset": 0.0, "z": 0.0}
+    claimed: set[int] = set()
+    for e in expected:
+        i = min(
+            range(len(holes)),
+            key=lambda j: (centers[j][0] - e.cx) ** 2 + (centers[j][1] - e.cy) ** 2,
+            default=None,
+        )
+        if i is None or i in claimed:
+            problems.append(f"{plate.name}: {e.label} 슬롯이 판에 없다")
+            continue
+        claimed.add(i)
+        x0, y0, x1, y1 = holes[i].bounds
+        if abs(holes[i].area - (x1 - x0) * (y1 - y0)) > 1e-9 * max(holes[i].area, 1.0):
+            problems.append(f"{plate.name}: {e.label} 슬롯이 사각형이 아니다")
+        dx, dy = centers[i][0] - e.cx, centers[i][1] - e.cy
+        sx, sy = x1 - x0 - e.sx, y1 - y0 - e.sy
+        d_across, d_along = (dx, dy) if e.across == "X" else (dy, dx)
+        s_across, s_along = (sx, sy) if e.across == "X" else (sy, sx)
+        errs["width"] = max(errs["width"], abs(s_across))
+        errs["length"] = max(errs["length"], abs(s_along))
+        errs["offset"] = max(errs["offset"], abs(d_along))
+        key = "z" if e.is_sheet else "offset"
+        errs[key] = max(errs[key], abs(d_across))
+    if len(holes) > len(claimed):
+        problems.append(
+            f"{plate.name}: 탭과 맞지 않는 구멍 {len(holes) - len(claimed)} 개"
+        )
+
+    outline = max(shapely.get_parts(plate.geometry), key=lambda q: q.area).exterior
+    webs = [h.distance(outline) for h in holes]
+    webs += [a.distance(b) for i, a in enumerate(holes) for b in holes[i + 1 :]]
+    errs["web"] = min(webs, default=float("inf"))
+    errs["n"] = len(holes)
+    return errs
+
+
+def _span(g, axis: int) -> tuple[float, float]:
+    b = g.bounds
+    return b[axis], b[axis + 2]
 
 
 def check_assembly(
@@ -282,7 +434,7 @@ def check_assembly(
     p: AssemblyParams,
     side: Plate | None = None,
 ) -> AssemblyCheck:
-    """탭 · 슬롯 정합과 바닥판 재료 폭을 도형에서 다시 재서 확인한다."""
+    """판 도형의 구멍을 재서 시트 · 옆벽 탭과 배치 z 에 맞는지, 재료가 남는지 확인한다."""
     import shapely
 
     problems: list[str] = []
@@ -290,64 +442,82 @@ def check_assembly(
         problems.append(
             f"z 의 시트 {sorted(z_mm)} ≠ 도면의 시트 {sorted(s.sheet for s in sheets)}"
         )
+    placed = [s for s in sheets if s.sheet in z_mm]
+    thick = p.slot_width_mm  # 종이 두께 + 여유
 
-    measured = _measure_slots(base)
-    expected = len(z_mm) * p.tab_count
-    if len(measured) != expected:
-        problems.append(
-            f"바닥판 슬롯 {len(measured)} 개 ≠ 시트 {len(z_mm)} × 탭 {p.tab_count}"
+    # 바닥판: 시트 하단 탭 → (X = 탭 중심 x + origin, Y = z + front)
+    expected = [
+        _Slot(
+            (t.bounds[0] + t.bounds[2]) / 2 + base.origin_mm,
+            z_mm[s.sheet] + p.front_mm,
+            t.bounds[2] - t.bounds[0] + p.clearance_mm,
+            thick,
+            "Y",
+            f"시트 {s.sheet} 탭 {i}",
         )
+        for s in placed
+        for i, t in enumerate(s.bottom_tabs)
+    ]
+    # 바닥판: 옆벽 하단 탭 → (X = 옆벽 면 x + origin, Y = 옆벽 탭 X). 옆벽 면은 시트 측면 탭이
+    # 시트 밖으로 나온 길이의 가운데 (시트 도형에서 잰다).
+    if side is not None and placed:
+        s0 = placed[0]
+        bx0, bx1 = _span(s0.base_geometry, 0)
+        sx0 = min(t.bounds[0] for t in s0.side_tabs)
+        sx1 = max(t.bounds[2] for t in s0.side_tabs)
+        for name, x in (("왼쪽", (sx0 + bx0) / 2), ("오른쪽", (sx1 + bx1) / 2)):
+            expected += [
+                _Slot(
+                    x + base.origin_mm,
+                    (t.bounds[0] + t.bounds[2]) / 2,
+                    thick,
+                    t.bounds[2] - t.bounds[0] + p.clearance_mm,
+                    "X",
+                    f"{name} 옆벽 탭 {i}",
+                    is_sheet=False,
+                )
+                for i, t in enumerate(side.tabs)
+            ]
+    n_expected = len(expected)
+    errs = [_measure(base, expected, problems)]
 
-    tab_w = [t.bounds[2] - t.bounds[0] for s in sheets for t in s.bottom_tabs]
-    tab_cx = sorted(
-        {
-            round((t.bounds[0] + t.bounds[2]) / 2, 9)
-            for s in sheets
-            for t in s.bottom_tabs
-        }
-    )
-    width_err = max(
-        (abs(w - p.slot_width_mm) for _, w, _, _, _ in measured), default=0.0
-    )
-    length_err = max(
-        (
-            abs(length - (tw + p.clearance_mm))
-            for _, _, length, _, _ in measured
-            for tw in tab_w
-        ),
-        default=0.0,
-    )
-    x_err = max(
-        (
-            min(abs(cx - p.margin_mm - t) for t in tab_cx)
-            for _, _, _, _, cx in measured
-            if tab_cx
-        ),
-        default=0.0,
-    )
-    z_err = max(
-        (abs(cz - p.front_mm - z_mm[k]) for k, _, _, cz, _ in measured), default=0.0
-    )
+    if side is not None:
+        # 옆벽: 시트 왼쪽 측면 탭 → (X = z + front, Y = 탭 중심 y)
+        side_expected = [
+            _Slot(
+                z_mm[s.sheet] + p.front_mm,
+                (t.bounds[1] + t.bounds[3]) / 2,
+                thick,
+                t.bounds[3] - t.bounds[1] + p.clearance_mm,
+                "X",
+                f"시트 {s.sheet} 측면 탭",
+            )
+            for s in placed
+            for t in s.side_tabs[:1]
+        ]
+        n_expected += len(side_expected)
+        errs.append(_measure(side, side_expected, problems))
+
+    width_err = max(e["width"] for e in errs)
+    length_err = max(e["length"] for e in errs)
+    x_err = max(e["offset"] for e in errs)
+    z_err = max(e["z"] for e in errs)
+    min_web = min(e["web"] for e in errs)
+    n_slots = sum(e["n"] for e in errs)
 
     tol = p.z_tol_mm
+    if n_slots != n_expected:
+        problems.append(f"판의 슬롯 {n_slots} 개 ≠ 탭 {n_expected} 개")
     if width_err > tol:
-        problems.append(f"슬롯 폭 오차 {width_err:.4f} mm > {tol} mm")
+        problems.append(
+            f"슬롯 폭 ≠ 종이 두께 + 여유 (오차 {width_err:.4f} mm > {tol} mm)"
+        )
     if length_err > tol:
         problems.append(f"슬롯 길이 ≠ 탭 폭 + 여유 (오차 {length_err:.4f} mm)")
     if x_err > tol:
-        problems.append(f"슬롯 x 와 탭 x 가 어긋난다 ({x_err:.4f} mm)")
+        problems.append(f"슬롯 위치가 탭과 어긋난다 ({x_err:.4f} mm)")
     if z_err > tol:
         problems.append(f"슬롯 z 오차 {z_err:.4f} mm > {tol} mm")
-
-    # z 방향 재료 폭: 판 앞 끝 · 슬롯들 · 판 뒤 끝 사이
-    zs = sorted(z_mm.values())
-    edges = [0.0] + [z + p.front_mm for z in zs] + [base.height_mm]
-    webs = [
-        edges[1] - p.slot_width_mm / 2 - edges[0],
-        edges[-1] - edges[-2] - p.slot_width_mm / 2,
-    ]
-    webs += [b - a - p.slot_width_mm for a, b in pairwise(edges[1:-1])]
-    min_web = min(webs)
     if min_web < p.w_min_mm:
         problems.append(f"슬롯 사이 재료 {min_web:.3f} mm < w_min {p.w_min_mm} mm")
 
@@ -361,20 +531,15 @@ def check_assembly(
         for s in sheets
         for t in (*s.bottom_tabs, *s.side_tabs)
     )
-    if not attached:
-        problems.append("시트 재료와 겹치지 않는 탭이 있다")
-
+    # 옆벽 탭은 판에서 깎이지 않았는지 (한 조각인지는 _holes 가 본다)
     if side is not None:
-        side_z = max(
-            abs(cz - p.front_mm - z_mm[k]) for k, _, _, cz, _ in _measure_slots(side)
-        )
-        z_err = max(z_err, side_z)
-        if side_z > tol:
-            problems.append(f"옆벽 슬롯 z 오차 {side_z:.4f} mm > {tol} mm")
+        attached &= all(t.difference(side.geometry).area < 1e-9 for t in side.tabs)
+    if not attached:
+        problems.append("재료와 붙어 있지 않은 탭이 있다")
 
     return AssemblyCheck(
-        n_slots=len(measured),
-        expected_slots=expected,
+        n_slots=n_slots,
+        expected_slots=n_expected,
         slot_width_err_mm=width_err,
         slot_length_err_mm=length_err,
         slot_x_err_mm=x_err,
@@ -454,7 +619,7 @@ def build_assembly(
     title: str = "",
     **params,
 ) -> Assembly:
-    """J5-1 시트 도면에 탭을 달고 바닥판 (필요하면 옆벽) 을 만든 뒤 정합을 검사한다.
+    """J5-1 시트 도면에 탭을 달고 바닥판 (필요하면 옆벽과 그 고정 슬롯) 을 만든 뒤 정합을 검사한다.
 
     입력
         drawings: ``build_sheet_drawings`` 의 결과.
@@ -488,7 +653,17 @@ def build_assembly(
         )
         sheets.append(TabbedSheet(d.sheet, base_geom, bt, st, geom, svg))
 
-    base = base_plate(z_mm, W, p)
+    side = side_svg = None
+    if use_side:
+        side = side_wall(z_mm, H, p)
+        side_marks = [(z + p.front_mm, p.margin_mm, str(k)) for k, z in z_mm.items()]
+        side_svg = _svg(
+            _kerf(side.geometry, p),
+            (0, 0, side.width_mm, side.height_mm + p.tab_height_mm),
+            f"{title} side wall".strip(),
+            side_marks,
+        )
+    base = base_plate(z_mm, W, p, side)
     base_marks = [(p.margin_mm / 2, z + p.front_mm, str(k)) for k, z in z_mm.items()]
     base_svg = _svg(
         _kerf(base.geometry, p),
@@ -496,15 +671,5 @@ def build_assembly(
         f"{title} base".strip(),
         base_marks,
     )
-    side = side_svg = None
-    if use_side:
-        side = side_wall(z_mm, H, p)
-        side_marks = [(z + p.front_mm, p.margin_mm, str(k)) for k, z in z_mm.items()]
-        side_svg = _svg(
-            _kerf(side.geometry, p),
-            (0, 0, side.width_mm, side.height_mm),
-            f"{title} side wall".strip(),
-            side_marks,
-        )
     check = check_assembly(sheets, base, z_mm, p, side)
     return Assembly(p, z_mm, tuple(sheets), base, base_svg, side, side_svg, check)
