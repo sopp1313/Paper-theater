@@ -136,6 +136,10 @@ class ComponentResolution:
     """참고값 — 성분 안 방향 미정 쌍의 boundary_len 합. 비용에는 넣지 않았다."""
     forced_delete: bool = False
     """내부 adj 경계 합이 0 이라 병합 후보에서 빠지고 삭제가 강제됐는지."""
+    proven: bool | None = None
+    """정확해로 풀었을 때 최적이 증명됐는지 (``acyclic_ilp``). 그리디는 None — 증명을 시도하지 않았다."""
+    lower_bound: float | None = None
+    """이 성분의 최적 비용 (삭제 · 병합 중 싼 쪽) 의 하한. 증명되면 :attr:`cost` 와 같다. 그리디는 None."""
 
     @property
     def cost(self) -> float:
@@ -160,10 +164,26 @@ class CycleResolution:
     unresolved: tuple[tuple[int, ...], ...]
     """범위 밖이라 처리하지 않은 순환 성분 — 반환 그래프의 all 범위 SCC 중 병합 그룹이
     아닌 것. ``scope="all"`` 이면 항상 비어 있다."""
+    method: Literal["greedy", "ilp"] = "greedy"
+    """성분마다 삭제할 간선을 무엇으로 골랐는지. ilp 는 :func:`acyclic_ilp.resolve_cycles_ilp`."""
 
     @property
     def has_unresolved(self) -> bool:
         return bool(self.unresolved)
+
+    @property
+    def lower_bound(self) -> float | None:
+        """성분별 하한의 합. 그리디 (하한 없음) 면 None."""
+        if any(c.lower_bound is None for c in self.components):
+            return None
+        return sum((c.lower_bound for c in self.components), 0.0)
+
+    @property
+    def proven(self) -> bool | None:
+        """모든 성분의 최적이 증명됐는지. 그리디면 None."""
+        if any(c.proven is None for c in self.components):
+            return None
+        return all(c.proven for c in self.components)
 
 
 def _delete_min_w(
@@ -254,7 +274,17 @@ def resolve_cycles(
     lam = CFG.optimization.merge_loss_scale if scale is None else scale
     sub = scope_graph(g, scope)
     comps = tuple(_resolve_component(g, sub, c, lam) for c in cyclic_components(sub))
+    return _assemble(g, scope, lam, comps, "greedy")
 
+
+def _assemble(
+    g: RegionGraph,
+    scope: EdgeScope,
+    lam: float,
+    comps: tuple[ComponentResolution, ...],
+    method: Literal["greedy", "ilp"],
+) -> tuple[RegionGraph, CycleResolution]:
+    """성분별 선택으로 새 그래프와 기록을 만든다. 그리디와 정확해 (``acyclic_ilp``) 가 함께 쓴다."""
     deleted = sorted(e for c in comps for e in c.deleted)
     dead = set(deleted)
     out = RegionGraph(g.width, g.height, g.image_id)
@@ -279,6 +309,7 @@ def resolve_cycles(
         deleted=tuple(deleted),
         total_cost=sum((c.cost for c in comps), 0.0),
         unresolved=unresolved,
+        method=method,
     )
 
 
