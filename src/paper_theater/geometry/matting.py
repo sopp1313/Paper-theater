@@ -99,11 +99,29 @@ def _as_float_image(image: np.ndarray) -> np.ndarray:
     return np.clip(image.astype(np.float64), 0.0, 1.0)
 
 
+def _ichol_bounded(A):
+    """pymatting 기본 전처리 (ichol) 와 같은 계산이되, 미리 잡는 메모리를 행렬 크기에 맞춘다.
+
+    ichol 은 기본으로 비영 원소 2.5 억 개 자리 (값 · 행 번호 합쳐 약 3.7 GiB) 를 크기와 상관없이
+    잡는다. 타일 하나는 비영 원소가 수만 개라 그 20 배 (최소 100 만) 로 먼저 해 보고, 모자라면
+    (pymatting 이 ValueError) 기본값으로 다시 한다. 한도만 다르고 계산은 같아서 결과도 같다.
+    """
+    from pymatting.preconditioner.ichol import ichol
+
+    try:
+        return ichol(A, max_nnz=max(20 * A.nnz, 10**6))
+    except ValueError as e:
+        if "max_nnz" not in str(e):
+            raise
+        return ichol(A)
+
+
 def estimate_alpha(image: np.ndarray, trimap: np.ndarray) -> np.ndarray:
     """image(H×W×3, float64 0..1)와 trimap 으로 알파(H×W, 0..1)를 추정한다. 한 번에 푼다."""
     from pymatting import estimate_alpha_cf
 
-    return np.clip(estimate_alpha_cf(image, trimap), 0.0, 1.0)
+    alpha = estimate_alpha_cf(image, trimap, preconditioner=_ichol_bounded)
+    return np.clip(alpha, 0.0, 1.0)
 
 
 def estimate_alpha_tiled(
