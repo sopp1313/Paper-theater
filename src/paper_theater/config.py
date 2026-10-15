@@ -579,6 +579,43 @@ class DrawingSpec:
 
 
 # ---------------------------------------------------------------------------
+# 조립 — 탭 · 슬롯 · 바닥판 (정아람)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AssemblySpec:
+    """시트 하단 탭과 바닥판 슬롯 (J5-2). 슬롯 여유는 ``placement.slot_clearance_mm`` 이다.
+
+    슬롯 폭 (z 방향) = 종이 두께 + 슬롯 여유, 슬롯 길이 (x 방향) = 탭 폭 + 슬롯 여유.
+    """
+
+    sheet_thickness_mm: float = 0.24
+    """시트 종이 두께 [mm]. 실측 (정아람, 2026-10-13). g_min (시트 간격) 과 다른 값이다."""
+
+    tab_width_mm: float = 10.0
+    """하단 탭 한 개의 폭 (x 방향) [mm]. **임시** — 실측 근거 없음."""
+
+    tab_height_mm: float = 5.0
+    """하단 탭이 시트 아래로 나온 길이 [mm]. **임시** — 실측 근거 없음."""
+
+    tab_count: int = 2
+    """시트 하나의 하단 탭 수. 폭 W 를 tab_count 등분한 칸의 가운데에 놓는다."""
+
+    base_margin_mm: float = 5.0
+    """바닥판에서 맨 앞 · 맨 뒤 슬롯과 좌우 끝 바깥에 두는 여백 [mm]. **임시** (w_f 와 같게 둠)."""
+
+    side_tab_ratio: float | None = None
+    """시트 높이 / 하단 탭 폭 합 이 이 값을 넘으면 좌우 측면 지지 탭을 단다 (좌굴 방지).
+
+    None 이면 달지 않는다. 임계는 표본에서 확인한다 — 지금은 인자로만 연다.
+    """
+
+    z_tol_mm: float = 0.01
+    """바닥판 슬롯 중심과 배치 z 의 허용 오차 [mm]. z 를 그대로 쓰므로 수치 오차 수준이다."""
+
+
+# ---------------------------------------------------------------------------
 # 실행 환경
 # ---------------------------------------------------------------------------
 
@@ -618,6 +655,7 @@ class Config:
     optimization: OptimizationSpec = field(default_factory=OptimizationSpec)
     placement: PlacementSpec = field(default_factory=PlacementSpec)
     drawing: DrawingSpec = field(default_factory=DrawingSpec)
+    assembly: AssemblySpec = field(default_factory=AssemblySpec)
     runtime: RuntimeSpec = field(default_factory=RuntimeSpec)
 
     # ---- 유도값. 손으로 계산해 적지 않는다 -----------------------------

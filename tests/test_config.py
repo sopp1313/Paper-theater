@@ -82,6 +82,15 @@ def test_min_sheet_width_decided_in_mm():
     assert 6.9 < CFG.w_min_px < 7.0  # 6.92 px — 정수 화소로는 7 px 부터 통과
 
 
+def test_sheet_thickness_and_slot_width():
+    """종이 두께 0.24 mm 실측 (2026-10-13). 슬롯 폭 = 두께 + 여유 0.5 = 0.74 mm."""
+    assert CFG.assembly.sheet_thickness_mm == pytest.approx(0.24)
+    slot = CFG.assembly.sheet_thickness_mm + CFG.placement.slot_clearance_mm
+    assert slot == pytest.approx(0.74)
+    # 이웃 슬롯 사이에 재료가 남는다
+    assert slot + CFG.optimization.min_sheet_width_mm < CFG.output.g_min_mm
+
+
 def test_fill_confidence_tau_c_decided_in_mm():
     """τ_c 는 mm 로 저장하고 (1.44 mm) 쓸 때 px 로 바꾼다."""
     assert CFG.placement.fill_confidence_tau_c_mm == pytest.approx(1.44)

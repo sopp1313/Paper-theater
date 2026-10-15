@@ -39,28 +39,9 @@ import numpy as np
 from paper_theater.config import CFG
 from paper_theater.geometry.drawing import build_sheet_drawings, print_dpi
 from paper_theater.io.assign_out import ASSIGN_OUT_DIR, load_assign
+from paper_theater.io.photo import load_photo
 
 OUT_DIR = CFG.data_out_dir / "svg"
-
-
-def load_photo(image_id: str, shape: tuple[int, int]) -> np.ndarray:
-    """``data/raw/<id>`` 사진을 작업 해상도 RGB uint8 로. 라벨맵과 크기가 다르면 ValueError."""
-    from PIL import Image
-
-    from paper_theater.pixel.segment import resize_long_side
-
-    for ext in (".jpg", ".jpeg", ".png"):
-        path = CFG.data_raw_dir / f"{image_id}{ext}"
-        if path.is_file():
-            break
-    else:
-        raise FileNotFoundError(f"{CFG.data_raw_dir} 에 {image_id} 사진이 없다")
-    with Image.open(path) as im:
-        rgb = np.asarray(im.convert("RGB"))
-    img = resize_long_side(rgb)
-    if img.shape[:2] != tuple(shape):
-        raise ValueError(f"{image_id}: 사진 {img.shape[:2]} ≠ 라벨맵 {tuple(shape)}")
-    return img
 
 
 def run_image(image_id: str, args) -> dict:
