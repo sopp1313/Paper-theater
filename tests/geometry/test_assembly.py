@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -10,7 +11,9 @@ import pytest
 from paper_theater.config import CFG
 from paper_theater.geometry.assembly import (
     AssemblyParams,
+    base_plate,
     build_assembly,
+    check_assembly,
     needs_side_tabs,
     tab_centers,
 )
@@ -154,6 +157,115 @@ def test_side_tabs_follow_ratio():
         sx0, sy0, sx1, sy1 = s.bounds
         assert (sx0 + sx1) / 2 - p.front_mm == pytest.approx(zs(2)[k])
         assert (sy0 + sy1) / 2 == pytest.approx(H / 2)
+
+
+def test_side_wall_is_held_by_tabs_in_base_slots():
+    """옆벽은 하단 탭으로 바닥판에 끼운다. 바닥판에 왼쪽 · 오른쪽 옆벽 슬롯이 뚫린다."""
+    d = stripes(3)
+    a = build_assembly(d, zs(3), side_tab_ratio=1.0)
+    p, wall, base = a.params, a.side_wall, a.base
+    assert a.check.ok, a.check.problems
+    assert len(shapely.get_parts(wall.geometry)) == 1
+    assert wall.tabs and all(
+        t.bounds[1] == pytest.approx(d.height_mm) for t in wall.tabs
+    )
+    assert wall.geometry.bounds[3] == pytest.approx(d.height_mm + p.tab_height_mm)
+    # 바닥판 구멍 = 시트 슬롯 + 옆벽 슬롯 (양쪽)
+    n_holes = len(base.geometry.interiors)
+    assert n_holes == 3 * p.tab_count + 2 * len(wall.tabs)
+    assert a.check.n_slots == a.check.expected_slots == n_holes + 3
+    # 옆벽 슬롯: x = −탭 높이 / 2, W + 탭 높이 / 2 · Y 는 옆벽 탭 X 와 같다
+    xs = sorted({round((s.bounds[0] + s.bounds[2]) / 2, 9) for s in base.wall_slots})
+    assert xs == pytest.approx(
+        [
+            base.origin_mm - p.tab_height_mm / 2,
+            base.origin_mm + d.width_mm + p.tab_height_mm / 2,
+        ]
+    )
+    ys = sorted({round((s.bounds[1] + s.bounds[3]) / 2, 9) for s in base.wall_slots})
+    assert ys == pytest.approx(
+        sorted((t.bounds[0] + t.bounds[2]) / 2 for t in wall.tabs)
+    )
+    assert a.check.min_web_mm >= p.w_min_mm
+
+
+def test_short_wall_shrinks_tabs_to_fit():
+    """깊이가 탭 두 개보다 짧은 옆벽은 탭을 하나로 줄이고 폭도 판 안에 들어가게 한다."""
+    a = build_assembly(stripes(2), {0: 0.0, 1: 3.0}, side_tab_ratio=1.0)
+    assert a.check.ok, a.check.problems
+    (t,) = a.side_wall.tabs
+    assert 0 < t.bounds[0] and t.bounds[2] < a.side_wall.width_mm
+
+
+# ---- 정합 검사가 판 도형을 실제로 재는지: 도형을 일부러 망가뜨린다 -----------------
+
+
+def broken(a, geometry):
+    return check_assembly(
+        a.sheets, replace(a.base, geometry=geometry), a.z_mm, a.params, a.side_wall
+    )
+
+
+def test_check_catches_missing_difference():
+    """difference 를 빠뜨려 구멍이 없는 판. Plate.slots 는 그대로라도 걸려야 한다."""
+    a = build_assembly(stripes(3), zs(3))
+    c = broken(a, shapely.box(0, 0, a.base.width_mm, a.base.height_mm))
+    assert not c.ok
+    assert c.n_slots == 0 and c.expected_slots == 3 * a.params.tab_count
+    assert any("판에 없다" in m for m in c.problems)
+
+
+def test_check_catches_shifted_slot():
+    """한 시트의 슬롯 구멍을 z 로 0.5 mm 밀면 z 오차로 나온다."""
+    from shapely import affinity
+
+    a = build_assembly(stripes(3), zs(3))
+    shifted = [
+        affinity.translate(s, 0, 0.5) if k == 1 else s
+        for k, ss in a.base.slots.items()
+        for s in ss
+    ]
+    geom = shapely.box(0, 0, a.base.width_mm, a.base.height_mm).difference(
+        shapely.union_all(shifted)
+    )
+    c = broken(a, geom)
+    assert not c.ok
+    assert c.z_err_mm == pytest.approx(0.5)
+    assert any("z 오차" in m for m in c.problems)
+
+
+def test_check_catches_slot_outside_plate():
+    """맨 뒤 슬롯이 판 밖으로 나가면 구멍이 아니라 홈이 된다 — 슬롯이 모자란다."""
+    a = build_assembly(stripes(2), zs(2))
+    p = a.params
+    # 뒤 슬롯 가운데에서 판을 자른다
+    short = a.base.height_mm - p.margin_mm - p.slot_width_mm / 2
+    geom = shapely.box(0, 0, a.base.width_mm, short).difference(
+        shapely.union_all([s for ss in a.base.slots.values() for s in ss])
+    )
+    c = broken(a, geom)
+    assert not c.ok
+    assert c.n_slots == p.tab_count
+    assert any("바깥 윤곽" in m for m in c.problems)
+    assert any("시트 1" in m and "판에 없다" in m for m in c.problems)
+
+
+def test_check_catches_wrong_slot_width():
+    """두께를 다르게 잡고 뚫은 판은 슬롯 폭 오차로 나온다."""
+    a = build_assembly(stripes(2), zs(2))
+    thin = base_plate(
+        a.z_mm, a.sheets[0].base_geometry.bounds[2], replace(a.params, thickness_mm=0.1)
+    )
+    c = broken(a, thin.geometry)
+    assert not c.ok
+    assert any("슬롯 폭" in m for m in c.problems)
+
+
+def test_check_catches_merged_slots():
+    """시트 간격이 슬롯 폭보다 좁으면 구멍이 합쳐져 개수가 모자란다."""
+    a = build_assembly(stripes(2), {0: 0.0, 1: 0.5})
+    assert not a.check.ok
+    assert a.check.n_slots == a.params.tab_count < a.check.expected_slots
 
 
 def parse(svg: str):

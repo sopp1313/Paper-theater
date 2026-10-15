@@ -13,8 +13,9 @@
 산출: ``data/out/assembly/<id>/`` (커밋하지 않는다)
 
     sheet_00.svg …    탭을 단 시트 절단 SVG (0 이 맨 앞)
-    base.svg          바닥판 (x-z 평면도, 슬롯 · 시트 번호 표식)
-    side_wall.svg     옆벽 — 측면 지지 탭을 달 때만. 왼쪽 · 오른쪽에 한 장씩 쓴다
+    base.svg          바닥판 (x-z 평면도, 슬롯 · 시트 번호 표식. 옆벽이 있으면 옆벽 슬롯도)
+    side_wall.svg     옆벽 — 측면 지지 탭을 달 때만. 하단 탭으로 바닥판에 끼운다.
+                      왼쪽 · 오른쪽에 한 장씩 쓴다 (한 장은 뒤집는다)
     assembly.json     쓴 치수, 시트별 z, 정합 검사 결과
     labels.npy        SVG 를 그린 라벨맵 (매팅 후, int32). J5-3 (run_validity.py) 의 입력
 
@@ -41,6 +42,7 @@ from paper_theater.geometry.drawing import build_sheet_drawings
 from paper_theater.geometry.place import place
 from paper_theater.graph.acyclic import resolve_cycles
 from paper_theater.io.assign_out import ASSIGN_OUT_DIR, load_assign
+from paper_theater.io.photo import load_photo
 
 OUT_DIR = CFG.data_out_dir / "assembly"
 
