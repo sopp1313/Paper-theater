@@ -17,6 +17,7 @@
     side_wall.svg     옆벽 — 측면 지지 탭을 달 때만. 하단 탭으로 바닥판에 끼운다.
                       왼쪽 · 오른쪽에 한 장씩 쓴다 (한 장은 뒤집는다)
     assembly.json     쓴 치수, 시트별 z, 정합 검사 결과
+    labels.npy        SVG 를 그린 라벨맵 (매팅 후, int32). J5-3 (run_validity.py) 의 입력
 
 정합 검사 (``geometry.assembly.check_assembly``) 를 하나라도 못 넘으면 종료 코드 1.
 """
@@ -30,6 +31,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import numpy as np
+from run_vectorize import load_photo
 
 from paper_theater.config import CFG
 from paper_theater.geometry.assembly import build_assembly
@@ -73,6 +78,8 @@ def run_image(image_id: str, args) -> dict:
     _write(d / "base.svg", a.base_svg)
     if a.side_wall_svg is not None:
         _write(d / "side_wall.svg", a.side_wall_svg)
+    # SVG 를 그린 라벨맵 (매팅 후). J5-3 이 영역 귀속 · 마스크 단계 검사에 쓴다
+    np.save(d / "labels.npy", drawings.labels.astype(np.int32))
 
     p, c = a.params, a.check
     doc = {
