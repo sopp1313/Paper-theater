@@ -68,7 +68,7 @@ sys.path.insert(0, str(ROOT / "tools" / "annotate"))
 import numpy as np
 
 from paper_theater.config import CFG
-from paper_theater.io.sources import DIRECTION_EVAL_SAMPLE, JUDGED_SAMPLE
+from paper_theater.io.sources import DIRECTION_EVAL_SAMPLE, JUDGED_SAMPLE, TUNING_SAMPLE
 
 OUT_DIR = CFG.data_out_dir / "ablation"
 FIXTURE_FULL_DIR = ROOT / "tests" / "fixtures" / "full"
@@ -418,8 +418,9 @@ def preflight(cfg: dict, ids: tuple[str, ...]) -> dict[str, Inputs]:
     """돌리기 전에 입력을 모두 읽고, 중간에 멈출 일을 미리 잡는다.
 
     - 불확실도 보류를 쓰는 변형이 있으면 모든 사진에 ``uncertainty`` 가 있어야 한다
-    - ``direction`` 지표를 쓰면 모든 사진에 주석이 있고, 주석자 구성이 사진마다 같아야 한다
-      (``aggregate_direction`` 이 κ 를 한 표로 모으려면 같아야 한다)
+    - ``direction`` 지표를 쓰면 튜닝 사진 (``TUNING_SAMPLE``) 이 없어야 하고, 모든 사진에 주석이
+      있고, 주석자 구성이 사진마다 같아야 한다 (``direction_accuracy`` 가 튜닝 사진을 거부하고,
+      ``aggregate_direction`` 이 κ 를 한 표로 모으려면 주석자가 같아야 한다)
     """
     inputs = {image_id: load_inputs(image_id) for image_id in ids}
     settings = [settings_of(cfg.get("base", {}), v.get("set", {})) for v in cfg["variants"]]
@@ -428,6 +429,13 @@ def preflight(cfg: dict, ids: tuple[str, ...]) -> dict[str, Inputs]:
         if lacking:
             raise SystemExit(f"불확실도 보류 변형이 있는데 불확실도가 없는 사진: {lacking}")
     if "direction" in cfg.get("metrics", ["direction"]):
+        tuning = [i for i in ids if i in TUNING_SAMPLE]
+        if tuning:
+            raise SystemExit(
+                f"튜닝 사진이 섞여 있다: {tuning}. 방향 정확도는 튜닝 사진을 재지 않는다 "
+                "(io/sources.py TUNING_SAMPLE) — --images 로 튜닝 사진을 뺀 목록을 고르거나 "
+                "metrics 에서 direction 을 뺀다"
+            )
         lacking = [i for i, x in inputs.items() if not x.annotations]
         if lacking:
             raise SystemExit(
@@ -448,12 +456,15 @@ def preflight(cfg: dict, ids: tuple[str, ...]) -> dict[str, Inputs]:
 
 
 def run(
-    cfg: dict, ids: tuple[str, ...], log=print, on_variant=None
+    cfg: dict, ids: tuple[str, ...], log=print, on_variant=None, on_ready=None
 ) -> tuple[list[dict], list[dict]]:
     """(per_image 줄, summary 줄). ``on_variant(per_image, summary)`` 는 변형 하나가 끝날 때마다
-    부른다 — 뒤 변형에서 멈춰도 앞 변형의 결과가 남게 바로 저장하는 데 쓴다."""
+    부른다 — 뒤 변형에서 멈춰도 앞 변형의 결과가 남게 바로 저장하는 데 쓴다. ``on_ready()`` 는
+    사전 검사를 통과한 직후에 부른다 — 검사에서 멈추면 산출 폴더에 아무것도 남기지 않으려는 것."""
     metrics = cfg.get("metrics", ["direction"])
     inputs = preflight(cfg, ids)
+    if on_ready is not None:
+        on_ready()
     per_image, summary = [], []
     for variant in cfg["variants"]:
         settings = settings_of(cfg.get("base", {}), variant.get("set", {}))
@@ -529,7 +540,6 @@ def main(argv=None) -> int:
     cfg = load_config(args.config)
     ids = image_ids(cfg, args.images)
     out = args.out / cfg["name"]
-    out.mkdir(parents=True, exist_ok=True)
 
     def save(per_image: list[dict], summary: list[dict]) -> None:
         write_csv(out / "per_image.csv", per_image)
@@ -554,10 +564,17 @@ def main(argv=None) -> int:
         },
         "python": platform.python_version(),
     }
-    (out / "manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
-    )
-    run(cfg, ids, on_variant=save)  # 변형마다 표를 바로 저장한다
+
+    def start() -> None:
+        # 사전 검사를 통과한 뒤에야 폴더와 manifest 를 만든다 — 검사에서 멈추면 아무것도 남지 않는다
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+    run(cfg, ids, on_variant=save, on_ready=start)  # 변형마다 표를 바로 저장한다
     print(f"→ {out}")
     return 0
 

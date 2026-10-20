@@ -152,7 +152,28 @@ def test_results_are_saved_after_each_variant(tmp_path, monkeypatch):
     out = tmp_path / "out" / "t"
     rows = (out / "summary.csv").read_text(encoding="utf-8").splitlines()
     assert len(rows) == 2 and rows[1].startswith("기준,1,2,1")
-    assert (out / "manifest.json").exists(), "manifest 는 돌리기 전에 쓴다"
+    assert (out / "manifest.json").exists(), "manifest 는 사전 검사를 통과하면 바로 쓴다"
+
+
+def test_preflight_rejects_tuning_images_for_direction(monkeypatch):
+    """튜닝 사진이 섞이면 첫 변형 도중이 아니라 돌리기 전에 멈춘다 (PR #135 리뷰)."""
+    monkeypatch.setattr(MOD, "load_inputs", lambda image_id: fake_inputs(["yungyo"]))
+    cfg = {"name": "t", "variants": [{"name": "기준", "set": {}}]}
+    tuning = MOD.TUNING_SAMPLE[0]
+    with pytest.raises(SystemExit, match="튜닝 사진"):
+        MOD.preflight(cfg, ("a", tuning))
+    assert MOD.preflight(cfg | {"metrics": ["edges"]}, ("a", tuning)), "direction 이 없으면 괜찮다"
+
+
+def test_nothing_is_written_when_preflight_stops(tmp_path, monkeypatch):
+    """사전 검사에서 멈추면 산출 폴더에 manifest 도 남지 않는다."""
+    fakes = {"a": fake_inputs(["yungyo"]), "b": fake_inputs(["yeeun"])}
+    monkeypatch.setattr(MOD, "load_inputs", lambda image_id: fakes[image_id])
+    doc = {"name": "t", "images": ["a", "b"], "variants": [{"name": "기준", "set": {}}]}
+    cfg = write_config(tmp_path, doc)
+    with pytest.raises(SystemExit, match="주석자가 다르다"):
+        MOD.main([str(cfg), "--out", str(tmp_path / "out")])
+    assert not (tmp_path / "out").exists()
 
 
 def test_image_sets():
