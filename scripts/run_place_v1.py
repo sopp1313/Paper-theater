@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 """fixtures/v1 레벨링 배정으로 z 배치 (J4-2) + 최악 노출 결함 면적 (J4-4).
 
-    python scripts/run_place_v1.py
+    python scripts/run_place_v1.py                # v1 (J4-2)
+    python scripts/run_place_v1.py --fixture v3   # 최종 배정 (J6-3, data/out/place_v3/)
 
 정수계획 배정(예은)을 기다리지 않고 ``tests/fixtures/v1`` 의 최장 경로 레벨링 배정을
 ``place`` 에 넣는다. 판정 표본 10장 × scope (adj, all).
@@ -18,6 +19,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -29,12 +31,12 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from paper_theater.config import CFG
 from paper_theater.geometry.place import PlacementInfeasible, place
-from paper_theater.io.fixtures import load_fixture_v1
+from paper_theater.io.fixtures import load_fixture_v1, load_fixture_v3
 from paper_theater.io.sources import JUDGED_SAMPLE
 from paper_theater.metrics.worst_exposure import worst_exposure
 
-SCOPES = ("adj", "all")
-OUT_DIR = CFG.data_out_dir / "place_v1"
+SCOPES = {"v1": ("adj", "all"), "v3": ("all",)}
+OUT_DIRS = {"v1": CFG.data_out_dir / "place_v1", "v3": CFG.data_out_dir / "place_v3"}
 C_MAP_DIR = CFG.data_out_dir / "c_map"
 
 
@@ -57,8 +59,14 @@ def load_c_map(
     return np.load(c_path)
 
 
-def run_one(image_id: str, scope: str) -> dict:
-    fx = load_fixture_v1(image_id, scope)
+def run_one(image_id: str, scope: str, fixture: str = "v1") -> dict:
+    if fixture == "v3":
+        # 순환 처리를 마친 그래프 (지운 간선은 deleted) 와 최종 배정 (J6-3)
+        fx = load_fixture_v3(image_id)
+        graph = fx.resolved
+    else:
+        fx = load_fixture_v1(image_id, scope)
+        graph = fx.graph
     rec = {
         "imageId": image_id,
         "scope": scope,
@@ -66,11 +74,11 @@ def run_one(image_id: str, scope: str) -> dict:
         "nSheets": fx.n_sheets,
     }
     try:
-        z = place(fx.sheet, fx.graph, scope=scope)
+        z = place(fx.sheet, graph, scope=scope)
     except PlacementInfeasible as e:
         return rec | {"feasible": False, "reason": e.reason}
     c_map = load_c_map(image_id, fx.labels)
-    ex = worst_exposure(fx.labels, fx.graph, fx.sheet, z, c_map=c_map)
+    ex = worst_exposure(fx.labels, graph, fx.sheet, z, c_map=c_map)
     worst = ex.worst_pair
     return rec | {
         "feasible": True,
@@ -88,12 +96,20 @@ def run_one(image_id: str, scope: str) -> dict:
 def main() -> int:
     # Windows 콘솔 기본(cp949)은 "—" · "²" 같은 글자를 못 찍는다
     sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    ap.add_argument(
+        "--fixture",
+        choices=("v1", "v3"),
+        default="v1",
+        help="v1 = 최장 경로 레벨링 배정, v3 = 순환 처리를 거친 최종 배정 (build_fixtures_v3.py)",
+    )
+    fixture = ap.parse_args().fixture
     o, p = CFG.output, CFG.placement
     print(f"g* = {p.gstar_mm:g} mm · g_min = {o.g_min_mm:g} mm · T = {o.T_mm:g} mm")
     results = []
     for image_id in JUDGED_SAMPLE:
-        for scope in SCOPES:
-            r = run_one(image_id, scope)
+        for scope in SCOPES[fixture]:
+            r = run_one(image_id, scope, fixture)
             results.append(r)
             tail = (
                 f"z_max {max(map(float, r['sheetZ'].values())):.2f} mm · "
@@ -108,14 +124,15 @@ def main() -> int:
     n_inf = sum(not r["feasible"] for r in results)
     print(f"불가능 {n_inf} / {len(results)}")
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir = OUT_DIRS[fixture]
+    out_dir.mkdir(parents=True, exist_ok=True)
     doc = {
-        "workItem": "J4-2",
-        "fixture": "v1",
+        "workItem": "J4-2" if fixture == "v1" else "J6-3",
+        "fixture": fixture,
         "config": {"gstar_mm": p.gstar_mm, "g_min_mm": o.g_min_mm, "T_mm": o.T_mm},
         "results": results,
     }
-    path = OUT_DIR / "results.json"
+    path = out_dir / "results.json"
     path.write_text(
         json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
