@@ -1,4 +1,5 @@
 import { ControlPanel } from './views/ControlPanel'
+import { DrawingView } from './views/DrawingView'
 import { GraphView } from './views/GraphView'
 import { SceneView } from './views/SceneView'
 import { useAppStore } from './store/useAppStore'
@@ -11,9 +12,9 @@ function App() {
       <ControlPanel />
       {viewMode === 'graph' && <GraphView />}
       {viewMode === 'scene' && <SceneView />}
+      {viewMode === 'plan' && <DrawingView />}
     </main>
   )
 }
 
 export default App
-
