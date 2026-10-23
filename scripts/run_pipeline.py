@@ -1,0 +1,358 @@
+#!/usr/bin/env python
+"""사진 1장 → 깊이 → 그래프 → 순환 처리 → 배정 → 배치 → SVG 까지 한 번에 관통한다 (J6-1).
+
+    python scripts/run_pipeline.py data/raw/p054_portrait_cc0.jpg
+    python scripts/run_pipeline.py p054_portrait_cc0              # data/raw 에서 찾는다
+    python scripts/run_pipeline.py p054_portrait_cc0 --reuse      # 분할 · 깊이는 있으면 다시 쓴다
+    python scripts/run_pipeline.py p054_portrait_cc0 --tau 0.1 --no-matte
+
+**목적은 결과가 아니라 인터페이스 오류를 찾는 것이다.** 단계마다 시간과 성공 여부, 단계 사이
+계약 검사 (크기 · id 집합 · 시트 번호) 를 ``pipeline_report.json`` 에 적는다. 단계가 실패하면
+그 뒤는 ``skipped`` 로 남기고 끝낸다. 단, 배치 (``place``) 가 안 되면 시트 간격을 ``g_min`` 으로
+고르게 둔 **스텁 z** 로 이어 간다 (``stub: true``) — SVG 단계까지 계약을 확인하려는 것이다.
+
+단계
+    segment   SAM 분할                  pixel.segment.segment_image
+    depth     깊이 추정                 pixel.depth.estimate_depth
+    merge     깊이 범위 병합 (τ)        pixel.merge.merge_regions
+    graph     가림 관계 → RegionGraph   graph.from_relation.graph_from_labels
+    cycles    순환 처리 (그리디)        graph.acyclic.resolve_cycles → contract_merge_groups
+    assign    시트 배정                 assign_cost → Ishikawa → 국소 탐색 (run_assign 과 같다)
+    place     시트별 z                  geometry.place.place   (실패하면 스텁 z)
+    drawings  시트별 절단 SVG           geometry.drawing.build_sheet_drawings
+    assembly  탭 · 바닥판 · 정합 검사   geometry.assembly.build_assembly
+
+산출: ``data/out/pipeline/<id>/`` (커밋하지 않는다)
+    pipeline_report.json   단계별 기록 + 계약 검사 + 불일치 목록 (``mismatches``)
+    labels.npy · depth.npz · assignment.json · z.json
+    sheet_NN.svg · base.svg · side_wall.svg
+종료 코드: 모든 단계와 계약 검사를 통과하면 0, 아니면 1.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import traceback
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+import numpy as np
+
+from paper_theater.config import CFG
+
+OUT_DIR = CFG.data_out_dir / "pipeline"
+SCOPE = "all"
+STAGES = (
+    "segment",
+    "depth",
+    "merge",
+    "graph",
+    "cycles",
+    "assign",
+    "place",
+    "drawings",
+    "assembly",
+)
+
+
+class Report:
+    """단계 기록과 계약 불일치를 모은다."""
+
+    def __init__(self, image_id: str):
+        self.doc = {
+            "imageId": image_id,
+            "stages": {s: {"status": "skipped"} for s in STAGES},
+            "mismatches": [],
+        }
+
+    def mismatch(self, stage: str, msg: str) -> None:
+        print(f"  ! [{stage}] {msg}", flush=True)
+        self.doc["mismatches"].append({"stage": stage, "message": msg})
+
+    def run(self, stage: str, fn):
+        """단계 하나를 돌린다. 예외는 기록하고 None 을 돌려준다."""
+        print(f"[{stage}]", flush=True)
+        t0 = time.perf_counter()
+        rec = self.doc["stages"][stage]
+        try:
+            out = fn(rec)
+        except Exception as e:  # noqa: BLE001 - 어떤 계약이 깨졌는지 적는 게 목적
+            rec.update(
+                status="failed",
+                error=f"{type(e).__name__}: {e}",
+                traceback=traceback.format_exc(limit=6),
+            )
+            print(f"  x {rec['error']}", flush=True)
+            out = None
+        else:
+            rec["status"] = "ok"
+        rec["seconds"] = round(time.perf_counter() - t0, 2)
+        return out
+
+    @property
+    def ok(self) -> bool:
+        return not self.doc["mismatches"] and all(
+            s["status"] == "ok" for s in self.doc["stages"].values()
+        )
+
+
+def resolve_photo(arg: str) -> Path:
+    p = Path(arg)
+    if p.is_file():
+        return p
+    for ext in (".jpg", ".jpeg", ".png"):
+        q = CFG.data_raw_dir / f"{arg}{ext}"
+        if q.is_file():
+            return q
+    raise SystemExit(f"사진을 찾을 수 없다: {arg}")
+
+
+def _write(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def run(photo: Path, args) -> Report:
+    from paper_theater.geometry.assembly import build_assembly
+    from paper_theater.geometry.drawing import build_sheet_drawings
+    from paper_theater.geometry.place import place
+    from paper_theater.graph.acyclic import contract_merge_groups, resolve_cycles
+    from paper_theater.graph.assign_cost import assign_cost, compact_sheets
+    from paper_theater.graph.assign_ilp import expand_sheet
+    from paper_theater.graph.assign_local import SupportLength, local_search
+    from paper_theater.graph.assign_penalty import WidthPenalty
+    from paper_theater.graph.connectivity import (
+        contract_connectivity,
+        frame_connectivity,
+    )
+    from paper_theater.graph.from_relation import graph_from_labels
+    from paper_theater.graph.ishikawa import solve_ishikawa
+    from paper_theater.pixel.depth import estimate_depth
+    from paper_theater.pixel.merge import merge_regions
+    from paper_theater.pixel.segment import check_contract, segment_image
+
+    image_id = photo.stem
+    out = OUT_DIR / image_id
+    out.mkdir(parents=True, exist_ok=True)
+    rep = Report(image_id)
+    S: dict = {}  # 단계 사이로 넘기는 값
+
+    # -- segment -----------------------------------------------------------
+    def segment(rec):
+        cached = out / "labels_raw.npy"
+        if args.reuse and cached.is_file():
+            labels = np.load(cached)
+            rec["reused"] = True
+        else:
+            res = segment_image(photo)
+            labels = res.labels
+            np.save(cached, labels.astype(np.int32))
+            rec["n_sam_masks"] = res.stats.n_masks
+        check_contract(labels)
+        rec.update(shape=list(labels.shape), n_regions=int(labels.max()) + 1)
+        S["labels0"] = labels
+
+    rep.run("segment", segment)
+
+    # -- depth -------------------------------------------------------------
+    def depth(rec):
+        cached = out / "depth.npz"
+        if args.reuse and cached.is_file():
+            d = np.load(cached)["depth"]
+            rec["reused"] = True
+        else:
+            res = estimate_depth(photo)
+            d = res.depth
+            np.savez_compressed(cached, depth=d.astype(np.float32))
+            rec["direction_probe"] = res.meta["direction_probe"]
+        if "labels0" in S and d.shape != S["labels0"].shape:
+            rep.mismatch(
+                "depth", f"깊이 {d.shape} ≠ 라벨맵 {S['labels0'].shape} (같은 작업 해상도여야 한다)"
+            )
+        if d.dtype != np.float32 or not (0.0 <= float(d.min()) and float(d.max()) <= 1.0):
+            rep.mismatch("depth", f"깊이 계약 위반: {d.dtype}, 범위 [{d.min()}, {d.max()}]")
+        rec.update(shape=list(d.shape), range=[float(d.min()), float(d.max())])
+        S["depth"] = d
+
+    if "labels0" in S:
+        rep.run("depth", depth)
+
+    # -- merge -------------------------------------------------------------
+    def merge(rec):
+        m = merge_regions(S["labels0"], S["depth"], args.tau)
+        check_contract(m.labels)
+        rec.update(tau=args.tau, n_before=m.n_before, n_after=m.n_after, n_merges=m.n_merges)
+        np.save(out / "labels.npy", m.labels.astype(np.int32))
+        S["labels"] = m.labels
+
+    if "depth" in S:
+        rep.run("merge", merge)
+
+    # -- graph -------------------------------------------------------------
+    def graph(rec):
+        g = graph_from_labels(S["labels"], S["depth"], image_id=image_id)
+        ids = set(range(int(S["labels"].max()) + 1))
+        gids = {v.region_id for v in g.vertices}
+        if gids != ids:
+            rep.mismatch("graph", f"정점 id ≠ 라벨 id (차이 {sorted(gids ^ ids)[:10]})")
+        rec.update(
+            n_vertices=len(g.vertices),
+            n_edges=len(g.edges),
+            n_undecided=len(g.undecided),
+        )
+        S["graph"] = g
+
+    if "labels" in S:
+        rep.run("graph", graph)
+
+    # -- cycles ------------------------------------------------------------
+    def cycles(rec):
+        resolved, res = resolve_cycles(S["graph"], SCOPE)
+        if res.has_unresolved:
+            raise RuntimeError(f"해소되지 않은 순환 {res.unresolved}")
+        g = contract_merge_groups(resolved, res.merge_groups)
+        rec.update(
+            n_components=len(res.components),
+            n_deleted=len(res.deleted),
+            n_merge_groups=len(res.merge_groups),
+            n_vertices_after=len(g),
+        )
+        S.update(resolved=resolved, groups=res.merge_groups, contracted=g)
+
+    if "graph" in S:
+        rep.run("cycles", cycles)
+
+    # -- assign ------------------------------------------------------------
+    def assign(rec):
+        g, groups, labels = S["contracted"], S["groups"], S["labels"]
+        conn = contract_connectivity(frame_connectivity(S["graph"], labels), groups)
+        support = SupportLength(labels, conn, groups)
+        width = WidthPenalty(labels, groups)
+        best = None
+        for K in range(1, CFG.max_sheets_by_thickness + 1):
+            cost = assign_cost(g, K, SCOPE)
+            start = solve_ishikawa(
+                cost.unary,
+                cost.order,
+                same_sheet_penalty=cost.same_sheet_penalty,
+                max_gap=cost.max_gap,
+            )
+            found = local_search(cost, start.sheet, mode="full", support=support, width=width)
+            if best is None or found.total < best[1].total:
+                best = (cost, found)
+        cost, found = best
+        full = expand_sheet(S["resolved"], groups, compact_sheets(found.sheet))
+        ids = {v.region_id for v in S["graph"].vertices}
+        if set(full) != ids:
+            rep.mismatch(
+                "assign",
+                f"배정 id ≠ 라벨 id (배정에만 {sorted(set(full) - ids)[:10]}, "
+                f"라벨에만 {sorted(ids - set(full))[:10]}) — 축약 전/후 id 확인",
+            )
+        nums = sorted(set(full.values()))
+        if nums != list(range(len(nums))):
+            rep.mismatch("assign", f"시트 번호가 0..n-1 연속이 아니다: {nums}")
+        rec.update(K=cost.K, n_sheets=len(nums), total_cost=found.total)
+        _write(
+            out / "assignment.json",
+            json.dumps({str(k): int(v) for k, v in sorted(full.items())}, indent=2) + "\n",
+        )
+        S["sheet"] = full
+
+    if "contracted" in S:
+        rep.run("assign", assign)
+
+    # -- place -------------------------------------------------------------
+    def place_stage(rec):
+        from paper_theater.geometry.place import PlacementInfeasible
+
+        try:
+            z = place(S["sheet"], S["resolved"], scope=SCOPE)
+            rec["stub"] = False
+        except PlacementInfeasible as e:
+            # 배치가 안 돼도 SVG 단계 계약은 봐야 한다 — 고른 간격 스텁 z 로 이어 간다
+            K = max(S["sheet"].values()) + 1
+            z = {k: k * float(CFG.output.g_min_mm) for k in range(K)}
+            rec.update(stub=True, infeasible=str(e))
+            rep.mismatch("place", f"배치 불가 → 스텁 z 로 이어 감: {e}")
+        nums = set(S["sheet"].values())
+        if set(z) != set(range(max(nums) + 1)):
+            rep.mismatch("place", f"z 키 {sorted(z)} ≠ 시트 0..{max(nums)}")
+        rec["z_mm"] = {str(k): round(v, 4) for k, v in z.items()}
+        _write(out / "z.json", json.dumps(rec["z_mm"], indent=2) + "\n")
+        S["z"] = z
+
+    if "sheet" in S:
+        rep.run("place", place_stage)
+
+    # -- drawings ----------------------------------------------------------
+    def drawings(rec):
+        from paper_theater.io.photo import load_photo
+
+        image = None if args.no_matte else load_photo(photo.stem, S["labels"].shape, photo.parent)
+        d = build_sheet_drawings(
+            image, S["labels"], S["sheet"], matte=not args.no_matte, title=image_id
+        )
+        got = {s.sheet for s in d.sheets}
+        if got != set(S["z"]):
+            rep.mismatch("drawings", f"도면 시트 {sorted(got)} ≠ z 시트 {sorted(S['z'])}")
+        rec.update(
+            n_sheets=len(d.sheets),
+            min_iou=round(min(s.iou for s in d.sheets), 5),
+            n_floating=sum(len(s.floating) for s in d.sheets),
+        )
+        S["drawings"] = d
+
+    if "z" in S:
+        rep.run("drawings", drawings)
+
+    # -- assembly ----------------------------------------------------------
+    def assembly(rec):
+        a = build_assembly(S["drawings"], S["z"], title=image_id)
+        for old in (*out.glob("sheet_*.svg"), out / "base.svg", out / "side_wall.svg"):
+            old.unlink(missing_ok=True)
+        for s in a.sheets:
+            _write(out / f"sheet_{s.sheet:02d}.svg", s.svg)
+        _write(out / "base.svg", a.base_svg)
+        if a.side_wall_svg is not None:
+            _write(out / "side_wall.svg", a.side_wall_svg)
+        c = a.check
+        rec.update(check_ok=c.ok, problems=list(c.problems), n_slots=c.n_slots)
+        if not c.ok:
+            rep.mismatch("assembly", "정합 검사 실패: " + "; ".join(c.problems))
+
+    if "drawings" in S:
+        rep.run("assembly", assembly)
+
+    return rep
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("photo", help="사진 경로 또는 data/raw 의 id")
+    p.add_argument("--tau", type=float, default=0.05, help="깊이 범위 병합 τ (기본 0.05)")
+    p.add_argument("--reuse", action="store_true", help="분할 · 깊이 결과가 있으면 다시 쓴다")
+    p.add_argument("--no-matte", action="store_true", help="매팅하지 않는다")
+    args = p.parse_args()
+
+    photo = resolve_photo(args.photo)
+    rep = run(photo, args)
+    out = OUT_DIR / photo.stem
+    _write(
+        out / "pipeline_report.json",
+        json.dumps(rep.doc, ensure_ascii=False, indent=2) + "\n",
+    )
+    print("\n단계 요약")
+    for s, r in rep.doc["stages"].items():
+        extra = f" — {r['error']}" if r["status"] == "failed" else ""
+        print(f"  {s:9s} {r['status']:8s} {r.get('seconds', '')}{extra}")
+    print(f"계약 불일치 {len(rep.doc['mismatches'])}건 → {out.relative_to(ROOT).as_posix()}")
+    return 0 if rep.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
