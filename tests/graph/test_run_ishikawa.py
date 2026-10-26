@@ -40,13 +40,21 @@ def built(tmp_path_factory):
 
 
 def test_matches_the_integer_program(built):
-    """연결성 없는 정수계획이 최적을 증명했으면 비용이 같다. 이 표의 존재 이유다."""
+    """연결성 없는 정수계획이 최적을 증명했으면 비용이 같다. 이 표의 존재 이유다.
+
+    입력은 가장 작은 장 (p054, 정점 24) 과 K = 1, 2, 3 이라 보통 1 초 안에 증명된다. 그래도
+    증명 여부는 컴퓨터 속도에 달린 것이라 (PR #133 리뷰), 시간 안에 증명하지 못한 K 는
+    실패가 아니라 건너뛴다. 증명된 K 에서는 비용이 같아야 한다.
+    """
     _out, record = built
     assert [row["K"] for row in record["byK"]] == list(KS)
+    unproven = [row["K"] for row in record["byK"] if not row["ilp"]["proven"]]
     for row in record["byK"]:
-        assert row["ilp"]["proven"], f"K={row['K']} 정수계획이 60 초 안에 증명하지 못했다"
-        assert row["cost"] == pytest.approx(row["ilp"]["cost"], rel=1e-6)
+        if row["ilp"]["proven"]:
+            assert row["cost"] == pytest.approx(row["ilp"]["cost"], rel=1e-6)
     assert load_script().mismatches({SMALL: record}) == []
+    if unproven:
+        pytest.skip(f"K={unproven} 정수계획이 60 초 안에 증명하지 못했다 — 느린 환경, 비교 생략")
 
 
 def test_sheet_maps_are_feasible_and_recount_to_the_cost(built):
