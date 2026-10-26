@@ -29,7 +29,10 @@ manifest 의 sha256 으로 확인한다.
 다시 만들기
     만든 장은 입력(깊이 · 라벨맵) 해시와 출력 해시가 manifest 와 그대로면 건너뛴다. 입력이
     바뀌었거나 출력이 지워졌으면 다시 만든다. 입력이 없거나 검사에 걸린 장은 ``failed`` 에
-    이유와 함께 남기고 나머지를 계속 만든 뒤, 끝에서 실패(1)로 끝난다.
+    이유와 함께 남기고 나머지를 계속 만든 뒤, 끝에서 실패(1)로 끝난다. 다시 만들기 시작한 장은
+    옛 기록을 먼저 지우므로, 도중에 실패하거나 (어떤 예외든 · Ctrl-C 든) 끊기면 그 장은
+    ``missing`` 으로 남고 manifest 가 옛 해시를 보증하는 일은 없다. manifest 는 임시 파일에
+    쓴 뒤 바꿔 넣어 잘린 채 남지 않는다.
 
 환경 기록
     장마다 만든 환경(python · numpy · scipy)을 ``built_with`` 에 남긴다. 같은 입력이어도
@@ -293,8 +296,15 @@ def write_manifest(
         "summary": summary(images),
         "images": images,
     }
-    V1.write_json(manifest_path, manifest)
+    write_json_atomic(manifest_path, manifest)
     return missing
+
+
+def write_json_atomic(path: Path, doc: dict) -> None:
+    """임시 파일에 다 쓴 뒤 이름을 바꾼다 — 쓰는 도중 끊겨도 잘린 manifest 가 남지 않는다."""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    V1.write_json(tmp, doc)
+    tmp.replace(path)
 
 
 def main(argv=None) -> int:
@@ -320,25 +330,34 @@ def main(argv=None) -> int:
     failed: dict[str, str] = {}
 
     if not args.manifest_only:
-        for image_id in all_ids:
-            if args.ids and image_id not in args.ids:
-                continue
-            if not args.ids and is_built(image_id, images.get(image_id), fixture_dir):
-                continue
-            t = time.perf_counter()
-            try:
-                r = build_image(image_id, fixture_dir)
-            except ImageError as err:  # 이 장만 건너뛰고 나머지는 계속 만든다
-                failed[image_id] = str(err)
-                print(f"{image_id}: 실패 — {err}", flush=True)
-                continue
-            images[image_id] = r
-            env = environment()
-            print(
-                f"{image_id}: 영역 {r['n_regions']} · 간선 {r['n_edges']} · "
-                f"순환 {r['n_cyclic_components']} · {time.perf_counter() - t:.1f}s",
-                flush=True,
-            )
+        try:
+            for image_id in all_ids:
+                if args.ids and image_id not in args.ids:
+                    continue
+                if not args.ids and is_built(image_id, images.get(image_id), fixture_dir):
+                    continue
+                t = time.perf_counter()
+                # 다시 만들기 시작하면 옛 기록부터 지운다. build_image 는 검사를 통과한 뒤
+                # 파일을 쓰기 시작하므로, 도중에 실패하면 디스크는 새 파일 일부인데 manifest 가
+                # 옛 해시를 보증하는 상태가 된다. 지워 두면 그 장은 missing 으로 잡힌다
+                images.pop(image_id, None)
+                try:
+                    r = build_image(image_id, fixture_dir)
+                except ImageError as err:  # 이 장만 건너뛰고 나머지는 계속 만든다
+                    failed[image_id] = str(err)
+                    print(f"{image_id}: 실패 — {err}", flush=True)
+                    continue
+                images[image_id] = r
+                env = environment()
+                print(
+                    f"{image_id}: 영역 {r['n_regions']} · 간선 {r['n_edges']} · "
+                    f"순환 {r['n_cyclic_components']} · {time.perf_counter() - t:.1f}s",
+                    flush=True,
+                )
+                write_manifest(manifest_path, old, images, all_ids, failed, env)
+        finally:
+            # ImageError 가 아닌 예외나 중단 (Ctrl-C) 으로 빠져나가도 manifest 는 지금 상태로
+            # 남긴다 — 만들다 만 장은 images 에서 이미 빠져 있어 missing 으로 기록된다
             write_manifest(manifest_path, old, images, all_ids, failed, env)
 
     missing = write_manifest(manifest_path, old, images, all_ids, failed, env)

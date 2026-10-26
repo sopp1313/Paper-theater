@@ -170,3 +170,52 @@ def test_missing_input_is_recorded_and_the_rest_continue(tmp_path, monkeypatch):
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     assert list(manifest["failed"]) == [ids[0]] and "입력이 없다" in manifest["failed"][ids[0]]
     assert ids[1] in manifest["images"], "실패한 장 뒤의 장도 만들어진다"
+
+
+def test_failed_rebuild_drops_the_old_record(tmp_path, monkeypatch):
+    """다시 만들다 실패한 장은 옛 기록이 남지 않고 missing 으로 잡힌다 (PR #134 리뷰).
+
+    옛 기록이 남으면 디스크는 새 파일 일부인데 manifest 가 옛 해시를 보증하게 된다.
+    """
+    mod = load_builder()
+    image_id = "p054_portrait_cc0"
+    if not all(p.exists() for p in mod.sources(image_id)[:2]):
+        pytest.skip("data/out 배치 산출물이 없는 컴퓨터")
+    out = tmp_path / "full"
+    mod.main([image_id, "--out", str(out)])  # 나머지 79 장이 빠져 있어 종료 코드는 1 이다
+    first = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert image_id in first["images"] and image_id not in first["missing"]
+
+    def broken(*_a, **_k):
+        raise mod.ImageError("일부러 실패")
+
+    monkeypatch.setattr(mod, "build_image", broken)
+    assert mod.main([image_id, "--out", str(out)]) == 1
+    second = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert image_id not in second["images"], "옛 기록을 보증하지 않는다"
+    assert image_id in second["missing"] and image_id in second["failed"]
+    assert not (out / "manifest.json.tmp").exists()
+
+
+def test_unexpected_exception_still_writes_the_manifest(tmp_path, monkeypatch):
+    """ImageError 가 아닌 예외로 끊겨도 그때까지의 manifest 가 남고, 만들다 만 장은 빠진다."""
+    mod = load_builder()
+    ids = sorted(MANIFEST["images"])[:2]
+    if not all(p.exists() for p in mod.sources(ids[0])[:2]):
+        pytest.skip("data/out 배치 산출물이 없는 컴퓨터")
+    real = mod.build_image
+    calls = []
+
+    def build_image(image_id, fixture_dir):
+        calls.append(image_id)
+        if len(calls) == 2:
+            raise RuntimeError("두 번째 장에서 끊김")
+        return real(image_id, fixture_dir)
+
+    monkeypatch.setattr(mod, "build_image", build_image)
+    out = tmp_path / "full"
+    with pytest.raises(RuntimeError):
+        mod.main([*ids, "--out", str(out)])
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert ids[0] in manifest["images"] and ids[1] not in manifest["images"]
+    assert ids[1] in manifest["missing"]
