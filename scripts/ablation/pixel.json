@@ -1,0 +1,37 @@
+{
+  "name": "pixel",
+  "description": "L6-2 윤교 몫 — 깊이 업샘플 방식, 불확실도로 방향 보류. 방향 정확도 9 장 (p041 은 튜닝 표본이라 뺀다)",
+  "images": "direction_eval",
+  "metrics": [
+    "direction",
+    "edges",
+    "cycles"
+  ],
+  "base": {
+    "depth.upsample": "guided_filter"
+  },
+  "variants": [
+    {
+      "name": "기준 (guided filter)",
+      "set": {}
+    },
+    {
+      "name": "joint bilateral",
+      "set": {
+        "depth.upsample": "joint_bilateral"
+      }
+    },
+    {
+      "name": "1/4 블러",
+      "set": {
+        "depth.upsample": "naive_blur"
+      }
+    },
+    {
+      "name": "불확실도 > 0.025 보류",
+      "set": {
+        "relation.uncertainty_abstain": 0.025
+      }
+    }
+  ]
+}
