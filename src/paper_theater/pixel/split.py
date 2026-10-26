@@ -29,7 +29,8 @@ L2-6(SLIC 세분)과 다르다. 저쪽은 정점 수가 모자랄 때 **아무 �
   그 폭의 화소는 양쪽 비용을 같게(0.5) 두고, 대표값도 안쪽 화소로만 잡는다 — 아래
   「가장자리 번짐」을 보라
 - **평활항** — 4-이웃 사이 용량을 ``exp(-(Δdepth)² / 2σ²)`` 로 준다. 깊이가 급히
-  바뀌는 자리는 용량이 작아 **거기서 잘린다**. σ 는 이웃 깊이 차의 표준편차다
+  바뀌는 자리는 용량이 작아 **거기서 잘린다**. σ 는 이웃 깊이 차의 표준편차다.
+  가장자리 화소가 낀 쌍은 깊이 차를 보지 않고 용량을 최대로 둔다 (아래 「가장자리 번짐」)
 - ``smooth_weight`` 로 두 항의 균형을 잡는다. 크면 절단선이 짧고 매끈해진다.
   ``split_mask`` · ``split_labels`` 에는 **기본값이 없다** — 부르는 쪽이 정해서 넘긴다.
   인터페이스 ``split_region`` 만 ``CFG.pixel.split_smooth_weight`` (3.0) 를 기본으로 쓴다.
@@ -53,7 +54,15 @@ L2-6(SLIC 세분)과 다르다. 저쪽은 정점 수가 모자랄 때 **아무 �
 자료항에 넣으면 이 화소들이 먼 쪽으로 가서 **테두리를 따라 가는 띠**가 잘려 나온다. 판정
 표본 10장에서 w_min 검사를 조각 전체에 걸면 132개 절단 중 1개만 남은 원인이 이것이었다.
 그래서 ``split_region`` 은 ``boundary_band_px`` (방향 판정 밴드와 같은 3 px) 를 가장자리
-폭으로 넘긴다. 사진 테두리는 번짐이 아니므로 가장자리로 치지 않는다.
+폭으로 넘긴다. 그 폭 안의 화소는 **자료항이 중립(0.5)** 이고, 그 화소가 낀 이웃 쌍의 **평활항은
+깊이 차를 보지 않는다** (용량 최대). 자료항만 중립으로 두면 평활항이 여전히 테두리 깊이로 이웃을
+골라 테두리 띠가 통째로 먼 쪽에 붙었다 (PR #137 리뷰: ``_bled_rim_scene`` 에서 테두리 368 px 이
+전부 먼 쪽, 절단선 132 px). 둘 다 깊이를 안 보게 하면 가장자리 화소는 맞닿은 안쪽 화소를 따라가고
+절단선은 테두리를 곧장 가로지른다 (같은 장면에서 절단선 48 px, 테두리는 양쪽에 반씩).
+판정 표본 10장에서는 자르면서 새로 가늘어진 화소가 중앙값 50 → 42 px, 합 18,148 → 15,214 px 로
+줄고 절단선 중앙값도 93 → 83 px 로 짧아졌다. 깊이를 가장 가까운 안쪽 값으로 바꿔 넣는 방법도
+견줘 봤는데, 안쪽 경계의 잡음을 테두리가 그대로 베껴 오히려 가늘어진 화소가 늘었다 (중앙값 62.5).
+사진 테두리는 번짐이 아니므로 가장자리로 치지 않는다.
 
 조각 전체에 w_min 검사(Y3-12 ``check_sheet_width``)를 거는 대신 **통째로 가는 조각**만
 거부하는 이유 — 판정 표본 10장 영역 603개 중 433개(72 %)가 자르기 전부터 어딘가 w_min 보다 가는 부분을 갖고 있다.
@@ -270,9 +279,10 @@ def split_mask(
     적정값이 달라, 아직 근거 있는 한 값을 고를 수 없다. 부르는 쪽이 정한다.
 
     ``edge_band_px`` 는 영역 가장자리에서 깊이를 믿지 않을 폭이다 (모듈 설명 「가장자리
-    번짐」). 0 이면 끈다 (기본값 — ``split_labels`` 는 예전 그대로). 그 폭 안의 화소는
-    자료항이 양쪽 0.5 로 같아 평활항만 보고 이웃을 따라간다. 대표값 두 개도 안쪽 화소로
-    잡는다. 안쪽 화소가 ``min_area_px`` 보다 적으면 전체 화소로 잡는다.
+    번짐」). 0 이면 끈다 (기본값 — ``split_labels`` 는 예전 그대로). 그 폭 안의 화소는 자료항이
+    양쪽 0.5 로 같고, 그 화소가 낀 이웃 쌍의 평활항은 깊이 차를 보지 않는다 (용량 최대). 그래서
+    맞닿은 안쪽 화소를 그대로 따라간다. 대표값 두 개도 안쪽 화소로 잡는다. 안쪽 화소가
+    ``min_area_px`` 보다 적으면 가장자리 처리를 끈다.
 
     ``None`` 을 주는 경우
       - 영역이 너무 작다
@@ -297,10 +307,11 @@ def split_mask(
         return None  # 잘라도 한쪽이 최소 면적을 못 넘는다
 
     edge_mask = _edge_band(mask, edge_band_px)
+    if int((mask & ~edge_mask).sum()) < min_area_px:
+        edge_mask = np.zeros_like(mask)  # 안쪽이 너무 적으면 가장자리 처리를 끈다
     depths = depth_map[mask]
     is_edge = edge_mask[mask]
-    is_inner = ~is_edge
-    level_depths = depths[is_inner] if int(is_inner.sum()) >= min_area_px else depths
+    level_depths = depths[~is_edge] if is_edge.any() else depths
     near_level, far_level = _estimate_two_levels(level_depths)
     if far_level - near_level <= 0:
         return None
@@ -326,6 +337,11 @@ def split_mask(
         return None
     sigma = float(np.abs(depth_steps).std()) or 1e-6
     capacities = smooth_weight * np.exp(-(depth_steps**2) / (2 * sigma**2))
+    # 가장자리 화소가 낀 이웃 쌍은 깊이 차를 보지 않는다 (용량 최대). 테두리 깊이로 이웃을
+    # 고르면 테두리 띠가 통째로 먼 쪽에 붙기 때문이다 (PR #137 리뷰). 가장자리 화소는
+    # 자료항도 중립이라, 안쪽 화소가 정해지면 거기에 붙고 절단선은 테두리를 곧장 가로지른다
+    touches_edge = is_edge[first_nodes] | is_edge[second_nodes]
+    capacities[touches_edge] = smooth_weight
     for u, v, capacity in zip(
         first_nodes.tolist(), second_nodes.tolist(), capacities.tolist(), strict=True
     ):

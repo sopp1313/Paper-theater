@@ -487,6 +487,24 @@ def test_edge_band_finds_the_inner_step_despite_a_bled_rim():
     _contract(new_labels)
 
 
+def test_edge_band_rim_follows_the_inner_side_not_the_far_piece():
+    """번진 테두리가 통째로 먼 쪽에 붙지 않는다 (PR #137 리뷰).
+
+    자료항만 중립이면 평활항이 테두리 깊이(0.80)로 이웃을 골라 테두리 둘레 전체가 먼 쪽
+    조각에 붙고 절단선이 132 px 이 됐다. 가장자리가 낀 쌍의 평활항도 깊이를 안 보게 하면
+    테두리는 맞닿은 안쪽을 따라 반씩 갈리고, 절단선은 계단 x = 32 를 곧장 가로지른다.
+    """
+    labels, depth = _bled_rim_scene()
+    new_labels, cut_visible_len = split_region(labels, 0, depth)
+    region = labels == 0
+    inner = np.zeros_like(region)
+    inner[10:54, 10:54] = True
+    rim = region & ~inner
+    assert (new_labels[rim & (np.arange(W) < 32)] == 0).all(), "왼쪽 테두리는 가까운 쪽"
+    assert (new_labels[rim & (np.arange(W) >= 32)] == 2).all(), "오른쪽 테두리는 먼 쪽"
+    assert cut_visible_len == 48, "절단선은 x = 32 세로선 하나 (48 행)"
+
+
 def test_edge_band_default_comes_from_config():
     """edge_band_px 를 안 주면 boundary_band_px 와 같은 결과다."""
     labels, depth = _bled_rim_scene()
