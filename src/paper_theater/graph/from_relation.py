@@ -162,6 +162,16 @@ def from_relation(
     g = RegionGraph(width, height, image_id)
     for v in vertices:
         g.add_vertex(v)
+    add_relation_edges(g, edges)
+    return g
+
+
+def add_relation_edges(g: RegionGraph, edges: Iterable[dict]) -> None:
+    """relation 간선들을 이미 정점이 있는 ``g`` 에 넣는다 (:func:`from_relation` 의 간선 쪽).
+
+    w 의 ``depth_repr`` 은 ``g`` 의 정점에서 읽는다. ``graph.split_graph`` 도 이 함수로
+    조각에 걸린 간선만 새로 넣는다.
+    """
     depth_repr = {v.region_id: v.depth_repr for v in g.vertices}
     n_adj_no_conf = 0
 
@@ -187,10 +197,9 @@ def from_relation(
     if n_adj_no_conf:
         log.warning(
             "%s: confidence 가 없는 인접 간선 %d개 — w = ε·|Δd| (depth_repr) 로 계산",
-            image_id,
+            g.image_id,
             n_adj_no_conf,
         )
-    return g
 
 
 def graph_from_labels(

@@ -100,6 +100,23 @@ def test_nonadjacent_edges(toy):
     assert len(non) == n * (n - 1) // 2 - len(adj)
 
 
+@need_fx
+@pytest.mark.parametrize("only", [[0], [2, 5], [1, 2, 3, 4]])
+def test_nonadjacent_edges_only_matches_the_full_list(toy, only):
+    """only 를 주면 그 영역이 낀 쌍만, 값은 전부 만들 때와 같게."""
+    labels, depth, boundary, _ = toy
+    full = nonadjacent_edges(labels, depth, set(boundary))
+    part = nonadjacent_edges(labels, depth, set(boundary), only=only)
+    assert part == [e for e in full if e["a"] in only or e["b"] in only]
+
+
+def test_nonadjacent_edges_only_rejects_unknown_region():
+    labels = np.zeros((8, 8), np.int32)
+    labels[:, 4:] = 1
+    with pytest.raises(ValueError, match="only"):
+        nonadjacent_edges(labels, np.zeros((8, 8), np.float32), set(), only=[2])
+
+
 def test_direction_rule():
     assert direction_from_medians(0.2, 0.5, delta=0.01) == 1
     assert direction_from_medians(0.5, 0.2, delta=0.01) == -1

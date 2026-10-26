@@ -45,6 +45,8 @@ G1 판정은 adjacent 기준이며, nonadjacent 를 넣은 값은 참고로 따�
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 import numpy as np
 
 from paper_theater.config import CFG
@@ -379,34 +381,55 @@ def nonadjacent_edges(
     adjacent_keys: set[str],
     *,
     radius_px: float | None = None,
+    only: Iterable[int] | None = None,
 ) -> list[dict]:
-    """L2-10. 비인접이면서 거리 ≤ radius 인 쌍. 방향은 대표 깊이 비교."""
+    """L2-10. 비인접이면서 거리 ≤ radius 인 쌍. 방향은 대표 깊이 비교.
+
+    ``only`` 를 주면 그 영역이 하나라도 낀 쌍만 만든다 (분할 뒤 그래프 갱신,
+    ``graph.split_graph``). 거리 변환을 그 영역들에만 하므로 빠르고, 만든 쌍의 값은
+    전부 만들 때와 같다 — 두 영역 사이 거리는 어느 쪽에서 재도 같다.
+    """
     import cv2
 
     radius_px = CFG.nonadjacent_radius_px if radius_px is None else radius_px
     n = int(labels.max()) + 1
     flat = labels.ravel()
-    med = np.array([float(np.median(depth.ravel()[flat == i])) for i in range(n)])
-    dist = np.full((n, n), np.inf)
-    for i in range(n):
+    flat_depth = depth.ravel()
+    rows = range(n) if only is None else sorted({int(i) for i in only})
+    for i in rows:
+        if not 0 <= i < n:
+            raise ValueError(f"only 의 영역 {i} 가 라벨맵에 없다")
+
+    # dist[i][j] = 영역 j 화소 중 영역 i 에 가장 가까운 거리 (i 는 rows 만)
+    dist = {}
+    for i in rows:
         not_i = (labels != i).astype(np.uint8)
         d = cv2.distanceTransform(not_i, cv2.DIST_L2, cv2.DIST_MASK_PRECISE).ravel()
         row = np.full(n, np.inf)
         np.minimum.at(row, flat, d)
         dist[i] = row
-    dist = np.minimum(dist, dist.T)
+    med: dict[int, float] = {}
+
+    def median(i: int) -> float:
+        if i not in med:
+            med[i] = float(np.median(flat_depth[flat == i]))
+        return med[i]
+
     edges = []
     for a in range(n):
         for b in range(a + 1, n):
-            key = f"{a}-{b}"
-            if key in adjacent_keys or dist[a, b] > radius_px:
+            if a not in dist and b not in dist:
                 continue
-            ma, mb = med[a], med[b]
+            key = f"{a}-{b}"
+            gap = min(dist[a][b] if a in dist else np.inf, dist[b][a] if b in dist else np.inf)
+            if key in adjacent_keys or gap > radius_px:
+                continue
+            ma, mb = median(a), median(b)
             diff = abs(ma - mb)
             e = _edge(
                 a, b, direction_from_medians(ma, mb), "nonadjacent", ma, mb, diff, 0, None, 0, 0
             )
-            e["distance_px"] = round(float(dist[a, b]), 2)
+            e["distance_px"] = round(float(gap), 2)
             edges.append(e)
     return edges
 
