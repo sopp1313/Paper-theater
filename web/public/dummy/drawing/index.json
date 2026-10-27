@@ -1,0 +1,23 @@
+{
+  "imageId": "p054_portrait_cc0",
+  "unit": "mm",
+  "sheets": [
+    {
+      "sheet": 0,
+      "file": "sheet_00.svg",
+      "zMm": 0.0
+    },
+    {
+      "sheet": 1,
+      "file": "sheet_01.svg",
+      "zMm": 3.5
+    },
+    {
+      "sheet": 2,
+      "file": "sheet_02.svg",
+      "zMm": 7.0
+    }
+  ],
+  "base": "base.svg",
+  "sideWall": null
+}
