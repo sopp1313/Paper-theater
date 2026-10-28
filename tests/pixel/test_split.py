@@ -454,16 +454,104 @@ def test_cut_pairs_count_boundary_pixels_pairs():
     assert split_mod._count_cut_pairs(labels, np.ones_like(mask)) == 4 + 3
 
 
-def test_sheet_width_check_is_skipped_until_w_min_is_set():
-    """w_min(J3-12)이 미정이면 Y3-12 검사는 건너뛴다. 정해지면 폭이 가는 조각을 거부한다."""
+def _bled_rim_scene(rim_depth: float = 0.80):
+    """안쪽은 왼쪽 0.30 · 오른쪽 0.40 인데 테두리 2 px 이 바깥 깊이로 번진 영역.
+
+    영역 0 = 가운데 48×48, 영역 1 = 둘레 배경 (깊이 0.90). 정답 절단선은 x = 32 다.
+    """
+    labels = np.ones((H, W), np.int32)
+    labels[8:56, 8:56] = 0
+    depth = np.full((H, W), 0.90, np.float32)
+    depth[8:56, 8:32] = 0.30
+    depth[8:56, 32:56] = 0.40
+    inner = np.zeros((H, W), bool)
+    inner[10:54, 10:54] = True
+    depth[(labels == 0) & ~inner] = rim_depth
+    depth += np.random.default_rng(0).normal(0, 0.003, (H, W)).astype(np.float32)
+    return labels, depth
+
+
+def test_edge_band_finds_the_inner_step_despite_a_bled_rim():
+    """번진 테두리가 대표값을 끌어가도 안쪽의 깊이 계단에서 자른다.
+
+    가장자리를 믿으면 대표값이 (안쪽, 테두리) 로 잡혀 테두리만 떼어내려다 실패한다.
+    가장자리 3 px 을 빼고 대표값을 잡으면 0.30 / 0.40 을 찾는다.
+    """
+    labels, depth = _bled_rim_scene()
+    assert split_region(labels, 0, depth, edge_band_px=0) is None
+    got = split_region(labels, 0, depth)  # 기본값 = boundary_band_px
+    assert got is not None
+    new_labels, _ = got
+    assert (new_labels[12:52, 12:30] == 0).all(), "왼쪽(가까운 쪽)이 region_id 를 물려받는다"
+    assert (new_labels[12:52, 34:52] == 2).all(), "오른쪽(먼 쪽)은 새 번호"
+    _contract(new_labels)
+
+
+def test_edge_band_rim_follows_the_inner_side_not_the_far_piece():
+    """번진 테두리가 통째로 먼 쪽에 붙지 않는다 (PR #137 리뷰).
+
+    자료항만 중립이면 평활항이 테두리 깊이(0.80)로 이웃을 골라 테두리 둘레 전체가 먼 쪽
+    조각에 붙고 절단선이 132 px 이 됐다. 가장자리가 낀 쌍의 평활항도 깊이를 안 보게 하면
+    테두리는 맞닿은 안쪽을 따라 반씩 갈리고, 절단선은 계단 x = 32 를 곧장 가로지른다.
+    """
+    labels, depth = _bled_rim_scene()
+    new_labels, cut_visible_len = split_region(labels, 0, depth)
+    region = labels == 0
+    inner = np.zeros_like(region)
+    inner[10:54, 10:54] = True
+    rim = region & ~inner
+    assert (new_labels[rim & (np.arange(W) < 32)] == 0).all(), "왼쪽 테두리는 가까운 쪽"
+    assert (new_labels[rim & (np.arange(W) >= 32)] == 2).all(), "오른쪽 테두리는 먼 쪽"
+    assert cut_visible_len == 48, "절단선은 x = 32 세로선 하나 (48 행)"
+
+
+def test_edge_band_default_comes_from_config():
+    """edge_band_px 를 안 주면 boundary_band_px 와 같은 결과다."""
+    labels, depth = _bled_rim_scene()
+    by_default = split_region(labels, 0, depth)
+    explicit = split_region(labels, 0, depth, edge_band_px=CFG.pixel.boundary_band_px)
+    assert by_default is not None and explicit is not None
+    assert np.array_equal(by_default[0], explicit[0]) and by_default[1] == explicit[1]
+
+
+def test_edge_band_skips_the_photo_frame():
+    """사진 테두리는 번짐이 아니므로 가장자리가 아니다. 폭 0 이나 화면 전체 영역이면 없다."""
+    mask = np.zeros((10, 10), bool)
+    mask[:, :6] = True  # 왼쪽은 사진 테두리, 오른쪽만 다른 영역과 맞닿는다
+    band = split_mod._edge_band(mask, 2)
+    assert band[:, 4:6].all() and not band[:, :4].any()
+    assert not split_mod._edge_band(mask, 0).any()
+    assert not split_mod._edge_band(np.ones((10, 10), bool), 2).any()
+    with pytest.raises(ValueError):
+        split_mask(np.zeros((10, 10)), mask, smooth_weight=1.0, edge_band_px=-1)
+
+
+def _thin_far_strip_scene(strip_px: int):
+    """가까운 판(0.2) 위·오른쪽에 폭 ``strip_px`` 의 먼 ㄱ자 띠(0.8). 둘레는 다른 영역."""
+    labels = np.ones((H, W), np.int32)
+    labels[4:60, 4:60] = 0
+    depth = np.full((H, W), 0.5, np.float32)
+    depth[4:60, 4:60] = 0.2
+    depth[4 : 4 + strip_px, 4:60] = 0.8
+    depth[4:60, 60 - strip_px : 60] = 0.8
+    depth += np.random.default_rng(1).normal(0, 0.003, (H, W)).astype(np.float32)
+    return labels, depth
+
+
+def test_split_region_rejects_a_piece_thinner_than_w_min_everywhere():
+    """자른 조각이 통째로 w_min 보다 가늘면 자르지 않는다. 굵으면 자른다.
+
+    5 px 띠는 화소 폭(4 px)은 넘어 파편 흡수를 피하지만 w_min(≈6.9 px)은 못 넘는다.
+    일부만 가는 조각은 거부하지 않는다 — 그건 배정의 최소 폭 벌점 몫이다.
+    """
     from paper_theater.config import is_tbd
 
-    labels = np.zeros((H, W), np.int32)
-    labels[:, 30:] = 1
-    mask = labels == 1
+    labels, depth = _thin_far_strip_scene(5)
     if is_tbd(CFG.optimization.min_sheet_width_mm):
-        assert split_mod._passes_sheet_width(labels, mask, [1]) is True
-        pytest.skip("w_min 이 아직 미정이라 실제 검사는 하지 않는다")
-    thin = np.zeros((H, W), np.int32)
-    thin[:, 30:32] = 1  # 2 px 폭
-    assert split_mod._passes_sheet_width(thin, thin == 1, [1]) is False
+        assert split_region(labels, 0, depth) is not None
+        pytest.skip("w_min 이 아직 미정이라 통째로 가는 조각 검사는 하지 않는다")
+    assert split_region(labels, 0, depth) is None
+    labels, depth = _thin_far_strip_scene(12)
+    got = split_region(labels, 0, depth)
+    assert got is not None
+    _contract(got[0])

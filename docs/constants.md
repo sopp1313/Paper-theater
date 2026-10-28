@@ -131,7 +131,7 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 | `sam_pred_iou_thresh` | 0.88 | 위와 같음 |
 | `sam_min_mask_region_area` | 400 px | 위와 같음 |
 | `target_vertices` | 30 ~ 80 | 미달이 많으면 L2-6(SLIC 세분) 착수 |
-| `boundary_band_px` | 3 px | 공유 경계 ±k px 밴드. 이 밴드의 깊이 중앙값으로 방향 결정 (L2-8) |
+| `boundary_band_px` | 3 px | 공유 경계 ±k px 밴드. 이 밴드의 깊이 중앙값으로 방향 결정 (L2-8). `split_region` 도 영역 가장자리 이 폭의 깊이를 믿지 않는다 (가장자리 번짐) |
 | `sam_stability_score_thresh` | 0.95 | SAM 기본값. 경계 불확실한 마스크를 여기서 버림 (L1-8) |
 | `sam_crop_n_layers` | 0 | 1 이상이면 여러 배율로 재시도. 느려짐 |
 | `sam_sweep` | 3조합 | L1-8 파라미터 스윕 후보 (points/iou/stability/min_area) |
