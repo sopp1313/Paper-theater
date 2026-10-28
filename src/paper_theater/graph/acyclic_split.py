@@ -28,7 +28,7 @@
 ``CFG.pixel.split_min_depth_gap`` 을 넘는 것을 면적 큰 순 (같으면 id 순) 으로
 ``CFG.optimization.split_max_candidates`` 개까지 본다. 깊이 범위 기준은 순환 원인 분류 (Y2-5,
 「영역 내부 깊이 변화 기인」) 와 같은 τ 이고, 자르는 쪽 (``split_region`` 의 두 쪽 깊이 차 하한) 과도
-같은 값이다. 후보 수 상한은 시간 때문이다 — 후보 하나에 자르기 + 그래프 갱신이 0.3~1 초다.
+같은 값이다. 후보 수 상한은 시간 때문이다 — 후보마다 자르기 + 그래프 갱신 + 삭제 풀이를 한다.
 ``split_region`` 이 None (자를 수 없음) 이면 그 후보는 없는 것으로 친다.
 
 적용
@@ -91,6 +91,9 @@ class SplitInput:
     """조각의 비인접 간선도 만들지 (``graph_after_split``). 그래프를 비인접 없이 만들었으면 False."""
     max_candidates: int | None = None
     """성분마다 볼 후보 수. 기본 ``CFG.optimization.split_max_candidates``."""
+    seam_weight: float | None = None
+    """절단선 길이에 곱하는 λ_s. 기본 ``CFG.optimization.seam_weight``. 민감도 확인용 —
+    배정 쪽 (``assign_cost(seam_weight=)``) 과 같은 값을 넘겨야 앞뒤가 맞는다."""
 
 
 @dataclass(frozen=True)
@@ -264,7 +267,11 @@ def with_splits(
         def remaining() -> float:
             return math.inf
 
-    lam_s = CFG.optimization.seam_weight
+    lam_s = (
+        CFG.optimization.seam_weight if split.seam_weight is None else split.seam_weight
+    )
+    if not lam_s >= 0:
+        raise ValueError(f"seam_weight must be >= 0, got {lam_s}")
     tol = CFG.optimization.exact_solve_stage2_tol
 
     # 1. 성분마다 가장 싼 분할 후보와 비교

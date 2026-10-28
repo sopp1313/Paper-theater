@@ -331,7 +331,10 @@ adj 와 nonadj 가 섞인 순환은 경계 합이 0 보다 크므로 보통 규�
   (삭제는 그 방법의 풀이), 삭제 · 병합 중 고른 쪽보다 **작을 때만** 자른다. 후보는 깊이 범위 (p90 − p10) 가
   `split_min_depth_gap` 을 넘는 영역을 면적 큰 순으로 `split_max_candidates` (5) 개. 자른 뒤 조각이 성분 바깥과
   새로 만든 순환은 병합 그룹을 묶은 몫 그래프에서 마무리 삭제로 끊고 그 성분의 분할 비용에 더한다.
-  `split=` 을 주지 않으면 지금까지와 같다 (파이프라인 연결은 따로).
+  `split=` 을 주지 않으면 지금까지와 같다. 파이프라인에서는 `run_assign.py --split` · `run_pipeline.py --split` 로
+  켠다. **기본은 끔** — 순환 단계의 비용 비교는 분할이 배정에 미치는 영향 (정점 수가 늘고 형제 조각 쌍이 분절
+  항으로 들어온다, 병합을 골랐다면 축약으로 줄었을 문제가 커진다) 을 보지 않는다. 켤지, 비교에 배정 영향을
+  넣을지는 ablation (분리율 · 분절 가시 길이) 으로 정한다.
 - **파이프라인.** `scripts/run_assign.py --cycles ilp` (결과는 `data/out/assign_ilp/`, 기본 greedy 는 그대로
   `data/out/assign/`). 배정 파일에 `cycleMethod`, manifest 장별 기록에 `cycles` (방법 · 비용 · 하한 · 증명 · 지운 간선 수 ·
   병합 그룹 수 · 시간) 가 남는다. 읽는 쪽은 `AssignOutput.cycle_method` 와 `acyclic_ilp.resolve_cycles_with` 를 쓴다.

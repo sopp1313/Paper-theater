@@ -4,7 +4,9 @@
 
     python scripts/run_assign.py [image_id ...]
 
-그래프와 라벨맵은 ``tests/fixtures/v1`` 것을 그대로 쓴다.
+그래프와 라벨맵은 ``tests/fixtures/v1`` 것을 그대로 쓴다. 분할 선택지를 켜고 만든 결과
+(``run_assign.py --split``, 배정 파일의 ``split: true``) 는 그 장 폴더의 ``labels_split.npz`` ·
+``graph_split.json`` 을 쓴다.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import numpy as np
 from paper_theater.config import CFG
 from paper_theater.graph.cycles import EdgeScope
 from paper_theater.graph.structures import RegionGraph
+from paper_theater.io import schema
 from paper_theater.io.fixtures import FIXTURE_V1_DIR, load_fixture_v1
 
 if TYPE_CHECKING:
@@ -46,9 +49,10 @@ class AssignOutput:
     image_id: str
     scope: EdgeScope
     graph: RegionGraph
-    """v1 의 graph.json (순환을 풀기 전, 축약 전)."""
+    """v1 의 graph.json (순환을 풀기 전, 축약 전). ``split`` 이면 자르고 순환을 푼 그래프
+    (``graph_split.json`` — 지운 간선은 deleted, 병합 그룹은 순환으로 남는다)."""
     labels: np.ndarray
-    """v1 의 라벨맵."""
+    """v1 의 라벨맵. ``split`` 이면 자른 라벨맵 (``labels_split.npz``)."""
     sheet: dict[int, int]
     """region_id (축약 전) → 시트 번호. 0 이 맨 앞이고 빈 시트가 없다."""
     method: str
@@ -58,6 +62,8 @@ class AssignOutput:
     """시트 k 가 비용표의 몇 번째 열인지."""
     cycle_method: str = "greedy"
     """순환 해소 방법 (``run_assign.py --cycles``). 이 기록이 없던 파일은 그리디로 만든 것이다."""
+    split: bool = False
+    """분할 선택지를 켜고 만든 결과인지 (``run_assign.py --split``). 기록이 없던 파일은 False."""
 
     @property
     def n_sheets(self) -> int:
@@ -89,17 +95,26 @@ def load_assign(
     if len(doc["scopes"]) != 1:
         raise ValueError(f"{path}: scope 가 하나여야 한다 ({list(doc['scopes'])})")
     ((scope, entry),) = doc["scopes"].items()
-    base = load_fixture_v1(image_id, scope, v1_root)
+    split = bool(entry.get("split", False))
+    if split:
+        folder = path.parent
+        graph = schema.load(folder / "graph_split.json", image_id=image_id)
+        with np.load(folder / "labels_split.npz") as z:
+            labels = z["labels"]
+    else:
+        base = load_fixture_v1(image_id, scope, v1_root)
+        graph, labels = base.graph, base.labels
     return AssignOutput(
         image_id=image_id,
         scope=scope,
-        graph=base.graph,
-        labels=base.labels,
+        graph=graph,
+        labels=labels,
         sheet={int(k): int(s) for k, s in entry["regionToSheet"].items()},
         method=entry["method"],
         K=int(entry["K"]),
         cost_columns=tuple(int(c) for c in entry["costColumns"]),
         cycle_method=entry.get("cycleMethod", "greedy"),
+        split=split,
     )
 
 
