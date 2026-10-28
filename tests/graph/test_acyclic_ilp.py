@@ -190,8 +190,6 @@ def test_scope_adj_leaves_nonadj_cycles_unresolved_like_greedy():
 
 def test_arguments_are_checked():
     g = two_triangles()
-    with pytest.raises(NotImplementedError):
-        resolve_cycles_ilp(g, split_options={0: [object()]})
     with pytest.raises(ValueError):
         resolve_cycles_ilp(g, time_limit_s=0)
     with pytest.raises(ValueError):

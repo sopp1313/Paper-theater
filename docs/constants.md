@@ -326,8 +326,12 @@ adj 와 nonadj 가 섞인 순환은 경계 합이 0 보다 크므로 보통 규�
   복원 (`_restore_harmless`) 을 거친다. 1 단계는 그리디 해에서 출발하므로 시간이 모자라도 그리디보다 나쁘지 않다.
 - **시간 초과.** 그 성분은 찾은 해와 그리디 해 중 싼 쪽이고 `ComponentResolution.proven = False`, `lower_bound` 는
   CBC 의 최선 하한 (해가 없으면 0) 이다. 성분 하한은 `min(병합 비용, 삭제 하한)` (forced 면 삭제 하한) 이다.
-- **분할.** 아직 선택지에 없다. `split_options` 인자와 `_choose` 가 넣을 자리다 — 분할 후보마다
-  「절단선 길이 + 분할 뒤 성분의 최소 삭제 비용」을 구해 삭제 · 병합과 함께 비교한다.
+- **분할 (Y6-5, 2026-10-28).** `split=SplitInput(labels, depth)` 를 주면 그리디 · 정확해 모두 세 번째 선택지로
+  영역 분할을 본다 (`graph/acyclic_split.py`). 분할 비용 = `λ_s · 절단선 길이 + 자른 뒤 남은 순환의 삭제 비용`
+  (삭제는 그 방법의 풀이), 삭제 · 병합 중 고른 쪽보다 **작을 때만** 자른다. 후보는 깊이 범위 (p90 − p10) 가
+  `split_min_depth_gap` 을 넘는 영역을 면적 큰 순으로 `split_max_candidates` (5) 개. 자른 뒤 조각이 성분 바깥과
+  새로 만든 순환은 병합 그룹을 묶은 몫 그래프에서 마무리 삭제로 끊고 그 성분의 분할 비용에 더한다.
+  `split=` 을 주지 않으면 지금까지와 같다 (파이프라인 연결은 따로).
 - **파이프라인.** `scripts/run_assign.py --cycles ilp` (결과는 `data/out/assign_ilp/`, 기본 greedy 는 그대로
   `data/out/assign/`). 배정 파일에 `cycleMethod`, manifest 장별 기록에 `cycles` (방법 · 비용 · 하한 · 증명 · 지운 간선 수 ·
   병합 그룹 수 · 시간) 가 남는다. 읽는 쪽은 `AssignOutput.cycle_method` 와 `acyclic_ilp.resolve_cycles_with` 를 쓴다.

@@ -468,6 +468,14 @@ class OptimizationSpec:
     10 장 민감도 (0.5 · 1 · 2) 를 본 뒤 확정한다 (docs/assign-cost.md).
     """
 
+    split_max_candidates: int = 5
+    """순환 성분마다 분할 선택지로 볼 영역 수 상한 (graph/acyclic_split.py, Y6-5).
+
+    깊이 범위가 τ 를 넘는 영역을 면적 큰 순으로 이만큼 본다. 후보 하나에 자르기 + 그래프 갱신이
+    0.3~1 초라 (판정 표본 p041 · p046 · p035 · p054) 성분 두 개면 10 초 안쪽이 되도록 정했다.
+    결과를 보고 고른 값이 아니라 시간 상한이다. 2026-10-28.
+    """
+
     edge_weight_eps: float = 1e-3
     """ε — 간선 가중치 w = ε·|Δd| 의 계수. 비인접 간선과 confidence 가 없는 인접 간선에 쓴다.
 
