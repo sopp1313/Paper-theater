@@ -62,3 +62,8 @@ web/.vite/
 
 # 사진은 올리지 않지만 출처 기록은 남긴다 (docs/dataset.md)
 !data/raw/SOURCES.csv
+
+# 80 장 픽스처 (L6-3) — 장별 파일은 드라이브, 저장소엔 요약만 (tests/fixtures/full/README.md)
+tests/fixtures/full/*
+!tests/fixtures/full/manifest.json
+!tests/fixtures/full/README.md

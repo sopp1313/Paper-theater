@@ -1,0 +1,4990 @@
+{
+  "fixture": "full",
+  "work_item": "L6-3",
+  "created": "2026-10-14",
+  "schema_version": "1.1",
+  "tau": 0.05,
+  "depth": {
+    "model": "depth-anything/Depth-Anything-V2-Small-hf",
+    "revision": "5426e4f0f36572d16453bbda7a8389317b1bef99",
+    "source": "data/out/<id>__unc/depth.npz (L5-7, 불확실도 포함)",
+    "upsample": "guided_filter",
+    "normalization": "log"
+  },
+  "labels": {
+    "judged": "data/out/c_map/<id>/labels.npy (fixtures/v1 · 주석과 같다)",
+    "others": "data/out/default/<id>/labels.npy → merge_regions(τ=0.05)",
+    "sam_preset": "default"
+  },
+  "config": {
+    "theta_deg": 20.0,
+    "T_mm": 50.0,
+    "g_min_mm": 3.0,
+    "edge_weight_eps": 0.001,
+    "depth_normalization": "log",
+    "merge_hist_bins": 256,
+    "max_sheets_by_thickness": 17
+  },
+  "assignment": {
+    "method": "longest_path_leveling_scc_condensed",
+    "scopes": [
+      "adj",
+      "all"
+    ]
+  },
+  "environment": {
+    "installed": {
+      "python": "3.10.12",
+      "numpy": "2.2.6",
+      "scipy": "1.15.3",
+      "torch": "not installed",
+      "transformers": "not installed"
+    },
+    "requirements_pinned": {
+      "numpy": "2.4.6",
+      "scipy": "1.17.1",
+      "torch": "2.14.0",
+      "transformers": "5.17.0"
+    },
+    "differs_from_requirements": {
+      "numpy": {
+        "installed": "2.2.6",
+        "requirements": "2.4.6"
+      },
+      "scipy": {
+        "installed": "1.15.3",
+        "requirements": "1.17.1"
+      },
+      "torch": {
+        "installed": "not installed",
+        "requirements": "2.14.0"
+      },
+      "transformers": {
+        "installed": "not installed",
+        "requirements": "5.17.0"
+      }
+    }
+  },
+  "n_images": 80,
+  "missing": [],
+  "failed": {},
+  "summary": {
+    "all": {
+      "n_images": 80,
+      "n_regions": 2851,
+      "n_adj": 3136,
+      "n_nonadj": 10719,
+      "n_with_cycles_all": 57
+    },
+    "landscape": {
+      "n_images": 20,
+      "n_regions": 500,
+      "n_adj": 367,
+      "n_nonadj": 1226,
+      "n_with_cycles_all": 12
+    },
+    "portrait": {
+      "n_images": 20,
+      "n_regions": 632,
+      "n_adj": 658,
+      "n_nonadj": 1934,
+      "n_with_cycles_all": 12
+    },
+    "indoor": {
+      "n_images": 20,
+      "n_regions": 945,
+      "n_adj": 1083,
+      "n_nonadj": 3986,
+      "n_with_cycles_all": 19
+    },
+    "object": {
+      "n_images": 20,
+      "n_regions": 774,
+      "n_adj": 1028,
+      "n_nonadj": 3573,
+      "n_with_cycles_all": 14
+    }
+  },
+  "images": {
+    "p001_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p001_landscape_cc0__unc/depth.npz",
+          "sha256": "70a609360157dc5e5425e0b4f514e259f699d357720675e4fbf02656ac658fca"
+        },
+        "labels": {
+          "path": "default/p001_landscape_cc0/labels.npy",
+          "sha256": "fb1f8788513253ddd71457fa99845701a28c23c3bffc4262635daff01cdc480f"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "70a609360157dc5e5425e0b4f514e259f699d357720675e4fbf02656ac658fca",
+          "bytes": 4824898
+        },
+        "labels.npz": {
+          "sha256": "5a2a8fb5af3abd13f41d084d5c06e2d0ae6b4d86aaa7cb112b587cddffb5e307",
+          "bytes": 12681
+        },
+        "graph.json": {
+          "sha256": "95d4cd621523ccec8bba514b9973b5a6b974fa6365d0376dc50ee01716bd2d61",
+          "bytes": 21042
+        },
+        "assignment.json": {
+          "sha256": "7a2de16611a74fce62c825ba01394aa1546dfdeda00e37a0fd2f230cbf730b5a",
+          "bytes": 1347
+        }
+      },
+      "size_hw": [
+        640,
+        1024
+      ],
+      "n_regions_raw": 29,
+      "n_regions": 26,
+      "n_edges": {
+        "adj": 7,
+        "nonadj": 42,
+        "undecided": 28
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 8
+      }
+    },
+    "p002_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p002_landscape_cc0__unc/depth.npz",
+          "sha256": "24cd0349f39614007764b8f8f7664f3797b36da354e3d436271290d10a698e18"
+        },
+        "labels": {
+          "path": "default/p002_landscape_cc0/labels.npy",
+          "sha256": "a895511662262f01e28f38dbd772d980b03b7e9339349a1c97f227950783f631"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "24cd0349f39614007764b8f8f7664f3797b36da354e3d436271290d10a698e18",
+          "bytes": 3836402
+        },
+        "labels.npz": {
+          "sha256": "fda16df4c9000cba18928884d3ae1d3ea0ef0c63842c1f16c38e1e6da3fd3847",
+          "bytes": 8108
+        },
+        "graph.json": {
+          "sha256": "05abb510c900a59a18a862f9fe250674f39422e41dfeb5554baae6359cd311bd",
+          "bytes": 7884
+        },
+        "assignment.json": {
+          "sha256": "52629ce8069158f5134147b884ffb5bbd4eb31eff3bb4d691869248dd3946f9f",
+          "bytes": 871
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 20,
+      "n_regions": 12,
+      "n_edges": {
+        "adj": 6,
+        "nonadj": 12,
+        "undecided": 6
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 7
+      }
+    },
+    "p003_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p003_landscape_cc0__unc/depth.npz",
+          "sha256": "47ade1501b207c822fd3750e92bf91518606f5b3e03131c33db1a43c5b9b20c2"
+        },
+        "labels": {
+          "path": "default/p003_landscape_cc0/labels.npy",
+          "sha256": "3c2f3cbfc3f236d3ea22d9b48c921f9b82fec80914940e910b97ab8ec8b000a8"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "47ade1501b207c822fd3750e92bf91518606f5b3e03131c33db1a43c5b9b20c2",
+          "bytes": 3709766
+        },
+        "labels.npz": {
+          "sha256": "5142a8649790b7709df684622d68e12c1305dcdb00dc59fceaf32c6a0ed10ded",
+          "bytes": 14875
+        },
+        "graph.json": {
+          "sha256": "c0fd25a7bc49c63a860a5fae0ee9317e3aabb9b86422caafd1001ffde647ae02",
+          "bytes": 46807
+        },
+        "assignment.json": {
+          "sha256": "0b696929b7690c8097666f91f5b84d173f760efba1f988bc075b05b1ec81f1dc",
+          "bytes": 1825
+        }
+      },
+      "size_hw": [
+        1024,
+        683
+      ],
+      "n_regions_raw": 52,
+      "n_regions": 40,
+      "n_edges": {
+        "adj": 13,
+        "nonadj": 121,
+        "undecided": 48
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 11
+      }
+    },
+    "p004_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p004_landscape_cc0__unc/depth.npz",
+          "sha256": "042d6ae0f39765fbb34ace5c93ce5d4a6e31c33882d32f9ba7e0db92675fa652"
+        },
+        "labels": {
+          "path": "default/p004_landscape_cc0/labels.npy",
+          "sha256": "d61e021f60a0c40135ce140a2dbb8895fa3a94f2f709a1ba10858a74e5e696dd"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "042d6ae0f39765fbb34ace5c93ce5d4a6e31c33882d32f9ba7e0db92675fa652",
+          "bytes": 6024265
+        },
+        "labels.npz": {
+          "sha256": "355873ed17ba3fcc4305b7eb32d73f1588c8fb4334549828451dc664ea1d0e64",
+          "bytes": 19146
+        },
+        "graph.json": {
+          "sha256": "749f40354c7c69060aec565ea55d4e1ea7bc75a192a30007b61a656915755f3a",
+          "bytes": 47739
+        },
+        "assignment.json": {
+          "sha256": "75c99703585cb7789fa6c5a476805eb470e70cba5c5c6af5aa5963b0045bc02a",
+          "bytes": 1875
+        }
+      },
+      "size_hw": [
+        1024,
+        680
+      ],
+      "n_regions_raw": 49,
+      "n_regions": 41,
+      "n_edges": {
+        "adj": 41,
+        "nonadj": 111,
+        "undecided": 22
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 6,
+        "all": 19
+      }
+    },
+    "p005_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p005_landscape_cc0__unc/depth.npz",
+          "sha256": "462d6c4c9c5413120b52a6f498c82d806a1457b1f9272027ab352760d65dbef7"
+        },
+        "labels": {
+          "path": "default/p005_landscape_cc0/labels.npy",
+          "sha256": "9f9ec4390bd3e783df5e51b06ceb16184ec8c9647c2e026e99e4482c1bc98105"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "462d6c4c9c5413120b52a6f498c82d806a1457b1f9272027ab352760d65dbef7",
+          "bytes": 6579991
+        },
+        "labels.npz": {
+          "sha256": "6c4d16ae07a1cbb8e9b2c313908c06d0f75bbacd1225897ded86b136478aa2fe",
+          "bytes": 19988
+        },
+        "graph.json": {
+          "sha256": "39cdddb9a7cca4cb45c83ee3dc4194001fbd6246537620c70da66aff58552a2e",
+          "bytes": 49598
+        },
+        "assignment.json": {
+          "sha256": "6ec4ade9eddb02444cb2107171167d1c9bfbba6b1a5d3f1f29ab33df3c863974",
+          "bytes": 1975
+        }
+      },
+      "size_hw": [
+        768,
+        1024
+      ],
+      "n_regions_raw": 51,
+      "n_regions": 44,
+      "n_edges": {
+        "adj": 40,
+        "nonadj": 118,
+        "undecided": 18
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 6,
+        "all": 15
+      }
+    },
+    "p006_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p006_landscape_cc0__unc/depth.npz",
+          "sha256": "5281ec05fceee428c57fb24c645f1d5097ba0c856da204dc925db209872c48d2"
+        },
+        "labels": {
+          "path": "default/p006_landscape_cc0/labels.npy",
+          "sha256": "8fa227cb63d83b76965c3cef113839882abf5c122dd4195167b5c116218b44a8"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "5281ec05fceee428c57fb24c645f1d5097ba0c856da204dc925db209872c48d2",
+          "bytes": 6581225
+        },
+        "labels.npz": {
+          "sha256": "84fec2e0664917003ac23a7c092bb84a792cff70da1c3d262630965c721da66b",
+          "bytes": 19650
+        },
+        "graph.json": {
+          "sha256": "ace90f913544b8478a5d5da6a3248f374fde8b267db13ab7e5983ed91d80d4f7",
+          "bytes": 69419
+        },
+        "assignment.json": {
+          "sha256": "f17d32b62b286113ffe542a81f65293f643cbff7770aa143a2e76d63d7657e88",
+          "bytes": 2403
+        }
+      },
+      "size_hw": [
+        768,
+        1024
+      ],
+      "n_regions_raw": 94,
+      "n_regions": 56,
+      "n_edges": {
+        "adj": 20,
+        "nonadj": 193,
+        "undecided": 51
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 21
+      }
+    },
+    "p007_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p007_landscape_cc0__unc/depth.npz",
+          "sha256": "19b7d0b5061877915c625385b37b3c8be034519f312d586b63e5d03a3177db3c"
+        },
+        "labels": {
+          "path": "default/p007_landscape_cc0/labels.npy",
+          "sha256": "af64caccf5f23c66204b4321680910ca80eaf74c7000ae3b1ca535736132114f"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "19b7d0b5061877915c625385b37b3c8be034519f312d586b63e5d03a3177db3c",
+          "bytes": 6276131
+        },
+        "labels.npz": {
+          "sha256": "148294621cbfbd9d8561d341e4648aa9dea8b91b6b801432a078ad8e11e0e6e9",
+          "bytes": 7817
+        },
+        "graph.json": {
+          "sha256": "160bd36dd6dbeb616d32cf377c53e838208f5f0f2b8ed47e01fa0befbbeb8282",
+          "bytes": 5347
+        },
+        "assignment.json": {
+          "sha256": "b7d773fe0ef99580561a7694d4f44fec69a0b748b2011152659128cc5a846c8a",
+          "bytes": 803
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 10,
+      "n_regions": 10,
+      "n_edges": {
+        "adj": 7,
+        "nonadj": 4,
+        "undecided": 2
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 3,
+        "all": 4
+      }
+    },
+    "p008_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p008_landscape_cc0__unc/depth.npz",
+          "sha256": "03eb91de1fc5a17ca43352694a0f7d8d8f6b37757b3e849131d338bfc8dbba79"
+        },
+        "labels": {
+          "path": "default/p008_landscape_cc0/labels.npy",
+          "sha256": "864df39d78255552b472a6efe9814c2893b0796ae67aa1e936f3d57678a79380"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "03eb91de1fc5a17ca43352694a0f7d8d8f6b37757b3e849131d338bfc8dbba79",
+          "bytes": 6035597
+        },
+        "labels.npz": {
+          "sha256": "c93816689d90d99d32fc5abda60f7623b96a180eac254d0284d61ec76b454802",
+          "bytes": 5735
+        },
+        "graph.json": {
+          "sha256": "6901722d584d8816699300044bf175aafdad00066eff41c1915708b8a230c043",
+          "bytes": 5024
+        },
+        "assignment.json": {
+          "sha256": "bbcccff927165b6c5657aa65a3e3cca173a18765d224e71ef8d6efb36009e02d",
+          "bytes": 837
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 13,
+      "n_regions": 11,
+      "n_edges": {
+        "adj": 6,
+        "nonadj": 1,
+        "undecided": 5
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 3,
+        "all": 3
+      }
+    },
+    "p009_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p009_landscape_cc0__unc/depth.npz",
+          "sha256": "325759a8a3ab9f9cc6b33a99324207ecdee7930cea231f2254de95b9dacca8fd"
+        },
+        "labels": {
+          "path": "default/p009_landscape_cc0/labels.npy",
+          "sha256": "88ba444838b1ed45105229c7c05faeec89d61635e10c5bb33fc80703f58e6320"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "325759a8a3ab9f9cc6b33a99324207ecdee7930cea231f2254de95b9dacca8fd",
+          "bytes": 5384162
+        },
+        "labels.npz": {
+          "sha256": "889b493f71f33417e720ce24bdf8013d094a4e7b92c648827cd81e29fa8064a7",
+          "bytes": 17492
+        },
+        "graph.json": {
+          "sha256": "b6dc25da4c11afebceaaba70c753f7dd59a8a2f524c00ec67bcd440d57812bca",
+          "bytes": 43834
+        },
+        "assignment.json": {
+          "sha256": "3b04d1b0b3159e377a578b40a848ea5bd72e5d145652e12f8844f73455010662",
+          "bytes": 1485
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 63,
+      "n_regions": 30,
+      "n_edges": {
+        "adj": 33,
+        "nonadj": 111,
+        "undecided": 29
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 6,
+        "all": 11
+      }
+    },
+    "p010_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p010_landscape_cc0__unc/depth.npz",
+          "sha256": "3391dd3d8cdd94575fe7537efd6169ad0131efa1aecb21845167314a2f0cb87f"
+        },
+        "labels": {
+          "path": "default/p010_landscape_cc0/labels.npy",
+          "sha256": "74519fa5535af7916bac6e5e69e7c073a59027f6c74895a055e92fc789b48c91"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "3391dd3d8cdd94575fe7537efd6169ad0131efa1aecb21845167314a2f0cb87f",
+          "bytes": 4630460
+        },
+        "labels.npz": {
+          "sha256": "e00405466431ec6fc2b3ab42a6a5fb2a30b5ed744b37079955820f00f610ed33",
+          "bytes": 12702
+        },
+        "graph.json": {
+          "sha256": "c447324f587d0b08aa607fd91e6790c3308fff19762d4d09635d13877c7f3817",
+          "bytes": 22795
+        },
+        "assignment.json": {
+          "sha256": "c4ee8a563ccba76c05360fd29813631a880367a963dd1e5c0c81e54ac1e4f3fb",
+          "bytes": 1313
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 34,
+      "n_regions": 25,
+      "n_edges": {
+        "adj": 24,
+        "nonadj": 40,
+        "undecided": 16
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 6
+      }
+    },
+    "p011_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p011_portrait_cc0__unc/depth.npz",
+          "sha256": "9fbb042aad5574f25c87996736addff070b6b7e7f9352776df9a92bcd1fe8157"
+        },
+        "labels": {
+          "path": "default/p011_portrait_cc0/labels.npy",
+          "sha256": "7c470ea7781e01fea08f5fe1198fbc7f8f290a8769182681284f498a72b44755"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "9fbb042aad5574f25c87996736addff070b6b7e7f9352776df9a92bcd1fe8157",
+          "bytes": 6266215
+        },
+        "labels.npz": {
+          "sha256": "24400cfd6182416df1993442e2b802805d1860a566a64c885404f4854378ce09",
+          "bytes": 14823
+        },
+        "graph.json": {
+          "sha256": "55029e9ee928ea6b956f71c7b4aa2ff1a2e68d9dcfe8e921e491de416cd8ed10",
+          "bytes": 9175
+        },
+        "assignment.json": {
+          "sha256": "a002fd3981f46a43e2fa0cc6a8239dd16e4fe00114cd76193aac0af6d938c961",
+          "bytes": 868
+        }
+      },
+      "size_hw": [
+        1024,
+        683
+      ],
+      "n_regions_raw": 12,
+      "n_regions": 12,
+      "n_edges": {
+        "adj": 17,
+        "nonadj": 9,
+        "undecided": 2
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 4
+      }
+    },
+    "p012_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p012_portrait_cc0__unc/depth.npz",
+          "sha256": "5159b26d7a105abef3b363967ab18c4e21cb5bd4018060b636f95a70df81bf81"
+        },
+        "labels": {
+          "path": "default/p012_portrait_cc0/labels.npy",
+          "sha256": "0366167abbd4b8a3b21f5abb29226f68c5d681f11504f084dbcd0cce5259738d"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "5159b26d7a105abef3b363967ab18c4e21cb5bd4018060b636f95a70df81bf81",
+          "bytes": 6125801
+        },
+        "labels.npz": {
+          "sha256": "fcea2a2dfdca0b8b154cd41f474f2e6f5836a77741c84d10740d7692d9eec5b4",
+          "bytes": 19242
+        },
+        "graph.json": {
+          "sha256": "7c80d687ca68064e829987a276567d1a36219d6fe38f7da87ff74109f3ba598f",
+          "bytes": 21676
+        },
+        "assignment.json": {
+          "sha256": "9247818af8f043458bd74fa68efb8c849e59ff3db2eb9b99512d92da2ad2127c",
+          "bytes": 1110
+        }
+      },
+      "size_hw": [
+        1024,
+        683
+      ],
+      "n_regions_raw": 35,
+      "n_regions": 19,
+      "n_edges": {
+        "adj": 26,
+        "nonadj": 44,
+        "undecided": 7
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 8,
+        "all": 13
+      }
+    },
+    "p013_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p013_portrait_cc0__unc/depth.npz",
+          "sha256": "210575bf90606a68a281da7d9865cf7edb876a7dbc2744b52840ad9e74cc6234"
+        },
+        "labels": {
+          "path": "default/p013_portrait_cc0/labels.npy",
+          "sha256": "bfabd2b71b7ff7ad4c52c587eb8049ec1e54b59afdaa32ea8bfd6e4b64f73d99"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "210575bf90606a68a281da7d9865cf7edb876a7dbc2744b52840ad9e74cc6234",
+          "bytes": 6201519
+        },
+        "labels.npz": {
+          "sha256": "1fa047a9a130e6c1343bd991c78392df433b916cbf5fd1ec7143a5cd6e93f08f",
+          "bytes": 5630
+        },
+        "graph.json": {
+          "sha256": "85721f253f37d2e3ad6a02384da91db2239e16fd63ec8cb67f92d8735a86a3e8",
+          "bytes": 7365
+        },
+        "assignment.json": {
+          "sha256": "72e3f8af49551bd64784ac3a59109b40efb55d798ca0ff87ff11c9f908d0fb86",
+          "bytes": 902
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 13,
+      "n_regions": 13,
+      "n_edges": {
+        "adj": 5,
+        "nonadj": 9,
+        "undecided": 7
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 3,
+        "all": 5
+      }
+    },
+    "p014_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p014_portrait_cc0__unc/depth.npz",
+          "sha256": "90c0595a3e90e0979f04f116e4614ff743c75582eb5c61af14979d1646b29fe5"
+        },
+        "labels": {
+          "path": "default/p014_portrait_cc0/labels.npy",
+          "sha256": "b4cb04c351b145ab250281db51068eeaa353d3a5c07f16bd6b3c152988b1ba89"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "90c0595a3e90e0979f04f116e4614ff743c75582eb5c61af14979d1646b29fe5",
+          "bytes": 5911490
+        },
+        "labels.npz": {
+          "sha256": "e15d21e1cba244e92f4d3418e49ebf4a0711fee10f5a0dbaf54d889e15c5a796",
+          "bytes": 5796
+        },
+        "graph.json": {
+          "sha256": "b650b239b908f84da7dca5dc1d027b81a325c91722613751ad2365cb8fc38a84",
+          "bytes": 5489
+        },
+        "assignment.json": {
+          "sha256": "4d37d52babe83fec0e50be7767f51bbf1b29f610c4c8a8ddffb96af9259b19f6",
+          "bytes": 768
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 11,
+      "n_regions": 9,
+      "n_edges": {
+        "adj": 5,
+        "nonadj": 7,
+        "undecided": 3
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 2,
+        "all": 5
+      }
+    },
+    "p015_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p015_portrait_cc0__unc/depth.npz",
+          "sha256": "54e38eb51ce12835d4199ce1d7e972f27c994346e4b2091dc4340ee37240bf02"
+        },
+        "labels": {
+          "path": "default/p015_portrait_cc0/labels.npy",
+          "sha256": "601454d92c93e9615c3d16bbf65d2d0b5a0cfbe5f5ef2f339503516306af00ca"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "54e38eb51ce12835d4199ce1d7e972f27c994346e4b2091dc4340ee37240bf02",
+          "bytes": 5379879
+        },
+        "labels.npz": {
+          "sha256": "86df104b7739e40737201d3331d89d3af74f57354121666f4736a2902a321cc9",
+          "bytes": 13940
+        },
+        "graph.json": {
+          "sha256": "e87891ebb38c6491b41939ed1d9f94d304b30d077b3f39d726afd53af9e3a3e8",
+          "bytes": 30254
+        },
+        "assignment.json": {
+          "sha256": "0a60e3f1d7507bcde83d29c219f743c5370f7d66d62721f481391863dea49434",
+          "bytes": 1481
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 47,
+      "n_regions": 30,
+      "n_edges": {
+        "adj": 27,
+        "nonadj": 63,
+        "undecided": 19
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 6,
+        "all": 10
+      }
+    },
+    "p016_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p016_portrait_cc0__unc/depth.npz",
+          "sha256": "4fcc960306c4773ab26adb3c119ea9499dcf8842f8a8856ae503f3df8269a3f7"
+        },
+        "labels": {
+          "path": "default/p016_portrait_cc0/labels.npy",
+          "sha256": "b1910f54f4d9da620d63c8058efffee577e18798422877c7265a2d2f49a95899"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "4fcc960306c4773ab26adb3c119ea9499dcf8842f8a8856ae503f3df8269a3f7",
+          "bytes": 6057102
+        },
+        "labels.npz": {
+          "sha256": "12005ee264abf44ff9e1740d35d2280caac765ceb99bfe4fb132a87d257abccb",
+          "bytes": 11137
+        },
+        "graph.json": {
+          "sha256": "8e358028521dfe898a61220f4e73277c33fcd2b99460af9fcd10aaf663a20c5e",
+          "bytes": 17931
+        },
+        "assignment.json": {
+          "sha256": "d2b084db2fb1bff3fbb76ffb96de0fc77b7b145c3b997a2d5d9afa87de77bd83",
+          "bytes": 1072
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 27,
+      "n_regions": 18,
+      "n_edges": {
+        "adj": 14,
+        "nonadj": 39,
+        "undecided": 10
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 8
+      }
+    },
+    "p017_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p017_portrait_cc0__unc/depth.npz",
+          "sha256": "f0ca88a01eee7c9edd887fbd7a39b17f8ead4cd752f0d8a67b3ef9ada0c60c12"
+        },
+        "labels": {
+          "path": "default/p017_portrait_cc0/labels.npy",
+          "sha256": "71ce08b906391c0ee1d65f712ef94c70c8ca100b9f46f47ef8dea58cdb38fde7"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "f0ca88a01eee7c9edd887fbd7a39b17f8ead4cd752f0d8a67b3ef9ada0c60c12",
+          "bytes": 5337314
+        },
+        "labels.npz": {
+          "sha256": "04b65f22d808b2e9796aa48790852c67a69736c5b7c03cb3931e8cd94d4feb7e",
+          "bytes": 12784
+        },
+        "graph.json": {
+          "sha256": "60b36d0e0cd89d7e689c53eb5bbd27abd0b9e06f0bfd9089ea47af3af9876127",
+          "bytes": 40242
+        },
+        "assignment.json": {
+          "sha256": "36de17855147682bc166094c9bc02de2797825dadad36a9e4ef149b3f4713044",
+          "bytes": 1480
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 43,
+      "n_regions": 30,
+      "n_edges": {
+        "adj": 33,
+        "nonadj": 106,
+        "undecided": 7
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 7
+      }
+    },
+    "p018_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p018_portrait_cc0__unc/depth.npz",
+          "sha256": "3ad3fcd5d7599bdfca619f2cc7c9024fa69983bef32bfc939d619342679d3a92"
+        },
+        "labels": {
+          "path": "default/p018_portrait_cc0/labels.npy",
+          "sha256": "d94cc7aa4aa15cfce3c0954fc27dd34780128063e49aba1e78f209632e7ddcd3"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "3ad3fcd5d7599bdfca619f2cc7c9024fa69983bef32bfc939d619342679d3a92",
+          "bytes": 5581537
+        },
+        "labels.npz": {
+          "sha256": "02bdb278fb6e54eea08d63de5492a21c937f5507cb65005491018fee585e2b33",
+          "bytes": 6165
+        },
+        "graph.json": {
+          "sha256": "194e3e4b582eb0c244c6399ee95c0d5dbe2bad59777c6e497b4ee1971d80893b",
+          "bytes": 7813
+        },
+        "assignment.json": {
+          "sha256": "8fd26f59f44e11031854352a75bc527ff90242eafdc6ad83f671801646319799",
+          "bytes": 800
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 12,
+      "n_regions": 10,
+      "n_edges": {
+        "adj": 5,
+        "nonadj": 14,
+        "undecided": 7
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 3,
+        "all": 5
+      }
+    },
+    "p019_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p019_portrait_cc0__unc/depth.npz",
+          "sha256": "920dca790a0cfdd7a3a9851c2058ab048dc43cc592e2946ec6b6cf25b09d1f26"
+        },
+        "labels": {
+          "path": "default/p019_portrait_cc0/labels.npy",
+          "sha256": "e1a4e05e382fa7cd3a8021a02d0c6e5c78c1c079613440e69fc1058c2c6c6ca1"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "920dca790a0cfdd7a3a9851c2058ab048dc43cc592e2946ec6b6cf25b09d1f26",
+          "bytes": 5903028
+        },
+        "labels.npz": {
+          "sha256": "c82c4ee395569db8a0f0b51e179c0b6be76d4c7817b802e5477e5ba26657fd8d",
+          "bytes": 18852
+        },
+        "graph.json": {
+          "sha256": "cfd2132c632fbdf51965123c4e2e3042741c448a5dad4d924ee13eb04d4791cc",
+          "bytes": 24670
+        },
+        "assignment.json": {
+          "sha256": "31d2ab7c78b2347ab1a2e1c6c69c3060854710c3ac13eb713982939b1226726f",
+          "bytes": 1383
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 52,
+      "n_regions": 27,
+      "n_edges": {
+        "adj": 15,
+        "nonadj": 51,
+        "undecided": 24
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 12
+      }
+    },
+    "p020_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p020_portrait_cc0__unc/depth.npz",
+          "sha256": "0e27e634ff6c12918132d9f34c66fbfbafbb3c2dd3848bbb668e78adc44b0042"
+        },
+        "labels": {
+          "path": "default/p020_portrait_cc0/labels.npy",
+          "sha256": "b3c6601c2a30ab3c7c0ad757492f799ee1deab6fc697534936d58d6de3a71ae7"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "0e27e634ff6c12918132d9f34c66fbfbafbb3c2dd3848bbb668e78adc44b0042",
+          "bytes": 5911230
+        },
+        "labels.npz": {
+          "sha256": "f134b7fab08a27e456d5a9f1bc6da86b6793d5692a2cb716a95390d227b2889e",
+          "bytes": 11551
+        },
+        "graph.json": {
+          "sha256": "9ed688f6cfd72d9d589e059ad53d7521070395e1f64c57a78d05194f62a611a6",
+          "bytes": 15908
+        },
+        "assignment.json": {
+          "sha256": "41725d2264a2bb0d6be4a0a8660804c7d8f96cdd170c7a5018fba97ef5fe2f9c",
+          "bytes": 1141
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 27,
+      "n_regions": 20,
+      "n_edges": {
+        "adj": 18,
+        "nonadj": 28,
+        "undecided": 3
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 10
+      }
+    },
+    "p021_indoor_cc0": {
+      "labels_source": "c_map",
+      "inputs": {
+        "depth": {
+          "path": "p021_indoor_cc0__unc/depth.npz",
+          "sha256": "d118fe580b34ea083d9a4957e967b6c6c5ea8bad8299dddcf9688a3c52110986"
+        },
+        "labels": {
+          "path": "c_map/p021_indoor_cc0/labels.npy",
+          "sha256": "c940ff3c20f85068ecf9d6a433b76a09617e2a914c0403b2b9d3997d31805d34"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "d118fe580b34ea083d9a4957e967b6c6c5ea8bad8299dddcf9688a3c52110986",
+          "bytes": 5680475
+        },
+        "labels.npz": {
+          "sha256": "a1aa117f6894192ae1cd34034f11c8b5bbcaf628d0cbf427ef3a190b2b8a884a",
+          "bytes": 15300
+        },
+        "graph.json": {
+          "sha256": "43b2d881ffb61e83706ad58d8b1e82a67ebde201c9a67d25cd186c51ce23899d",
+          "bytes": 64495
+        },
+        "assignment.json": {
+          "sha256": "ea507f5bc35dd335398717931367309919886a98667c04384aeb00ddb6653c76",
+          "bytes": 1695
+        }
+      },
+      "size_hw": [
+        603,
+        1024
+      ],
+      "n_regions_raw": null,
+      "n_regions": 36,
+      "n_edges": {
+        "adj": 58,
+        "nonadj": 178,
+        "undecided": 12
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 9,
+        "all": 18
+      }
+    },
+    "p022_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p022_indoor_cc0__unc/depth.npz",
+          "sha256": "fbdc2ad822dadbd71d38dc94a05f8ba1b2c230e3e9acd46c61c02d3f8c1d34b1"
+        },
+        "labels": {
+          "path": "default/p022_indoor_cc0/labels.npy",
+          "sha256": "5d4a872b62f91a0669b16d6a56d1eba6bd65922669f10eb849b5e88cb557b526"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "fbdc2ad822dadbd71d38dc94a05f8ba1b2c230e3e9acd46c61c02d3f8c1d34b1",
+          "bytes": 6188347
+        },
+        "labels.npz": {
+          "sha256": "c338ac52be54abd69076ff467a521d1e0bae60cb713ea0b7be7eb748c47ba80a",
+          "bytes": 14459
+        },
+        "graph.json": {
+          "sha256": "fecb7f40f6625619f902e7580e3fccddab5a2898b2ec7fda8b7abb18db347a53",
+          "bytes": 24348
+        },
+        "assignment.json": {
+          "sha256": "f1d53a04d8adeed74d10958dc4e08b7dc3f4969b4ff6846c52f99a0f3a0ad40d",
+          "bytes": 1202
+        }
+      },
+      "size_hw": [
+        708,
+        1024
+      ],
+      "n_regions_raw": 33,
+      "n_regions": 22,
+      "n_edges": {
+        "adj": 8,
+        "nonadj": 63,
+        "undecided": 20
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 8
+      }
+    },
+    "p023_indoor_cc0": {
+      "labels_source": "c_map",
+      "inputs": {
+        "depth": {
+          "path": "p023_indoor_cc0__unc/depth.npz",
+          "sha256": "4fe92e55ab376eeec3f177c254bd94fb9aa74e89eba39fdf46b537e743634620"
+        },
+        "labels": {
+          "path": "c_map/p023_indoor_cc0/labels.npy",
+          "sha256": "c57d2277127c3dd59082d19bd33cc34ec107b6047182e55bde316a67401bcf2d"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "4fe92e55ab376eeec3f177c254bd94fb9aa74e89eba39fdf46b537e743634620",
+          "bytes": 6169662
+        },
+        "labels.npz": {
+          "sha256": "2e250bd6899c2719310e8dabc5d5ab90938aaf2091bef0a593314be152e1ddd5",
+          "bytes": 18600
+        },
+        "graph.json": {
+          "sha256": "cedb6f9ebff6ff57bfbef0e38fcb0808feb23a198e4893bf67d6abacba352ae3",
+          "bytes": 125579
+        },
+        "assignment.json": {
+          "sha256": "5d0f8b35ceebfcaf2d687d2603207fcfee1ac2c371497d7cce8623f4741f73b6",
+          "bytes": 2513
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": null,
+      "n_regions": 60,
+      "n_edges": {
+        "adj": 124,
+        "nonadj": 346,
+        "undecided": 25
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 4
+      },
+      "n_sheets": {
+        "adj": 8,
+        "all": 15
+      }
+    },
+    "p024_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p024_indoor_cc0__unc/depth.npz",
+          "sha256": "6de1145d687e5d301abf7234318eb9941f3b483490cd7ba58931278fc75745ea"
+        },
+        "labels": {
+          "path": "default/p024_indoor_cc0/labels.npy",
+          "sha256": "b322629d7fa7ae8e77b71ad19b2c2d0b2d8f8c7b16988bfd3884cc1162f5e37b"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "6de1145d687e5d301abf7234318eb9941f3b483490cd7ba58931278fc75745ea",
+          "bytes": 5699279
+        },
+        "labels.npz": {
+          "sha256": "cbfc21f62daf05148fe7f92a79b748369c44a53cc0d6ad2f435a1d7b5d935981",
+          "bytes": 16901
+        },
+        "graph.json": {
+          "sha256": "3536964746d49730145661cc3ca209c90c5f2e294847d2f1045ec1ae45136b98",
+          "bytes": 63869
+        },
+        "assignment.json": {
+          "sha256": "7deadd1029839735dbe5683e42b3d354820b4080f954df0f46d0ec8353f16d72",
+          "bytes": 1950
+        }
+      },
+      "size_hw": [
+        576,
+        1024
+      ],
+      "n_regions_raw": 61,
+      "n_regions": 44,
+      "n_edges": {
+        "adj": 56,
+        "nonadj": 161,
+        "undecided": 26
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 6,
+        "all": 9
+      }
+    },
+    "p025_indoor_cc0": {
+      "labels_source": "c_map",
+      "inputs": {
+        "depth": {
+          "path": "p025_indoor_cc0__unc/depth.npz",
+          "sha256": "ebcb73fc4f9757533d679b1c67570f9db47993bd769004b6bb46635ed43632bf"
+        },
+        "labels": {
+          "path": "c_map/p025_indoor_cc0/labels.npy",
+          "sha256": "304c3803140e61ad487bd76e32a8ccc11634e88f08a25de5bfcc950ada42ce29"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "ebcb73fc4f9757533d679b1c67570f9db47993bd769004b6bb46635ed43632bf",
+          "bytes": 6170405
+        },
+        "labels.npz": {
+          "sha256": "9244a0bb9a5f24e5e230046bfff4257cb62c407a52efc0e9cc09edf3591f0b81",
+          "bytes": 27413
+        },
+        "graph.json": {
+          "sha256": "c2b6e5ea2d8465b68a8aa2ec647206ce44a7d20d5e843cb719d93770e6027020",
+          "bytes": 201090
+        },
+        "assignment.json": {
+          "sha256": "f9be92bdee49476d6f24acdbbb96335e906ba859d332b471e6c6666a929c5e35",
+          "bytes": 3539
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": null,
+      "n_regions": 89,
+      "n_edges": {
+        "adj": 135,
+        "nonadj": 605,
+        "undecided": 65
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 3
+      },
+      "n_sheets": {
+        "adj": 10,
+        "all": 26
+      }
+    },
+    "p026_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p026_indoor_cc0__unc/depth.npz",
+          "sha256": "58640e042e5380919233777d1c28cd27d8c3923fb4a8fef1498641a6954978ab"
+        },
+        "labels": {
+          "path": "default/p026_indoor_cc0/labels.npy",
+          "sha256": "42d1a1d8335612844919b8a41ce728f9103e38eb2ee023e02cf6c383808028c7"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "58640e042e5380919233777d1c28cd27d8c3923fb4a8fef1498641a6954978ab",
+          "bytes": 5963786
+        },
+        "labels.npz": {
+          "sha256": "26fe442e89606db59f8d8c4b2b833f8fd7458e75986bf391128f88d824444f60",
+          "bytes": 17816
+        },
+        "graph.json": {
+          "sha256": "ea3e54cb89f6c2f93d819c559597efa1bf2941aaaa6a81d05bfe3ae98a138b2b",
+          "bytes": 44453
+        },
+        "assignment.json": {
+          "sha256": "bdc86c47c422a17934d13db1a0507c4e5bbb6ab9f042be90a37419ba6dc6b8c4",
+          "bytes": 1615
+        }
+      },
+      "size_hw": [
+        666,
+        1024
+      ],
+      "n_regions_raw": 51,
+      "n_regions": 34,
+      "n_edges": {
+        "adj": 50,
+        "nonadj": 99,
+        "undecided": 16
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 10,
+        "all": 13
+      }
+    },
+    "p027_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p027_indoor_cc0__unc/depth.npz",
+          "sha256": "cb7f93ba3fb9b2efe1f7bd5c2b383fccc1c3236d26143c67b885314d61a4d759"
+        },
+        "labels": {
+          "path": "default/p027_indoor_cc0/labels.npy",
+          "sha256": "0e85d1e2bca1fddc2689c4165ffcc7622084d27ee8779820bb9187db06125c18"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "cb7f93ba3fb9b2efe1f7bd5c2b383fccc1c3236d26143c67b885314d61a4d759",
+          "bytes": 5619245
+        },
+        "labels.npz": {
+          "sha256": "b1349a245dfd5f239eea9755ed8bfae3a253aa81fef8fc763dcec5475520839f",
+          "bytes": 15247
+        },
+        "graph.json": {
+          "sha256": "a0a0b3d5cd6bcbb841b5cafe6f95b932d42fd20062615e91aae8be8c7038ca84",
+          "bytes": 27646
+        },
+        "assignment.json": {
+          "sha256": "0bacd408d16c91e3329970c0ee78b8b990519cf2ac8563e1d12c33f14af64a07",
+          "bytes": 1304
+        }
+      },
+      "size_hw": [
+        580,
+        1024
+      ],
+      "n_regions_raw": 35,
+      "n_regions": 25,
+      "n_edges": {
+        "adj": 22,
+        "nonadj": 62,
+        "undecided": 17
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 9
+      }
+    },
+    "p028_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p028_indoor_cc0__unc/depth.npz",
+          "sha256": "bb5f229de6cdfe698cc900db004a7c94b4929b7c61c8e30cb832b03269e4432c"
+        },
+        "labels": {
+          "path": "default/p028_indoor_cc0/labels.npy",
+          "sha256": "7f7c91de5784165772adb6455d2a54c11bac08ce4b91354dd2e6a28620be68fd"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "bb5f229de6cdfe698cc900db004a7c94b4929b7c61c8e30cb832b03269e4432c",
+          "bytes": 5984485
+        },
+        "labels.npz": {
+          "sha256": "7992b42b283be3b2ea3b0c5afc823f533ca839a943a9355744e32153cf1515f2",
+          "bytes": 22270
+        },
+        "graph.json": {
+          "sha256": "a29299057d67d94e9eb0480f6ad61ef263ad8243fb6d8e92056c5507e5eb629a",
+          "bytes": 123360
+        },
+        "assignment.json": {
+          "sha256": "931d11223fe1e8df1c1d8c6452436e55d3c4ee40d84c6623890e6309240152b0",
+          "bytes": 3035
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 108,
+      "n_regions": 75,
+      "n_edges": {
+        "adj": 60,
+        "nonadj": 339,
+        "undecided": 107
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 7,
+        "all": 19
+      }
+    },
+    "p029_indoor_cc0": {
+      "labels_source": "c_map",
+      "inputs": {
+        "depth": {
+          "path": "p029_indoor_cc0__unc/depth.npz",
+          "sha256": "4e6dd98e0e6a905e4c6d9265cb0f87f311afdf249c639bcdfd0d73b443457600"
+        },
+        "labels": {
+          "path": "c_map/p029_indoor_cc0/labels.npy",
+          "sha256": "fba2358974cb9535b0ef0b57ab4cf5d119f41c5bee74d4eba139dfb98868afdf"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "4e6dd98e0e6a905e4c6d9265cb0f87f311afdf249c639bcdfd0d73b443457600",
+          "bytes": 6064208
+        },
+        "labels.npz": {
+          "sha256": "3403095beb446e78c256f1b0604e7831616683e50cde8e323e72ad75fb37ce6a",
+          "bytes": 21228
+        },
+        "graph.json": {
+          "sha256": "ba257be79f28829beacbe98ffad815d9f8b2cff24d79be8ee150018ea4c5e04c",
+          "bytes": 158101
+        },
+        "assignment.json": {
+          "sha256": "777d84f2d924b82790aac375bee4e7bcc8ba5168bcbeefbff71a8d24f375f74b",
+          "bytes": 2772
+        }
+      },
+      "size_hw": [
+        676,
+        1024
+      ],
+      "n_regions_raw": null,
+      "n_regions": 68,
+      "n_edges": {
+        "adj": 137,
+        "nonadj": 461,
+        "undecided": 35
+      },
+      "n_cyclic_components": {
+        "adj": 2,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 9,
+        "all": 13
+      }
+    },
+    "p030_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p030_indoor_cc0__unc/depth.npz",
+          "sha256": "71307286af42246fc55b902d51308753204d154e3aab63a427878392f7b4003e"
+        },
+        "labels": {
+          "path": "default/p030_indoor_cc0/labels.npy",
+          "sha256": "2c124b7ababa928c07ff668b8f616ffb8feabdf9af9fd61642d5b8e227db5726"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "71307286af42246fc55b902d51308753204d154e3aab63a427878392f7b4003e",
+          "bytes": 6571817
+        },
+        "labels.npz": {
+          "sha256": "e7d02371f4c505c1ebe6969d995503f8c67ae331a16c92a38208a328da331b72",
+          "bytes": 22928
+        },
+        "graph.json": {
+          "sha256": "78065a04018a67c74e1bcbd8e806f53bd7c872f0298a8d883774c32f15342304",
+          "bytes": 111643
+        },
+        "assignment.json": {
+          "sha256": "ddfa7a69c7faa448f68e55e74add476065a10659b1580a1876202d34a06f388c",
+          "bytes": 3007
+        }
+      },
+      "size_hw": [
+        1024,
+        768
+      ],
+      "n_regions_raw": 87,
+      "n_regions": 75,
+      "n_edges": {
+        "adj": 86,
+        "nonadj": 303,
+        "undecided": 30
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 8,
+        "all": 12
+      }
+    },
+    "p031_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p031_object_cc0__unc/depth.npz",
+          "sha256": "8699b7650636669201ca47ce219e46d978f7803f405530bbfbaab44218acd5e0"
+        },
+        "labels": {
+          "path": "default/p031_object_cc0/labels.npy",
+          "sha256": "09a1b3f18752c88f5e8904a9c0ff2902499b1d0f7a561248092c1124ab9c5d3d"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "8699b7650636669201ca47ce219e46d978f7803f405530bbfbaab44218acd5e0",
+          "bytes": 6298016
+        },
+        "labels.npz": {
+          "sha256": "a9e46d5299a935679401881558bf6edf889054257a0c6d23d3d3df3a3911f184",
+          "bytes": 14937
+        },
+        "graph.json": {
+          "sha256": "34d05d8e741b5b85e3bce3405681933f1c3240debba576f01b94fad519ce8bfa",
+          "bytes": 32890
+        },
+        "assignment.json": {
+          "sha256": "795c939f67d9fd761c198404381cd84f4938f5699758ba8e9650cc46754594da",
+          "bytes": 1509
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 36,
+      "n_regions": 31,
+      "n_edges": {
+        "adj": 43,
+        "nonadj": 61,
+        "undecided": 11
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 10,
+        "all": 9
+      }
+    },
+    "p032_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p032_object_cc0__unc/depth.npz",
+          "sha256": "7a3833134aa81adbe0e049aa84a7fe2e0d0ad39be317beb8f88ef058e563d8f5"
+        },
+        "labels": {
+          "path": "default/p032_object_cc0/labels.npy",
+          "sha256": "eeb85115e183f178c7b0c002ba760c92d41b0b01946bacbee9ea1fb3169e783d"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "7a3833134aa81adbe0e049aa84a7fe2e0d0ad39be317beb8f88ef058e563d8f5",
+          "bytes": 4332165
+        },
+        "labels.npz": {
+          "sha256": "cbcd1d25f0493b0abfc7b47907095a123db287a2c375ae51c73ad5bc2c69411d",
+          "bytes": 10838
+        },
+        "graph.json": {
+          "sha256": "271be36b156d28ea69274512bcef42a989b44a856092f1810d2e9834e0bddabf",
+          "bytes": 10990
+        },
+        "assignment.json": {
+          "sha256": "d83424369cfce08ebba75a7a09dd6aa92ab8a874f3631ca786a0ec823316f9b6",
+          "bytes": 930
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 18,
+      "n_regions": 14,
+      "n_edges": {
+        "adj": 14,
+        "nonadj": 14,
+        "undecided": 9
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 6
+      }
+    },
+    "p033_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p033_object_cc0__unc/depth.npz",
+          "sha256": "c98647eecddb9fbf20243cd260ec89845b3475eb97e9690fdcf00b9a7ed68e44"
+        },
+        "labels": {
+          "path": "default/p033_object_cc0/labels.npy",
+          "sha256": "19bae78d027c68224b354b505a68259e7bab54c500d6dd99e11672bbb62d3bd2"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "c98647eecddb9fbf20243cd260ec89845b3475eb97e9690fdcf00b9a7ed68e44",
+          "bytes": 3966877
+        },
+        "labels.npz": {
+          "sha256": "adaa9889914273f04985d7e43d03a5bed7e8575d7cc3d7a84ba7454dbea428d8",
+          "bytes": 14452
+        },
+        "graph.json": {
+          "sha256": "548b9193752b429e774c5bbc00983803573e135e1c2504ecbae34dfea4114f0b",
+          "bytes": 13853
+        },
+        "assignment.json": {
+          "sha256": "1531e681b4a4f0cf2704b9a001a37b46bb39ea7bc6cbf7a4275b110277ececbb",
+          "bytes": 896
+        }
+      },
+      "size_hw": [
+        1024,
+        768
+      ],
+      "n_regions_raw": 27,
+      "n_regions": 13,
+      "n_edges": {
+        "adj": 15,
+        "nonadj": 28,
+        "undecided": 7
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 7
+      }
+    },
+    "p034_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p034_object_cc0__unc/depth.npz",
+          "sha256": "f65fc319547c833af1866fbc4d8124484dc87a93068bcf55c1b3d2a758e69f66"
+        },
+        "labels": {
+          "path": "default/p034_object_cc0/labels.npy",
+          "sha256": "fc3820112faf6c0cc83b652a77a585261a13b42204316441134814e91c6055aa"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "f65fc319547c833af1866fbc4d8124484dc87a93068bcf55c1b3d2a758e69f66",
+          "bytes": 6246742
+        },
+        "labels.npz": {
+          "sha256": "d26abd7c77e6e4e28497d1f2d1db3f2d8ddefb91d46cc85bd366ce3ddecd391c",
+          "bytes": 14061
+        },
+        "graph.json": {
+          "sha256": "9d4f4a1383598833c735686ee135d09fcc5d918b2f3f671f4e2240fa1d9da144",
+          "bytes": 18089
+        },
+        "assignment.json": {
+          "sha256": "8b68152e37c114a41a776179bed2a9d4e551f6209d23a5c8049ca471e975367e",
+          "bytes": 1134
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 22,
+      "n_regions": 20,
+      "n_edges": {
+        "adj": 15,
+        "nonadj": 36,
+        "undecided": 12
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 9
+      }
+    },
+    "p035_object_cc0": {
+      "labels_source": "c_map",
+      "inputs": {
+        "depth": {
+          "path": "p035_object_cc0__unc/depth.npz",
+          "sha256": "53121d945ffb8494172583300918ee5ffbd7c2fa88412e568871f725664246df"
+        },
+        "labels": {
+          "path": "c_map/p035_object_cc0/labels.npy",
+          "sha256": "44b2d9fdfa8ecd75966c72365e660b787bb52114b44175c539f2101a832309c0"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "53121d945ffb8494172583300918ee5ffbd7c2fa88412e568871f725664246df",
+          "bytes": 6179115
+        },
+        "labels.npz": {
+          "sha256": "a47ce6dae26ad029a639529ce54a054b3cb1f71971ab6fa814819cf81cf75b79",
+          "bytes": 18631
+        },
+        "graph.json": {
+          "sha256": "5d9d3a349d4b7cf8de05ffaaccc002769258fa0b0cd6b0ec7d39fc1cb4efe158",
+          "bytes": 38640
+        },
+        "assignment.json": {
+          "sha256": "048cf913119425b6d6e7d322abd0cfc38ff2cdbbe395c24d160bfdf720b76998",
+          "bytes": 1474
+        }
+      },
+      "size_hw": [
+        666,
+        1024
+      ],
+      "n_regions_raw": null,
+      "n_regions": 30,
+      "n_edges": {
+        "adj": 50,
+        "nonadj": 82,
+        "undecided": 10
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 8,
+        "all": 8
+      }
+    },
+    "p036_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p036_object_cc0__unc/depth.npz",
+          "sha256": "a535ccf19c6844c293af36be2f68f4a2dda527843120bd8e80da8bbea6acbd2d"
+        },
+        "labels": {
+          "path": "default/p036_object_cc0/labels.npy",
+          "sha256": "a851ffac077adaeea8c683fda809f2d3e3f579f0b95a4a970df6aedc6526fd1e"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "a535ccf19c6844c293af36be2f68f4a2dda527843120bd8e80da8bbea6acbd2d",
+          "bytes": 6146258
+        },
+        "labels.npz": {
+          "sha256": "e4fd66392250330a39f0f8dc2ce8b49c5f7642ca654896db84a7164770a04d73",
+          "bytes": 13299
+        },
+        "graph.json": {
+          "sha256": "9a8b178e10c266fd959e120980a5f415115e2249a80648c64327a20a11e8058c",
+          "bytes": 8880
+        },
+        "assignment.json": {
+          "sha256": "92826f0a1b717a507190667d81f6ed573cc5fd3f730239cf708701359a5fb818",
+          "bytes": 896
+        }
+      },
+      "size_hw": [
+        1024,
+        683
+      ],
+      "n_regions_raw": 13,
+      "n_regions": 13,
+      "n_edges": {
+        "adj": 12,
+        "nonadj": 10,
+        "undecided": 5
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 5
+      }
+    },
+    "p037_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p037_object_cc0__unc/depth.npz",
+          "sha256": "7842652488e712794cc399fecc5b6b8b8f902b51db05f9d5e75c756c50274342"
+        },
+        "labels": {
+          "path": "default/p037_object_cc0/labels.npy",
+          "sha256": "728928edebe0f2285f56e2f27dd056481dcc6dc3dcf70d282dffbda923f73a94"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "7842652488e712794cc399fecc5b6b8b8f902b51db05f9d5e75c756c50274342",
+          "bytes": 6353928
+        },
+        "labels.npz": {
+          "sha256": "8f21a9fe50b8f3d4fe3d943616087f60ef7e7ad4d6d8a283030fc35527956a9c",
+          "bytes": 15358
+        },
+        "graph.json": {
+          "sha256": "d22096ee7f630bf65177c56da20b0ce67aef05bfdd02a28988349e04a5c18f77",
+          "bytes": 17970
+        },
+        "assignment.json": {
+          "sha256": "29b31a419e54cd88b5306d86b0a8b27fdf0a71838f7b6ac5ed7b2ac8e509618e",
+          "bytes": 998
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 17,
+      "n_regions": 16,
+      "n_edges": {
+        "adj": 28,
+        "nonadj": 33,
+        "undecided": 1
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 6,
+        "all": 9
+      }
+    },
+    "p038_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p038_object_cc0__unc/depth.npz",
+          "sha256": "be590181792c8ebc8e43f6659e8ff79186576a39ed65f66a955e1c8fb9f2ec4d"
+        },
+        "labels": {
+          "path": "default/p038_object_cc0/labels.npy",
+          "sha256": "a464895eb9ef26f38b8d224390e0cff295861f20c221bcfe16cf399db7261849"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "be590181792c8ebc8e43f6659e8ff79186576a39ed65f66a955e1c8fb9f2ec4d",
+          "bytes": 6757133
+        },
+        "labels.npz": {
+          "sha256": "d3c968f9385b630e1e07ea362e13243e7bc4a0863d428d21665e83dc2c1ca07d",
+          "bytes": 16420
+        },
+        "graph.json": {
+          "sha256": "720a40873997e83c89eee8747aaa5c280b4ab92b98f8c3db91b7e00c24f97546",
+          "bytes": 22733
+        },
+        "assignment.json": {
+          "sha256": "712ff0e09133b7fd1db1dfd6489a0047a1778facfb87b02977acac49f031bac7",
+          "bytes": 1202
+        }
+      },
+      "size_hw": [
+        768,
+        1024
+      ],
+      "n_regions_raw": 31,
+      "n_regions": 22,
+      "n_edges": {
+        "adj": 35,
+        "nonadj": 37,
+        "undecided": 6
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 8,
+        "all": 9
+      }
+    },
+    "p039_object_cc0": {
+      "labels_source": "c_map",
+      "inputs": {
+        "depth": {
+          "path": "p039_object_cc0__unc/depth.npz",
+          "sha256": "f5e6b7dafb4c8483162a7b8ce456098b4587cf1f411552b918bb9d781f49884b"
+        },
+        "labels": {
+          "path": "c_map/p039_object_cc0/labels.npy",
+          "sha256": "c12242092054284a8b214277f4967f785bf95cbfcdbfe1c991e31ac50dccdfde"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "f5e6b7dafb4c8483162a7b8ce456098b4587cf1f411552b918bb9d781f49884b",
+          "bytes": 6157797
+        },
+        "labels.npz": {
+          "sha256": "2fb22c4631eb5a95337e0d7869516a82b130d59003432aab0a9bb63537388554",
+          "bytes": 22845
+        },
+        "graph.json": {
+          "sha256": "dd8a334be56608e3662808e6574e3ff299442ce6d640011d776bfa5dc996928d",
+          "bytes": 110396
+        },
+        "assignment.json": {
+          "sha256": "92cb04533d138644c929dbe85e7ee76ff9302329f953075688e265b400f67d4b",
+          "bytes": 2548
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": null,
+      "n_regions": 61,
+      "n_edges": {
+        "adj": 84,
+        "nonadj": 305,
+        "undecided": 47
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 3
+      },
+      "n_sheets": {
+        "adj": 9,
+        "all": 17
+      }
+    },
+    "p040_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p040_object_cc0__unc/depth.npz",
+          "sha256": "aa42dd1b427d0f16ff027750ef12b732cf8ca757a5506e0fd133ba3072934362"
+        },
+        "labels": {
+          "path": "default/p040_object_cc0/labels.npy",
+          "sha256": "b10823de3022c7ec79b51527ca03edadce204eb55ee2497f60263a7bfc8c7bf1"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "aa42dd1b427d0f16ff027750ef12b732cf8ca757a5506e0fd133ba3072934362",
+          "bytes": 6152804
+        },
+        "labels.npz": {
+          "sha256": "9ceb8d33844b02577a9bb6d6283764d021fff87b94b7d9811ec443a49af15971",
+          "bytes": 14592
+        },
+        "graph.json": {
+          "sha256": "2f2d9b3b4b2bfa6ee80c6455e8b7da54a9fde842523b3c33a33ef9a8668549aa",
+          "bytes": 14054
+        },
+        "assignment.json": {
+          "sha256": "79c3356bb34e1904d4dae751e2edb0f9241d6a3c8eb9b3e4adaceb5a0be151f7",
+          "bytes": 964
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 24,
+      "n_regions": 15,
+      "n_edges": {
+        "adj": 17,
+        "nonadj": 26,
+        "undecided": 4
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 8
+      }
+    },
+    "p041_object_cc0": {
+      "labels_source": "c_map",
+      "inputs": {
+        "depth": {
+          "path": "p041_object_cc0__unc/depth.npz",
+          "sha256": "fe3f9da98be0f4b3e5ac76a6fd373742d25c31e234458ab8d8dac079d6cc0897"
+        },
+        "labels": {
+          "path": "c_map/p041_object_cc0/labels.npy",
+          "sha256": "3189fda72a8d9701b0ef2491626aec42d587a1d7d25e49355bc3326b104683fb"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "fe3f9da98be0f4b3e5ac76a6fd373742d25c31e234458ab8d8dac079d6cc0897",
+          "bytes": 5972628
+        },
+        "labels.npz": {
+          "sha256": "5b1fd6f44626b3fa910e00c0ebe04acf22db8b2b5a44bda5f1e438b124973e86",
+          "bytes": 26412
+        },
+        "graph.json": {
+          "sha256": "360d501966d809c544699d470c2f51147f621094e9ffef2486b50a86423d6e93",
+          "bytes": 195360
+        },
+        "assignment.json": {
+          "sha256": "0a178d894ba28f6668c8eefd29888ac574a5929ee20ef602d96358b5d7625148",
+          "bytes": 3044
+        }
+      },
+      "size_hw": [
+        685,
+        1024
+      ],
+      "n_regions_raw": null,
+      "n_regions": 75,
+      "n_edges": {
+        "adj": 150,
+        "nonadj": 606,
+        "undecided": 24
+      },
+      "n_cyclic_components": {
+        "adj": 4,
+        "all": 2
+      },
+      "n_sheets": {
+        "adj": 13,
+        "all": 13
+      }
+    },
+    "p042_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p042_object_cc0__unc/depth.npz",
+          "sha256": "5d23ec59d9da9ef95f0d036563ddfc81d6c483308e3985cb84cf260fe29476b3"
+        },
+        "labels": {
+          "path": "default/p042_object_cc0/labels.npy",
+          "sha256": "fe412078f0b70e938a2f5e719c2fc70c02224bb31f54298ed92adef70212a177"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "5d23ec59d9da9ef95f0d036563ddfc81d6c483308e3985cb84cf260fe29476b3",
+          "bytes": 5823207
+        },
+        "labels.npz": {
+          "sha256": "6db36241eb65b372217294053c47498c7efc8f054cd527be31c95b9b8c9b56aa",
+          "bytes": 22235
+        },
+        "graph.json": {
+          "sha256": "234e9109bd07390147daa933afeffca049afdce703e54533975281f22a1e88df",
+          "bytes": 49005
+        },
+        "assignment.json": {
+          "sha256": "755dcc90752e1ee4a06a9ea81ef64360e49a7b669a786693a38714f17d305108",
+          "bytes": 1683
+        }
+      },
+      "size_hw": [
+        685,
+        1024
+      ],
+      "n_regions_raw": 93,
+      "n_regions": 36,
+      "n_edges": {
+        "adj": 55,
+        "nonadj": 112,
+        "undecided": 15
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 3
+      },
+      "n_sheets": {
+        "adj": 7,
+        "all": 12
+      }
+    },
+    "p043_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p043_object_cc0__unc/depth.npz",
+          "sha256": "8e9049afb663501f5dc4472aa6aa707c8205af8734cf5bafd2d2b723a39a51c9"
+        },
+        "labels": {
+          "path": "default/p043_object_cc0/labels.npy",
+          "sha256": "3706673a3da88130414f1ab33d28accc2e1b1e1d1d4e9a12b0c1a9e38f209dfd"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "8e9049afb663501f5dc4472aa6aa707c8205af8734cf5bafd2d2b723a39a51c9",
+          "bytes": 6125631
+        },
+        "labels.npz": {
+          "sha256": "9415deb80207aee34b9e207f9bbd878e6de2403428b6867513a3b0907e89b023",
+          "bytes": 24727
+        },
+        "graph.json": {
+          "sha256": "124d2540161cb90b526892ee995002ed33a5a09e1eb5dccaa2fb6bfe200c2366",
+          "bytes": 149326
+        },
+        "assignment.json": {
+          "sha256": "9314efd42c116fb724553e22cefe49a23422e864d1634b3485a7cbe19c47fe62",
+          "bytes": 3141
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 110,
+      "n_regions": 79,
+      "n_edges": {
+        "adj": 89,
+        "nonadj": 446,
+        "undecided": 59
+      },
+      "n_cyclic_components": {
+        "adj": 2,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 7,
+        "all": 10
+      }
+    },
+    "p044_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p044_object_cc0__unc/depth.npz",
+          "sha256": "2c65974187d126206a5a6add57dcec4185756044196a9464872ebd9923d18348"
+        },
+        "labels": {
+          "path": "default/p044_object_cc0/labels.npy",
+          "sha256": "9ee5958a8bb5172af6a413a93d6f346cba44aef6413e1a64ed5adf8172c2e4c2"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "2c65974187d126206a5a6add57dcec4185756044196a9464872ebd9923d18348",
+          "bytes": 6582641
+        },
+        "labels.npz": {
+          "sha256": "5cd7eb5f016146715982473e9ff327c7d99e669c6eec6b00d4ddd03e67c65181",
+          "bytes": 24813
+        },
+        "graph.json": {
+          "sha256": "4bebafc8beef344ef85e88cbe077141902d209418c95f66bacc8cafff7cb133e",
+          "bytes": 81250
+        },
+        "assignment.json": {
+          "sha256": "8f675300d63467a910c3cd253d86fdb81b4b7042dd408392606124c991cf75ec",
+          "bytes": 2703
+        }
+      },
+      "size_hw": [
+        768,
+        1024
+      ],
+      "n_regions_raw": 87,
+      "n_regions": 65,
+      "n_edges": {
+        "adj": 45,
+        "nonadj": 213,
+        "undecided": 48
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 26
+      }
+    },
+    "p045_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p045_object_cc0__unc/depth.npz",
+          "sha256": "e0483f926a47d6c5f53e3f572f5401f39252e4b81376d68f2d781362cdd1afef"
+        },
+        "labels": {
+          "path": "default/p045_object_cc0/labels.npy",
+          "sha256": "4b197dc6ea429037548b97b66d1ab2b8cf886ca20d999810039a20cb006d5dbc"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "e0483f926a47d6c5f53e3f572f5401f39252e4b81376d68f2d781362cdd1afef",
+          "bytes": 5534918
+        },
+        "labels.npz": {
+          "sha256": "4bbf9141699b1921dce86e4a06ac51a2f5f660a07d7c5b6c928bc3b18d5a8498",
+          "bytes": 11856
+        },
+        "graph.json": {
+          "sha256": "7d0e892da6bfced71d9d684877784af0750c19028c9c3643d0bcbec998d2cdee",
+          "bytes": 33683
+        },
+        "assignment.json": {
+          "sha256": "3451549e3959fddd05ccbe6b6c296df47108f140b2ead3ad61cb410c4913ca72",
+          "bytes": 1577
+        }
+      },
+      "size_hw": [
+        597,
+        1024
+      ],
+      "n_regions_raw": 45,
+      "n_regions": 33,
+      "n_edges": {
+        "adj": 16,
+        "nonadj": 83,
+        "undecided": 23
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 10
+      }
+    },
+    "p046_object_cc0": {
+      "labels_source": "c_map",
+      "inputs": {
+        "depth": {
+          "path": "p046_object_cc0__unc/depth.npz",
+          "sha256": "659df2e818de63ef5e65c209d039bffbb7bb456b76e392127d2e781c68f38996"
+        },
+        "labels": {
+          "path": "c_map/p046_object_cc0/labels.npy",
+          "sha256": "52c8f77491d1abcbd122d11e6fd4275285e9dc92a75fc61b8cefeaf2b088f023"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "659df2e818de63ef5e65c209d039bffbb7bb456b76e392127d2e781c68f38996",
+          "bytes": 6154622
+        },
+        "labels.npz": {
+          "sha256": "be06432a37f2faa41dded72fd6370f30099dafee317c351d48e2a887f86581eb",
+          "bytes": 30471
+        },
+        "graph.json": {
+          "sha256": "6852ae5e355ca5c23b4f7bc0eb6f70b670e9fe315b35cbb9109b6b7d673aa9a1",
+          "bytes": 348360
+        },
+        "assignment.json": {
+          "sha256": "1868984461573a50ff87b0fc41d5e260d71237f60700ab8399d7266f549921e0",
+          "bytes": 4885
+        }
+      },
+      "size_hw": [
+        682,
+        1024
+      ],
+      "n_regions_raw": null,
+      "n_regions": 126,
+      "n_edges": {
+        "adj": 200,
+        "nonadj": 1133,
+        "undecided": 69
+      },
+      "n_cyclic_components": {
+        "adj": 2,
+        "all": 2
+      },
+      "n_sheets": {
+        "adj": 10,
+        "all": 37
+      }
+    },
+    "p047_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p047_object_cc0__unc/depth.npz",
+          "sha256": "a107eb10bf027094eb772079230a2797f3c53c63fc93edd2a3a1fdc5c8e0e647"
+        },
+        "labels": {
+          "path": "default/p047_object_cc0/labels.npy",
+          "sha256": "d71a42e0aced62ab9a210fdb8dc9501adecca67cd472571d09de5dd2b0b787d8"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "a107eb10bf027094eb772079230a2797f3c53c63fc93edd2a3a1fdc5c8e0e647",
+          "bytes": 5891425
+        },
+        "labels.npz": {
+          "sha256": "aff7b81b4bf11bc90735e1c5182a9901c6493260f2c82e49bf0c45a2b9f1a198",
+          "bytes": 12460
+        },
+        "graph.json": {
+          "sha256": "602d517a3defb7ec071dba32ec4d1e4d73815471451160e67bae6a6ab12f4e7d",
+          "bytes": 39964
+        },
+        "assignment.json": {
+          "sha256": "08c530d8331d7f63647f7ce6085ee19c392e7af395167941652c3f0a52f7b6f1",
+          "bytes": 1408
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 30,
+      "n_regions": 28,
+      "n_edges": {
+        "adj": 42,
+        "nonadj": 97,
+        "undecided": 10
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 2
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 11
+      }
+    },
+    "p048_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p048_object_cc0__unc/depth.npz",
+          "sha256": "1bf8342b942ec6ef82bce07b07a132b93f5aa5e0b24a24ee4b8f58f979f51a08"
+        },
+        "labels": {
+          "path": "default/p048_object_cc0/labels.npy",
+          "sha256": "f2270f58a3cdb9be0292b85f619f4055ee2ac9f1c7482d3aa5dc9e87b7f6f202"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "1bf8342b942ec6ef82bce07b07a132b93f5aa5e0b24a24ee4b8f58f979f51a08",
+          "bytes": 6111455
+        },
+        "labels.npz": {
+          "sha256": "5f0deb5b4483ee5064f3b29eb48f0bf2b952e62c24df99fc3cd6adb35c9a88a3",
+          "bytes": 13221
+        },
+        "graph.json": {
+          "sha256": "dca6700050d68c0fadf48d7d4bcf8c0a2ef9e1ef7072dfb35581051b4b01bd2d",
+          "bytes": 27054
+        },
+        "assignment.json": {
+          "sha256": "5a5bf3f04eac601fdce6bb1f8739f7663831cb67aed44babb17e9c759f109d9e",
+          "bytes": 1440
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 40,
+      "n_regions": 29,
+      "n_edges": {
+        "adj": 26,
+        "nonadj": 49,
+        "undecided": 22
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 6
+      }
+    },
+    "p049_object_cc0": {
+      "labels_source": "c_map",
+      "inputs": {
+        "depth": {
+          "path": "p049_object_cc0__unc/depth.npz",
+          "sha256": "f047ff4ca7c2cf3a6feef59ad42866a1e4ef7357e8e9eb0970bf110df54d46c7"
+        },
+        "labels": {
+          "path": "c_map/p049_object_cc0/labels.npy",
+          "sha256": "eb722e4affe0e3ded0717d9f1464a013d3a2a972bf4ebc90dccc230cdb0707f2"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "f047ff4ca7c2cf3a6feef59ad42866a1e4ef7357e8e9eb0970bf110df54d46c7",
+          "bytes": 6138714
+        },
+        "labels.npz": {
+          "sha256": "c7b0d1db89e9060671c8e645ffad76dfc0e29fd6caf9983fbb12ed9c6f4b8c9a",
+          "bytes": 19175
+        },
+        "graph.json": {
+          "sha256": "3a130421e599d8f87a04d1e25cc05f9883b3e0a82689199e05e94d8da12008da",
+          "bytes": 53368
+        },
+        "assignment.json": {
+          "sha256": "55268c8fd2dd73f65aba6885681f486aa55248ba39a0dd3e02b525e94cbf71b2",
+          "bytes": 1610
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": null,
+      "n_regions": 34,
+      "n_edges": {
+        "adj": 61,
+        "nonadj": 129,
+        "undecided": 13
+      },
+      "n_cyclic_components": {
+        "adj": 2,
+        "all": 2
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 7
+      }
+    },
+    "p050_object_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p050_object_cc0__unc/depth.npz",
+          "sha256": "ba758734811de8b061a04e624305af91b2b566c1c91c23d5e1dbb54949a3b788"
+        },
+        "labels": {
+          "path": "default/p050_object_cc0/labels.npy",
+          "sha256": "037921cf9d6d04d5a0f616947a2e0456450b3646b0602b799c59707fef2080c2"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "ba758734811de8b061a04e624305af91b2b566c1c91c23d5e1dbb54949a3b788",
+          "bytes": 6071557
+        },
+        "labels.npz": {
+          "sha256": "2a6c1b66c93929875f52b8d418e1b7113643c8f4473eadf29b3b2f11393de32c",
+          "bytes": 18193
+        },
+        "graph.json": {
+          "sha256": "8ec910ed7ae29871da017def9a3abb12942cae818dca14dc71c3874b057448bd",
+          "bytes": 35226
+        },
+        "assignment.json": {
+          "sha256": "811fa597af0f3a2ff0257f4c088ee26c7db3094d94a3bb9e8ed7db2989da42a9",
+          "bytes": 1615
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 39,
+      "n_regions": 34,
+      "n_edges": {
+        "adj": 31,
+        "nonadj": 73,
+        "undecided": 25
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 6,
+        "all": 12
+      }
+    },
+    "p051_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p051_portrait_cc0__unc/depth.npz",
+          "sha256": "7a4052b1a1a081109c0d76d93a32bd9ed769ed88bf40cb9fe8e6ee743cee9c43"
+        },
+        "labels": {
+          "path": "default/p051_portrait_cc0/labels.npy",
+          "sha256": "10d8fccc97c41346c9045c0de883f0106e40da331e5116534d55fe0c21850e19"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "7a4052b1a1a081109c0d76d93a32bd9ed769ed88bf40cb9fe8e6ee743cee9c43",
+          "bytes": 8083386
+        },
+        "labels.npz": {
+          "sha256": "89534860961e0a3a63ba7f4537bf6f8e607f1a2449b8b39811b6cf9ee143484f",
+          "bytes": 29538
+        },
+        "graph.json": {
+          "sha256": "f3559f711b1abef1e84a387a08569d2bebb93f31345f1aac804fcf38aebb4d39",
+          "bytes": 99512
+        },
+        "assignment.json": {
+          "sha256": "43e0df38e0a3f07821dfb1532578bf996b0210f4803ca59e22e40c7c8275b89d",
+          "bytes": 2910
+        }
+      },
+      "size_hw": [
+        1024,
+        1024
+      ],
+      "n_regions_raw": 105,
+      "n_regions": 72,
+      "n_edges": {
+        "adj": 66,
+        "nonadj": 266,
+        "undecided": 44
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 7,
+        "all": 11
+      }
+    },
+    "p052_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p052_portrait_cc0__unc/depth.npz",
+          "sha256": "f09d7081571f4e8f5d142934a942b020c0e96f130185833d0df9e80bea2100e6"
+        },
+        "labels": {
+          "path": "default/p052_portrait_cc0/labels.npy",
+          "sha256": "a197c13796674aabb9acd207af30da8042953676ac78984eedd64af4ed72dac4"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "f09d7081571f4e8f5d142934a942b020c0e96f130185833d0df9e80bea2100e6",
+          "bytes": 6085742
+        },
+        "labels.npz": {
+          "sha256": "fa6ef1f9f75049f865d49219dbeed61d32d7b8ebe2fd7a4350a015702b29fac7",
+          "bytes": 23041
+        },
+        "graph.json": {
+          "sha256": "375ae1cdf6d33cff9c2303a59b4b5eeb282bc6ffe76d084845aca7f8b2d85818",
+          "bytes": 91995
+        },
+        "assignment.json": {
+          "sha256": "857b177c1ace5b2ca5896d496e92a3481f15075536f650733066df808a409fa5",
+          "bytes": 2293
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 151,
+      "n_regions": 53,
+      "n_edges": {
+        "adj": 62,
+        "nonadj": 262,
+        "undecided": 39
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 9,
+        "all": 13
+      }
+    },
+    "p053_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p053_portrait_cc0__unc/depth.npz",
+          "sha256": "64ac4c4b7cdb4f4435dd755ad1b79f6c2b432cc1712fb445e1c8b349da5dd384"
+        },
+        "labels": {
+          "path": "default/p053_portrait_cc0/labels.npy",
+          "sha256": "c71f1490a9a11f256292a6b0ed5eb14f4d3d80e5347cf24a95c520d5cde7fac8"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "64ac4c4b7cdb4f4435dd755ad1b79f6c2b432cc1712fb445e1c8b349da5dd384",
+          "bytes": 6247062
+        },
+        "labels.npz": {
+          "sha256": "9b19e695531c7166102042c49683d54093dcc27095b3202c5ae172237cfaaa27",
+          "bytes": 19989
+        },
+        "graph.json": {
+          "sha256": "2d11794cb35878c2ae6bc29a1b5864a2d79eadfd3ac8b6d14d6ec26edb8dbd22",
+          "bytes": 45398
+        },
+        "assignment.json": {
+          "sha256": "68f5308001426ff3d0b70f85f982a0a3b22f4aec995bd5d42bb7f25d01b0984f",
+          "bytes": 1758
+        }
+      },
+      "size_hw": [
+        685,
+        1024
+      ],
+      "n_regions_raw": 63,
+      "n_regions": 38,
+      "n_edges": {
+        "adj": 38,
+        "nonadj": 109,
+        "undecided": 19
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 12
+      }
+    },
+    "p054_portrait_cc0": {
+      "labels_source": "c_map",
+      "inputs": {
+        "depth": {
+          "path": "p054_portrait_cc0__unc/depth.npz",
+          "sha256": "bf7a0c760b2e90d4a328bbe183003879ff5046089a5b05bf7ffd76d5e1fd5027"
+        },
+        "labels": {
+          "path": "c_map/p054_portrait_cc0/labels.npy",
+          "sha256": "9960a158a11396cab594961380f83885acd5ad9b8f5a4da41a31dde3539aaff2"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "bf7a0c760b2e90d4a328bbe183003879ff5046089a5b05bf7ffd76d5e1fd5027",
+          "bytes": 5775353
+        },
+        "labels.npz": {
+          "sha256": "d1cb3f07abd69d762c087e923ee028ca95b022019a642101a0c8ebea3faa26fc",
+          "bytes": 13448
+        },
+        "graph.json": {
+          "sha256": "63d959cbe51aeda9f3b8b2642fb32acce8f537b9c51098f5aba1463b2c8c0601",
+          "bytes": 34099
+        },
+        "assignment.json": {
+          "sha256": "47732126cc6f876d3aadd11a489364a994eb86bf8a65f0001551464165e57b0d",
+          "bytes": 1282
+        }
+      },
+      "size_hw": [
+        617,
+        1024
+      ],
+      "n_regions_raw": null,
+      "n_regions": 24,
+      "n_edges": {
+        "adj": 47,
+        "nonadj": 72,
+        "undecided": 8
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 6,
+        "all": 12
+      }
+    },
+    "p055_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p055_indoor_cc0__unc/depth.npz",
+          "sha256": "591f58990d959c8a82fd93ff97029e8cd4e9e327761a3edad032e0c4e1fb5d40"
+        },
+        "labels": {
+          "path": "default/p055_indoor_cc0/labels.npy",
+          "sha256": "93b27038a0cf9caaabdb086e013d908f72e48d906e9f786741f6dba1cee3e36b"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "591f58990d959c8a82fd93ff97029e8cd4e9e327761a3edad032e0c4e1fb5d40",
+          "bytes": 7591635
+        },
+        "labels.npz": {
+          "sha256": "dcfc49df828f2b00bf844bdf0a8cd2a3305a71d186f9d5844f5bab856fbf8f7a",
+          "bytes": 15721
+        },
+        "graph.json": {
+          "sha256": "1af344d09ed5affe84a68ef7ad06abd33e6d1a6bc1381fa5cfaed5c8ae68de05",
+          "bytes": 23276
+        },
+        "assignment.json": {
+          "sha256": "250610f3d6aa5cc7d36ca56cbb2bd372ee0eda4ad9e942ed7979d1a342af5285",
+          "bytes": 1271
+        }
+      },
+      "size_hw": [
+        1010,
+        1024
+      ],
+      "n_regions_raw": 36,
+      "n_regions": 24,
+      "n_edges": {
+        "adj": 18,
+        "nonadj": 48,
+        "undecided": 18
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 10
+      }
+    },
+    "p056_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p056_indoor_cc0__unc/depth.npz",
+          "sha256": "53b185d2bc5f029f38c84d86cedd71cf2e32a61655ca2b8544cc6cd1f5b7a16d"
+        },
+        "labels": {
+          "path": "default/p056_indoor_cc0/labels.npy",
+          "sha256": "502f4462a45c0065d671d7ca01111c6229aeebef1c05c1b67fbd424af7c1d7e9"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "53b185d2bc5f029f38c84d86cedd71cf2e32a61655ca2b8544cc6cd1f5b7a16d",
+          "bytes": 6309132
+        },
+        "labels.npz": {
+          "sha256": "2efe11810e400ef5cf086df4193518a4b79376e2aa92db0c518ddf1968ea5ee3",
+          "bytes": 18007
+        },
+        "graph.json": {
+          "sha256": "e3be4d25397d118b4abbd742a46c815a9658fc81bfd2eb5430ca9039ed885416",
+          "bytes": 60815
+        },
+        "assignment.json": {
+          "sha256": "6d2b8be4567e906c887201eae24cd5c17c309e8f91604e2a2b46347a80b0745f",
+          "bytes": 2086
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 67,
+      "n_regions": 48,
+      "n_edges": {
+        "adj": 31,
+        "nonadj": 161,
+        "undecided": 38
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 7
+      }
+    },
+    "p057_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p057_indoor_cc0__unc/depth.npz",
+          "sha256": "82fa3c61db57a9ec0eefaa7dfdee547c40b638ccac33495bce482f7c9dea55bc"
+        },
+        "labels": {
+          "path": "default/p057_indoor_cc0/labels.npy",
+          "sha256": "efd7b9108dc57301641fff05991bbe783bf599e750628678cdddba2d61888800"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "82fa3c61db57a9ec0eefaa7dfdee547c40b638ccac33495bce482f7c9dea55bc",
+          "bytes": 6202421
+        },
+        "labels.npz": {
+          "sha256": "a458ec993f0e92778c7a230d8ce46bf4959dd55718b0408b13862c274dface3c",
+          "bytes": 21353
+        },
+        "graph.json": {
+          "sha256": "9858e4b192e00056d7fa224aba280a3872b937b3f6cd352a43f42fa22548209b",
+          "bytes": 71496
+        },
+        "assignment.json": {
+          "sha256": "0fca50b5c9d57f94a68af75334746facd9fcfe88e413773c5710ad77f13c4203",
+          "bytes": 2193
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 65,
+      "n_regions": 51,
+      "n_edges": {
+        "adj": 28,
+        "nonadj": 202,
+        "undecided": 49
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 12
+      }
+    },
+    "p058_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p058_indoor_cc0__unc/depth.npz",
+          "sha256": "e46e25bffbd8facdc390511400c9f25359645de7305bf9c24f9cf15d01c1a0ab"
+        },
+        "labels": {
+          "path": "default/p058_indoor_cc0/labels.npy",
+          "sha256": "9f6e41852f8055bd3e3aa7a78678003caad99e8ef9e9abe0a34e5f9d272340f4"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "e46e25bffbd8facdc390511400c9f25359645de7305bf9c24f9cf15d01c1a0ab",
+          "bytes": 6121655
+        },
+        "labels.npz": {
+          "sha256": "0f21e2490c8d724d34befbe18524b5ac35458e1d66f38033fb075a0684c4a2dc",
+          "bytes": 19010
+        },
+        "graph.json": {
+          "sha256": "ac9f0fbc30ca7fb289bf952013eab55e65c6305937b67c7d3b234d7c8fd82b93",
+          "bytes": 57185
+        },
+        "assignment.json": {
+          "sha256": "1d1883b0dc2494b4d2909a8f1ed77fe37f378f6ea15accd1d08ecd6abde68e24",
+          "bytes": 1922
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 47,
+      "n_regions": 43,
+      "n_edges": {
+        "adj": 31,
+        "nonadj": 151,
+        "undecided": 37
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 8,
+        "all": 14
+      }
+    },
+    "p059_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p059_indoor_cc0__unc/depth.npz",
+          "sha256": "225d26e5f8f0c2bc70180f8aabb7241432af9a489b4d63e672108196b02d2d0b"
+        },
+        "labels": {
+          "path": "default/p059_indoor_cc0/labels.npy",
+          "sha256": "7ebccb85ac2d50bbe3031b0140a667c4b173436eb3109d81a13c74b1530c0174"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "225d26e5f8f0c2bc70180f8aabb7241432af9a489b4d63e672108196b02d2d0b",
+          "bytes": 6087685
+        },
+        "labels.npz": {
+          "sha256": "f0038c52fcf9e190e1a118651ce602eb88cbe894862bb8686af0e4c89531ab29",
+          "bytes": 18092
+        },
+        "graph.json": {
+          "sha256": "ebb7cff3401175119c2804e6a2bb773d5cdbf710d22c3ce8cbad56186f9d89e8",
+          "bytes": 82615
+        },
+        "assignment.json": {
+          "sha256": "0606f3b3e576b705a57d3ffaeb451a0c80ef6b85b09fed112246e7bdcfde32a0",
+          "bytes": 2295
+        }
+      },
+      "size_hw": [
+        684,
+        1024
+      ],
+      "n_regions_raw": 57,
+      "n_regions": 54,
+      "n_edges": {
+        "adj": 49,
+        "nonadj": 235,
+        "undecided": 32
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 6,
+        "all": 12
+      }
+    },
+    "p060_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p060_indoor_cc0__unc/depth.npz",
+          "sha256": "b0132e62c04aba249e57dec99cbd7522affac498298c77deb20f477567750de1"
+        },
+        "labels": {
+          "path": "default/p060_indoor_cc0/labels.npy",
+          "sha256": "0aeab9efec051110bccc758348e8ba5adf0ca490a624c03931f0d0b457c4f6ab"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "b0132e62c04aba249e57dec99cbd7522affac498298c77deb20f477567750de1",
+          "bytes": 6264963
+        },
+        "labels.npz": {
+          "sha256": "7ccce8ea709cbc4c94c56ca08f57f5b0c4f8b7153ac774bc67d43549f9a03abe",
+          "bytes": 14340
+        },
+        "graph.json": {
+          "sha256": "329831406a55fc7bdf051c8098a0963299706848c02f0ec929bb4bec6cd08d14",
+          "bytes": 32553
+        },
+        "assignment.json": {
+          "sha256": "f25038622bfc855807107fa151aca9700b001990a135d3b9e21a73518b66af47",
+          "bytes": 1440
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 29,
+      "n_regions": 29,
+      "n_edges": {
+        "adj": 30,
+        "nonadj": 74,
+        "undecided": 13
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 6,
+        "all": 7
+      }
+    },
+    "p061_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p061_indoor_cc0__unc/depth.npz",
+          "sha256": "edd814799081cb0ced21b07c03d1e46f9f6190eb4b1f1ba79e90519f77a06953"
+        },
+        "labels": {
+          "path": "default/p061_indoor_cc0/labels.npy",
+          "sha256": "d2ec7a5c379e2a36cff3cbeab861f2e42316478e239e46534cb8b212a699a281"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "edd814799081cb0ced21b07c03d1e46f9f6190eb4b1f1ba79e90519f77a06953",
+          "bytes": 5982497
+        },
+        "labels.npz": {
+          "sha256": "10ebb5c55daedc03f84b6b965d86bbb25cfd67dba212a1d6709543294af270c1",
+          "bytes": 15351
+        },
+        "graph.json": {
+          "sha256": "f6cc0a760423687d231c1b0609dd41c1ac85879b93b26e42ca189319f5543524",
+          "bytes": 46707
+        },
+        "assignment.json": {
+          "sha256": "47c902aba913773e0d8588989e74ffe99ffdf2eef4c40c4247158c091091cc1d",
+          "bytes": 1882
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 60,
+      "n_regions": 42,
+      "n_edges": {
+        "adj": 35,
+        "nonadj": 112,
+        "undecided": 21
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 6,
+        "all": 9
+      }
+    },
+    "p062_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p062_indoor_cc0__unc/depth.npz",
+          "sha256": "59d338510ca8d1751bf7baeeaa8ce53b684393ba8b219c7bf403fc3967feac32"
+        },
+        "labels": {
+          "path": "default/p062_indoor_cc0/labels.npy",
+          "sha256": "d467dadfdbe12f1616fbaa76e5b2fb53df1db83c763b871465951e8bf76b6895"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "59d338510ca8d1751bf7baeeaa8ce53b684393ba8b219c7bf403fc3967feac32",
+          "bytes": 6223381
+        },
+        "labels.npz": {
+          "sha256": "af9981434d6328ebe846817fb4145f0ebb9eaf90ae67bbca7a1c4e2492404e31",
+          "bytes": 10928
+        },
+        "graph.json": {
+          "sha256": "42c61d8d3ecf51baaa5b2c4df34d250793b201c8cefdbe4d63fb073cf359412d",
+          "bytes": 32181
+        },
+        "assignment.json": {
+          "sha256": "af0206d513b238cd9c6bd21440d950b8766227c67dbf07091751b00d5687b0e6",
+          "bytes": 1476
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 31,
+      "n_regions": 30,
+      "n_edges": {
+        "adj": 30,
+        "nonadj": 71,
+        "undecided": 13
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 11
+      }
+    },
+    "p063_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p063_indoor_cc0__unc/depth.npz",
+          "sha256": "cc43f2454e519d5751fac024ea28a05b07a2022bb6d104287c125f46ae6d220c"
+        },
+        "labels": {
+          "path": "default/p063_indoor_cc0/labels.npy",
+          "sha256": "aed3d0d565d72de327a139e11984076fbaa4b75c9aad56e56a1808adeee504e3"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "cc43f2454e519d5751fac024ea28a05b07a2022bb6d104287c125f46ae6d220c",
+          "bytes": 6505410
+        },
+        "labels.npz": {
+          "sha256": "7804cb9d86c31016a9de3c3b8bbc4120b3fa11fac91f2a6c1c6df8b91e053d7d",
+          "bytes": 22276
+        },
+        "graph.json": {
+          "sha256": "bf22688d29b12dd5fd93c44fb5ccf4c06f119263282f2192d0f56e66ec0996ee",
+          "bytes": 36696
+        },
+        "assignment.json": {
+          "sha256": "67f313988c17731548477ae9adc01dae2a6af14179ef70f5847591c9ab176af8",
+          "bytes": 1545
+        }
+      },
+      "size_hw": [
+        758,
+        1024
+      ],
+      "n_regions_raw": 53,
+      "n_regions": 32,
+      "n_edges": {
+        "adj": 32,
+        "nonadj": 83,
+        "undecided": 20
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 12
+      }
+    },
+    "p064_indoor_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p064_indoor_cc0__unc/depth.npz",
+          "sha256": "45f9dbbb47b18db35bf126ccab2c885c1fbf4095b80b9bb336eed6e89dc82db3"
+        },
+        "labels": {
+          "path": "default/p064_indoor_cc0/labels.npy",
+          "sha256": "1cb31474c820189d8033db91238dab10711946c78f91b5257aefa5701853f04f"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "45f9dbbb47b18db35bf126ccab2c885c1fbf4095b80b9bb336eed6e89dc82db3",
+          "bytes": 6919689
+        },
+        "labels.npz": {
+          "sha256": "2330683420ba3f6250699d6af438461d0e5c2d7f5faebb5dfefaae25365eb679",
+          "bytes": 24914
+        },
+        "graph.json": {
+          "sha256": "9b9025f9b47107c208cf148eb496576d755d0914807138bdbf7fc8c2350763a3",
+          "bytes": 87211
+        },
+        "assignment.json": {
+          "sha256": "285b0a1a86dd28bcd66620e3affd23d1f70498c272de6b4a58689fb49cb6700c",
+          "bytes": 2640
+        }
+      },
+      "size_hw": [
+        819,
+        1024
+      ],
+      "n_regions_raw": 80,
+      "n_regions": 64,
+      "n_edges": {
+        "adj": 63,
+        "nonadj": 232,
+        "undecided": 28
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 6,
+        "all": 17
+      }
+    },
+    "p065_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p065_landscape_cc0__unc/depth.npz",
+          "sha256": "5f5f830f421bb0c1e62110fb3f196217f305b175dd6dfb170fab51b5cdba464b"
+        },
+        "labels": {
+          "path": "default/p065_landscape_cc0/labels.npy",
+          "sha256": "ecd316139470526978d77eb816f09d70482683f3953df8c7dc8ac2c8ca103098"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "5f5f830f421bb0c1e62110fb3f196217f305b175dd6dfb170fab51b5cdba464b",
+          "bytes": 2058547
+        },
+        "labels.npz": {
+          "sha256": "ee4a7fbff1e009df5de85eafa7e1f2da0eb03d441d464d0715925b9cdd13c23f",
+          "bytes": 6448
+        },
+        "graph.json": {
+          "sha256": "a94903766764488f1b00d604f2b96f6378ea244658d71248b92b4d9d7f7a501e",
+          "bytes": 4009
+        },
+        "assignment.json": {
+          "sha256": "cbd241fe1fb5cc769223ea24bf18683ed484cf37d8260a7b01d984371bda2193",
+          "bytes": 675
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 9,
+      "n_regions": 6,
+      "n_edges": {
+        "adj": 4,
+        "nonadj": 6,
+        "undecided": 1
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 3,
+        "all": 4
+      }
+    },
+    "p066_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p066_landscape_cc0__unc/depth.npz",
+          "sha256": "97a60ca7fb0750112465b892666838f98eeb917028141842945491645be2a3e8"
+        },
+        "labels": {
+          "path": "default/p066_landscape_cc0/labels.npy",
+          "sha256": "308db1b67c41282f298d427bb867e3b0ce4771b393a02992d9dcb5964a5846ab"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "97a60ca7fb0750112465b892666838f98eeb917028141842945491645be2a3e8",
+          "bytes": 5728695
+        },
+        "labels.npz": {
+          "sha256": "e9592bbb7217c151ffe4678c2368188b18b26bbdc52e03ff6fb385ae08bf8755",
+          "bytes": 13030
+        },
+        "graph.json": {
+          "sha256": "a64cfc5ae46eefe6832b9216c8aeff70ab4f99b834b7118c2914521adaa83b2c",
+          "bytes": 24329
+        },
+        "assignment.json": {
+          "sha256": "fa24dafe5af480bdbf1dad353b5f55d003821e6f7c8aeb737465f0721f52e9e6",
+          "bytes": 1313
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 37,
+      "n_regions": 25,
+      "n_edges": {
+        "adj": 10,
+        "nonadj": 56,
+        "undecided": 24
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 3,
+        "all": 8
+      }
+    },
+    "p067_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p067_landscape_cc0__unc/depth.npz",
+          "sha256": "643daea09d55f8716673fffe28af033df0c2bdc87a1606343eeabb18d0d9b071"
+        },
+        "labels": {
+          "path": "default/p067_landscape_cc0/labels.npy",
+          "sha256": "b578dc861ceabe8790d7de103685131205b52b739cdb2f50049fb844f9ba0a49"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "643daea09d55f8716673fffe28af033df0c2bdc87a1606343eeabb18d0d9b071",
+          "bytes": 4752407
+        },
+        "labels.npz": {
+          "sha256": "fec2a3ee80e48648e0857c162c3258254000e12e80797c7eda67052e81c44967",
+          "bytes": 11770
+        },
+        "graph.json": {
+          "sha256": "9ac37ed3dadf6bc94448f751f3f614f3a77bbc4d67ed73d74956d314950d0678",
+          "bytes": 20540
+        },
+        "assignment.json": {
+          "sha256": "6ec6a40b147edb6b8cd42d3096dc27aad22435711dab02e72f72a01b9b131a48",
+          "bytes": 1115
+        }
+      },
+      "size_hw": [
+        586,
+        1024
+      ],
+      "n_regions_raw": 29,
+      "n_regions": 19,
+      "n_edges": {
+        "adj": 13,
+        "nonadj": 49,
+        "undecided": 12
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 15
+      }
+    },
+    "p068_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p068_landscape_cc0__unc/depth.npz",
+          "sha256": "078452f1341b851be1f557dee938c832f5b54eb3d43715334e8fec11302a88ac"
+        },
+        "labels": {
+          "path": "default/p068_landscape_cc0/labels.npy",
+          "sha256": "77573c9229f3fe0cbe191469cb9861de2591e1402bad75972960a58dcd57a856"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "078452f1341b851be1f557dee938c832f5b54eb3d43715334e8fec11302a88ac",
+          "bytes": 5427480
+        },
+        "labels.npz": {
+          "sha256": "211b85e45dced2862466ad1cd74c77d1c0019429720524340af7df415ab3db1b",
+          "bytes": 12459
+        },
+        "graph.json": {
+          "sha256": "967568fc668129495a32dd2fc4a40d8e8817e8559bd9158326afdefd814506c9",
+          "bytes": 21659
+        },
+        "assignment.json": {
+          "sha256": "595b12cfd64c64eb915df771662b26df9241582e3801aabd59038690acced095",
+          "bytes": 1381
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 34,
+      "n_regions": 27,
+      "n_edges": {
+        "adj": 11,
+        "nonadj": 42,
+        "undecided": 22
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 8
+      }
+    },
+    "p069_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p069_landscape_cc0__unc/depth.npz",
+          "sha256": "4cfde27b6db68b487540e36999efb907edd977a8c188bce2df74a42701f6a8b6"
+        },
+        "labels": {
+          "path": "default/p069_landscape_cc0/labels.npy",
+          "sha256": "9c198d309de231614f6f956320ef61460f1b9d5d603a76cfbd783005380024e6"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "4cfde27b6db68b487540e36999efb907edd977a8c188bce2df74a42701f6a8b6",
+          "bytes": 4848971
+        },
+        "labels.npz": {
+          "sha256": "88a2539fd7543d326067b95eb64af01ce57a7bf09e81f12b5b829727d4a958df",
+          "bytes": 18432
+        },
+        "graph.json": {
+          "sha256": "7e348583b26e72eadd8424625532b98cb0c28191d99c79524792a6283796b8d1",
+          "bytes": 27663
+        },
+        "assignment.json": {
+          "sha256": "b975a62648c64036598a1d98d0fa47b902fb578aed3fdcafeae29d041470c825",
+          "bytes": 1252
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 37,
+      "n_regions": 23,
+      "n_edges": {
+        "adj": 28,
+        "nonadj": 62,
+        "undecided": 11
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 7,
+        "all": 13
+      }
+    },
+    "p070_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p070_landscape_cc0__unc/depth.npz",
+          "sha256": "ca8b0f3fd8ad900da6b6c530acc10d60814a6e86a6f906273ef386f38d8b4b9e"
+        },
+        "labels": {
+          "path": "default/p070_landscape_cc0/labels.npy",
+          "sha256": "69fd6e801b2bb8f4cc1f2f337caab892ba4ff9ae2945efbfaeeb5868a3410411"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "ca8b0f3fd8ad900da6b6c530acc10d60814a6e86a6f906273ef386f38d8b4b9e",
+          "bytes": 4285693
+        },
+        "labels.npz": {
+          "sha256": "7d0841178bdd59a488c3c519d593a6e22fb666ea43f8ed48174d88966c127402",
+          "bytes": 12750
+        },
+        "graph.json": {
+          "sha256": "3df98dac9ad266ca8ad7d8a7346e331c405b7a4b1402e0e5225397f3425654d9",
+          "bytes": 32579
+        },
+        "assignment.json": {
+          "sha256": "b67aa0052b19ae88b6145e7029a5c06d66f729ccee1a149da0c05db811b42c7d",
+          "bytes": 1352
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 45,
+      "n_regions": 26,
+      "n_edges": {
+        "adj": 30,
+        "nonadj": 79,
+        "undecided": 9
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 7,
+        "all": 14
+      }
+    },
+    "p071_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p071_landscape_cc0__unc/depth.npz",
+          "sha256": "73d41dfe755229c89ad7f84f8ac5394df90fea961db9fe51e33e37f9d03df960"
+        },
+        "labels": {
+          "path": "default/p071_landscape_cc0/labels.npy",
+          "sha256": "7f4d3493cfaede9758c991b24479565c79367b63ec6cf911f32cd22ea31f926c"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "73d41dfe755229c89ad7f84f8ac5394df90fea961db9fe51e33e37f9d03df960",
+          "bytes": 3335720
+        },
+        "labels.npz": {
+          "sha256": "56acd5703516a6daad416e5f73181cf82873d4efce4bd6895c6ba267fc1ed751",
+          "bytes": 14250
+        },
+        "graph.json": {
+          "sha256": "fdf8e6ebe2d02879e4cf75ea6c324158fe6254070ce83f3cb77e1339aac8c71e",
+          "bytes": 23259
+        },
+        "assignment.json": {
+          "sha256": "cbfc73a28123c5094cc5c8172c104f6fd27ff4c3aeaf75559c21020afc329623",
+          "bytes": 1109
+        }
+      },
+      "size_hw": [
+        684,
+        1024
+      ],
+      "n_regions_raw": 40,
+      "n_regions": 19,
+      "n_edges": {
+        "adj": 30,
+        "nonadj": 48,
+        "undecided": 6
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 5
+      }
+    },
+    "p072_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p072_landscape_cc0__unc/depth.npz",
+          "sha256": "e8c651a9675b12fa587e1bfcd2c32d6c118f84f78f44e67bf815398067daaee5"
+        },
+        "labels": {
+          "path": "default/p072_landscape_cc0/labels.npy",
+          "sha256": "735d900efe3393a88e5f83136bab6a7567f59a38b469935f1e36a38b550c3276"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "e8c651a9675b12fa587e1bfcd2c32d6c118f84f78f44e67bf815398067daaee5",
+          "bytes": 5460446
+        },
+        "labels.npz": {
+          "sha256": "01114f9e99b55e666788d08773804886f1341f4bac5554f14525a290370950a0",
+          "bytes": 13773
+        },
+        "graph.json": {
+          "sha256": "58129e995f0f84ded22142fa08e0c34fd89fb7f31b7b52e7b75d540037d94788",
+          "bytes": 33653
+        },
+        "assignment.json": {
+          "sha256": "bede0eb3332f57baafbfb2d98d02d08c28c93b58a2d251b8401759af33090795",
+          "bytes": 1620
+        }
+      },
+      "size_hw": [
+        681,
+        1024
+      ],
+      "n_regions_raw": 49,
+      "n_regions": 34,
+      "n_edges": {
+        "adj": 26,
+        "nonadj": 74,
+        "undecided": 19
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 10
+      }
+    },
+    "p073_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p073_landscape_cc0__unc/depth.npz",
+          "sha256": "0bacc31d060c4743cb013c97c82e0088073e32c7e3e233c915fcde0eb01105db"
+        },
+        "labels": {
+          "path": "default/p073_landscape_cc0/labels.npy",
+          "sha256": "741fea4576b753a91e5c445a645a6ce523866dfef7239164f2476034d2acf11d"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "0bacc31d060c4743cb013c97c82e0088073e32c7e3e233c915fcde0eb01105db",
+          "bytes": 5091514
+        },
+        "labels.npz": {
+          "sha256": "c6006ed18791db83573ed91dbe33c957edc78d7488527488c80fbb361bc58ed8",
+          "bytes": 13969
+        },
+        "graph.json": {
+          "sha256": "0d00b488af5cf0acc54129057c42bc9022b9baa8c678d784e90140b8822eabda",
+          "bytes": 22291
+        },
+        "assignment.json": {
+          "sha256": "6d2612691de7b8b521a8d44fa35e7b671573e4a0e1036c8eaa9b57e894441b8d",
+          "bytes": 1145
+        }
+      },
+      "size_hw": [
+        680,
+        1024
+      ],
+      "n_regions_raw": 79,
+      "n_regions": 20,
+      "n_edges": {
+        "adj": 14,
+        "nonadj": 53,
+        "undecided": 15
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 11
+      }
+    },
+    "p074_landscape_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p074_landscape_cc0__unc/depth.npz",
+          "sha256": "8b5aa519f1c12e343f2399393d1c1c4a3689e1742842fd6c0407f22322511374"
+        },
+        "labels": {
+          "path": "default/p074_landscape_cc0/labels.npy",
+          "sha256": "f624ecc1536f3260a94f03ce3efd23fae760c0adebfd8ff6ff34927da93bba23"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "8b5aa519f1c12e343f2399393d1c1c4a3689e1742842fd6c0407f22322511374",
+          "bytes": 4959863
+        },
+        "labels.npz": {
+          "sha256": "c7924d37e8f3631e1a0b1920d891750809c8d9ae12ab2d00166bf2071d3cd452",
+          "bytes": 9115
+        },
+        "graph.json": {
+          "sha256": "aff329096b52b05887393577d992487ee66f5de81f0172f1d1657b00e1a6f72c",
+          "bytes": 3559
+        },
+        "assignment.json": {
+          "sha256": "87b95432ae8fc4f8940fcc10b7a3d97cb0d751b889305ba3758be81d57e2cf38",
+          "bytes": 675
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 13,
+      "n_regions": 6,
+      "n_edges": {
+        "adj": 4,
+        "nonadj": 4,
+        "undecided": 1
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 2,
+        "all": 4
+      }
+    },
+    "p075_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p075_portrait_cc0__unc/depth.npz",
+          "sha256": "469494f3de30065e574a2df4d8f29603a55e2379c1f2a38fcbed9f630d46aef0"
+        },
+        "labels": {
+          "path": "default/p075_portrait_cc0/labels.npy",
+          "sha256": "6c7c4c0e8aea0b2308b62e73aa29bd6245a1066e225882097ee13c4901ab0b3c"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "469494f3de30065e574a2df4d8f29603a55e2379c1f2a38fcbed9f630d46aef0",
+          "bytes": 6182021
+        },
+        "labels.npz": {
+          "sha256": "e5aae712132c835fcf2c3288d1d1b1ea3a0a03e7a573a0ca8cfffb2c993751c4",
+          "bytes": 19854
+        },
+        "graph.json": {
+          "sha256": "b1fde94389c441068426108e9f6dc88a785a2f87144af075c13c08cb526e79a6",
+          "bytes": 63074
+        },
+        "assignment.json": {
+          "sha256": "71d25a3272eed3a832a110a829f858e024a1005ef36e2e96441faf1b50d95c04",
+          "bytes": 1966
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 66,
+      "n_regions": 44,
+      "n_edges": {
+        "adj": 68,
+        "nonadj": 148,
+        "undecided": 22
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 7,
+        "all": 13
+      }
+    },
+    "p076_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p076_portrait_cc0__unc/depth.npz",
+          "sha256": "f9680ac5c002bd32000eaa50baa28db1ca93402619f300ae371c7ea248b1103c"
+        },
+        "labels": {
+          "path": "default/p076_portrait_cc0/labels.npy",
+          "sha256": "019aebce897e6b432da5573ea38815a1885ecd38707e508115456715c0f93ac6"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "f9680ac5c002bd32000eaa50baa28db1ca93402619f300ae371c7ea248b1103c",
+          "bytes": 6211843
+        },
+        "labels.npz": {
+          "sha256": "a441fb42340ecb92e72cdade18fb651aadbce987c65f0db58e2ea0944a0c7f47",
+          "bytes": 18537
+        },
+        "graph.json": {
+          "sha256": "85807c3a1d302c124c028ee546c454189037e6783d4d9f174725aff574b03b61",
+          "bytes": 24723
+        },
+        "assignment.json": {
+          "sha256": "7b160f587b528790cf79a4a439751fd2fd68c4cf95da01c6972fae3c2a51f6ca",
+          "bytes": 1276
+        }
+      },
+      "size_hw": [
+        684,
+        1024
+      ],
+      "n_regions_raw": 63,
+      "n_regions": 24,
+      "n_edges": {
+        "adj": 23,
+        "nonadj": 52,
+        "undecided": 13
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 0
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 9
+      }
+    },
+    "p077_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p077_portrait_cc0__unc/depth.npz",
+          "sha256": "139618c7c93c0521226de0c88ef08914a0963707359c72792d396fb87d32528e"
+        },
+        "labels": {
+          "path": "default/p077_portrait_cc0/labels.npy",
+          "sha256": "019d9377222a402170e98c9956a4a9ba0259ed7d7827722791c10bb554c3b64e"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "139618c7c93c0521226de0c88ef08914a0963707359c72792d396fb87d32528e",
+          "bytes": 5837391
+        },
+        "labels.npz": {
+          "sha256": "f1e24d5f5a8e9cf8f15e5f5ac8a21a1673a069fc8596e40fb7328537c407a124",
+          "bytes": 16279
+        },
+        "graph.json": {
+          "sha256": "eb7a38254c17dc5b2bba0c9f23e054b786a93eee7d26051ad94c196dae7ae022",
+          "bytes": 63792
+        },
+        "assignment.json": {
+          "sha256": "72080a9c4905d960e42a29ac98840dc59f77876abc57380a49b00e33153d600e",
+          "bytes": 2025
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 55,
+      "n_regions": 46,
+      "n_edges": {
+        "adj": 42,
+        "nonadj": 171,
+        "undecided": 29
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 5,
+        "all": 10
+      }
+    },
+    "p078_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p078_portrait_cc0__unc/depth.npz",
+          "sha256": "6491a664c531d166b48745a260f8aa5020d2ceebbb05194758eaef961d762ae0"
+        },
+        "labels": {
+          "path": "default/p078_portrait_cc0/labels.npy",
+          "sha256": "b978798a9ee1a4704988b567dcee542a62b2c777a66e839ef3bdea925cc77fa6"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "6491a664c531d166b48745a260f8aa5020d2ceebbb05194758eaef961d762ae0",
+          "bytes": 5879469
+        },
+        "labels.npz": {
+          "sha256": "5177eb678e5df087279825e2fa6fee7364f9ea2f2431f8942b4ee754bb3d3586",
+          "bytes": 22499
+        },
+        "graph.json": {
+          "sha256": "c93be2fe6c6f6446ac0dda707b596dd0e41264c04148b37329e41d574d216d73",
+          "bytes": 41084
+        },
+        "assignment.json": {
+          "sha256": "28ea13d2a8154ec115b7242f766df01e8693680df37560ae8369433e918f49b2",
+          "bytes": 1617
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 67,
+      "n_regions": 34,
+      "n_edges": {
+        "adj": 34,
+        "nonadj": 99,
+        "undecided": 17
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 10
+      }
+    },
+    "p079_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p079_portrait_cc0__unc/depth.npz",
+          "sha256": "c87dcf63619e525ab918b3dcd97c20dd756895cd9099219cc81d58b90dab71d1"
+        },
+        "labels": {
+          "path": "default/p079_portrait_cc0/labels.npy",
+          "sha256": "e352a5d55a8f0c074ff3357f04e92b5e999ea3479d697476caf910d593442975"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "c87dcf63619e525ab918b3dcd97c20dd756895cd9099219cc81d58b90dab71d1",
+          "bytes": 6256482
+        },
+        "labels.npz": {
+          "sha256": "03409df6ed73ebab7252829624eea1000ca9d7c8a0e7aa0fa00ab6e04d2c83f3",
+          "bytes": 21133
+        },
+        "graph.json": {
+          "sha256": "adc6b8c15154302aebb6bc1fbb25bb5e0ae1aa7aa9ed05659597d9dfa88b0bc5",
+          "bytes": 65490
+        },
+        "assignment.json": {
+          "sha256": "dd8a99aecc166f33fa69cdf7e4b1a00930854caf4e50ef78f8a498da706321a8",
+          "bytes": 2219
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 75,
+      "n_regions": 51,
+      "n_edges": {
+        "adj": 65,
+        "nonadj": 155,
+        "undecided": 19
+      },
+      "n_cyclic_components": {
+        "adj": 0,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 8,
+        "all": 14
+      }
+    },
+    "p080_portrait_cc0": {
+      "labels_source": "default+merge",
+      "inputs": {
+        "depth": {
+          "path": "p080_portrait_cc0__unc/depth.npz",
+          "sha256": "6095c9bd25d57d8cb8e5abdd04463fe6efd70516e2e46e8431e81b805ff0d1f1"
+        },
+        "labels": {
+          "path": "default/p080_portrait_cc0/labels.npy",
+          "sha256": "afc347a8122b41e55058f0e7b4283bdc9aa8c7ef84846eecd9ef58db0eb79c15"
+        }
+      },
+      "depth_upsample": "guided_filter",
+      "built_with": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3"
+      },
+      "depth_keys": [
+        "depth",
+        "raw",
+        "uncertainty"
+      ],
+      "files": {
+        "depth.npz": {
+          "sha256": "6095c9bd25d57d8cb8e5abdd04463fe6efd70516e2e46e8431e81b805ff0d1f1",
+          "bytes": 5978733
+        },
+        "labels.npz": {
+          "sha256": "ca4020e5980dea06c0753634030fa2f33c001dd60e529234df086554c9e1a24b",
+          "bytes": 21550
+        },
+        "graph.json": {
+          "sha256": "3473db186d9d47159555ad0eb2ccd5820b02133d20f65d978ed2f2fdac691263",
+          "bytes": 83523
+        },
+        "assignment.json": {
+          "sha256": "ad1ff03989db6b1572ecc0fdd28a418480aed0d16765f881e570f1846d8eee26",
+          "bytes": 2472
+        }
+      },
+      "size_hw": [
+        683,
+        1024
+      ],
+      "n_regions_raw": 92,
+      "n_regions": 58,
+      "n_edges": {
+        "adj": 48,
+        "nonadj": 230,
+        "undecided": 43
+      },
+      "n_cyclic_components": {
+        "adj": 1,
+        "all": 1
+      },
+      "n_sheets": {
+        "adj": 4,
+        "all": 16
+      }
+    }
+  }
+}
