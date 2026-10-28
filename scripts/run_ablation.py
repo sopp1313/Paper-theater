@@ -3,6 +3,7 @@
 
     python scripts/run_ablation.py scripts/ablation/pixel.json
     python scripts/run_ablation.py scripts/ablation/pixel.json --images p054_portrait_cc0
+    python scripts/run_ablation.py scripts/ablation/cycles.json    # 순환 처리 (Y6, 예은)
     python scripts/run_ablation.py --list                    # 요소와 지표 목록
 
 설정 파일 (JSON)
@@ -29,7 +30,9 @@
 입력 (사진마다)
     tests/fixtures/full/<id>/            L6-3 픽스처 (드라이브에서 받는다). ``depth.npz`` 의 ``raw``
                                          (모델 출력) · ``uncertainty`` 와 ``labels.npz``. 없으면
-                                         ``data/out/<id>__unc/depth.npz`` 와 ``data/out/c_map`` 을 쓴다
+                                         판정 표본은 ``tests/fixtures/v1/<id>/`` (같은 두 파일, 불확실도
+                                         없음), 그것도 없으면 ``data/out/<id>__unc/depth.npz`` 와
+                                         ``data/out/c_map`` 을 쓴다
     data/raw/<id>.jpg                    업샘플 안내 영상 (장변 1024 로 줄여 쓴다)
     data/annot/<id>.labels.npz · pairs.json · <주석자>.json
                                          방향 정확도에만 필요하다. 있으면 라벨맵이 위 라벨맵과
@@ -44,6 +47,15 @@
     값을 내고, 변형마다 합산한다. 예은 · 아람 단계(순환 처리 · 배정 · 배치)는 각자 추가한다.
     상태의 ``graph`` 는 요소를 적용한 간선(인접 + 비인접)으로 만든 :class:`RegionGraph` 다
     (``graph_from_labels`` 와 같은 방법, 처음 쓸 때 만든다). ``cycles`` 지표가 예시다.
+
+순환 처리 · 배정 (예은)
+    요소 ``cycles.method`` (greedy · ilp · merge_all) 와 ``cycles.split`` 이 순환 처리를 정한다.
+    ``merge_all`` 은 비교군 「SCC 전체 병합」 — 순환 성분을 모두 병합 그룹으로 둔다 (Y4-4). 순환
+    처리만 다르게 하고 **배정은 모든 변형이 같다**: 파이프라인과 같은 Ishikawa → 국소 탐색 (full),
+    K = 1 .. 두께 상한 중 total 이 가장 낮은 것 (:func:`assign_sheets`, ``run_pipeline.py`` 의 assign
+    단계와 같다). 그래서 지표 차이는 순환 처리 차이다. 상태의 ``resolved`` · ``sheet`` 가 그 결과이고
+    ``separation`` · ``seam`` · ``resolution`` 지표가 쓴다. 분할하면 정점과 라벨맵이 바뀌므로 지표는 자른
+    뒤의 그래프에서 잰다.
 """
 
 from __future__ import annotations
@@ -72,6 +84,10 @@ from paper_theater.io.sources import DIRECTION_EVAL_SAMPLE, JUDGED_SAMPLE, TUNIN
 
 OUT_DIR = CFG.data_out_dir / "ablation"
 FIXTURE_FULL_DIR = ROOT / "tests" / "fixtures" / "full"
+FIXTURE_V1_DIR = ROOT / "tests" / "fixtures" / "v1"
+SCOPE = "all"
+ASSIGN_KS = tuple(range(1, CFG.max_sheets_by_thickness + 1))
+"""배정에서 견줄 K. ``run_pipeline.py`` 와 같다 (테스트는 줄여 쓴다)."""
 
 
 def _full_ids() -> tuple[str, ...]:
@@ -137,6 +153,31 @@ ELEMENTS: dict[str, Element] = {
 }
 
 
+def _bool(value):
+    if not isinstance(value, bool):
+        raise ValueError(f"{value!r} — true 또는 false")  # noqa: TRY004 — 설정 오류는 ValueError 로 통일
+    return value
+
+
+ELEMENTS.update(
+    {
+        "cycles.method": Element(
+            "greedy",
+            _one_of("greedy", "ilp", "merge_all"),
+            "예은",
+            "순환 처리. greedy = 파이프라인 기본 (graph/acyclic.py), ilp = 정확해 "
+            "(graph/acyclic_ilp.py), merge_all = 비교군 「SCC 전체 병합」 (순환 성분을 모두 병합)",
+        ),
+        "cycles.split": Element(
+            False,
+            _bool,
+            "예은",
+            "순환 처리에 분할 선택지를 켠다 (graph/acyclic_split.py, Y6-5). merge_all 과는 함께 못 쓴다",
+        ),
+    }
+)
+
+
 def settings_of(base: dict, overrides: dict) -> dict:
     """기본값 ← base ← 변형. 모르는 요소 이름이나 틀린 값이면 ValueError."""
     merged = {name: el.default for name, el in ELEMENTS.items()}
@@ -145,6 +186,8 @@ def settings_of(base: dict, overrides: dict) -> dict:
             if name not in ELEMENTS:
                 raise ValueError(f"모르는 요소 '{name}'. 있는 것: {sorted(ELEMENTS)}")
             merged[name] = ELEMENTS[name].check(value)
+    if merged["cycles.method"] == "merge_all" and merged["cycles.split"]:
+        raise ValueError("cycles.split 은 merge_all 과 함께 쓸 수 없다 — 병합만 하는 비교군이다")
     return merged
 
 
@@ -180,6 +223,21 @@ class State:
     pred: dict[tuple[int, int], int] = field(default_factory=dict)
 
     @cached_property
+    def resolved(self) -> Resolved:
+        """``cycles.method`` · ``cycles.split`` 로 순환을 처리한 결과."""
+        return resolve(self.graph, self.inputs.labels, self.depth, self.settings)
+
+    @cached_property
+    def assigned(self) -> Assigned:
+        """모든 변형이 같은 방법으로 한 배정 (:func:`assign_sheets`)."""
+        return assign_sheets(self.resolved)
+
+    @property
+    def sheet(self) -> dict[int, int]:
+        """순환 처리 뒤 그래프의 영역 (축약 전, 분할했으면 자른 뒤) → 시트."""
+        return self.assigned.sheet
+
+    @cached_property
     def graph(self):
         """요소를 적용한 인접 + 비인접 간선으로 만든 RegionGraph (graph_from_labels 와 같다)."""
         from paper_theater.graph.from_relation import graph_from_labels
@@ -192,6 +250,89 @@ class State:
             image_id=self.inputs.image_id,
             relation_edges=[*self.edges, *non],
         )
+
+
+@dataclass(frozen=True, eq=False)
+class Resolved:
+    """순환 처리 결과 — 지표가 쓰는 것만."""
+
+    graph: object
+    """순환 처리 뒤 RegionGraph (지운 간선은 deleted, 병합 그룹은 순환으로 남는다)."""
+    groups: tuple[tuple[int, ...], ...]
+    labels: np.ndarray
+    """``graph`` 와 같은 영역 번호의 라벨맵 (분할했으면 자른 것)."""
+    cost: float
+    n_deleted: int
+    n_splits: int
+
+
+@dataclass(frozen=True)
+class Assigned:
+    sheet: dict[int, int]
+    K: int
+    total: float
+    n_floating: int
+
+
+def resolve(graph, labels: np.ndarray, depth: np.ndarray, settings: dict) -> Resolved:
+    """설정대로 순환을 처리한다. ``merge_all`` 은 scope 범위의 순환 성분을 모두 병합 그룹으로 둔다."""
+    from paper_theater.graph.acyclic import merge_loss
+    from paper_theater.graph.acyclic_ilp import resolve_cycles_with
+    from paper_theater.graph.acyclic_split import SplitInput
+    from paper_theater.graph.cycles import cyclic_components, scope_graph
+
+    method = settings["cycles.method"]
+    if method == "merge_all":
+        groups = tuple(tuple(c) for c in cyclic_components(scope_graph(graph, SCOPE)))
+        cost = sum((merge_loss(graph, c) for c in groups), 0.0)
+        return Resolved(graph, groups, labels, cost, 0, 0)
+    split = SplitInput(labels, depth) if settings["cycles.split"] else None
+    out, res = resolve_cycles_with(method, graph, SCOPE, split=split)
+    if res.has_unresolved:
+        raise RuntimeError(f"{graph.image_id}: 해소되지 않은 순환 {res.unresolved}")
+    return Resolved(
+        out,
+        res.merge_groups,
+        labels if res.labels is None else res.labels,
+        res.total_cost,
+        len(res.deleted),
+        len(res.splits),
+    )
+
+
+def assign_sheets(r: Resolved) -> Assigned:
+    """파이프라인과 같은 배정 (``run_pipeline.py`` assign 단계). 축약 전 id 의 시트 맵."""
+    from paper_theater.graph.acyclic import contract_merge_groups
+    from paper_theater.graph.assign_cost import assign_cost, compact_sheets, seam_pairs
+    from paper_theater.graph.assign_ilp import expand_sheet
+    from paper_theater.graph.assign_local import SupportLength, local_search
+    from paper_theater.graph.assign_penalty import WidthPenalty
+    from paper_theater.graph.connectivity import (
+        contract_connectivity,
+        frame_connectivity,
+    )
+    from paper_theater.graph.ishikawa import solve_ishikawa
+
+    g = contract_merge_groups(r.graph, r.groups)
+    conn = contract_connectivity(frame_connectivity(r.graph, r.labels), r.groups)
+    support = SupportLength(r.labels, conn, r.groups)
+    width = WidthPenalty(r.labels, r.groups)
+    seams = seam_pairs(r.graph, r.groups)
+    best = None
+    for K in ASSIGN_KS:
+        cost = assign_cost(g, K, SCOPE, seams=seams)
+        start = solve_ishikawa(
+            cost.unary,
+            cost.order,
+            same_sheet_penalty=cost.same_sheet_penalty,
+            max_gap=cost.max_gap,
+        )
+        found = local_search(cost, start.sheet, mode="full", support=support, width=width)
+        if best is None or found.total < best[1].total:
+            best = (cost, found)
+    cost, found = best
+    sheet = expand_sheet(r.graph, r.groups, compact_sheets(found.sheet))
+    return Assigned(sheet, cost.K, found.total, found.n_floating)
 
 
 def load_annotations(image_id: str, labels: np.ndarray) -> dict[str, dict]:
@@ -226,10 +367,14 @@ def load_annotations(image_id: str, labels: np.ndarray) -> dict[str, dict]:
 
 
 def input_paths(image_id: str) -> tuple[Path, Path, str]:
-    """(depth.npz, 라벨맵, 출처). fixtures/full 이 있으면 그것, 없으면 data/out."""
-    fixture = FIXTURE_FULL_DIR / image_id
-    if (fixture / "depth.npz").exists() and (fixture / "labels.npz").exists():
-        return fixture / "depth.npz", fixture / "labels.npz", "fixtures/full"
+    """(depth.npz, 라벨맵, 출처). fixtures/full → fixtures/v1 → data/out 순으로 있는 것."""
+    for root, name in (
+        (FIXTURE_FULL_DIR, "fixtures/full"),
+        (FIXTURE_V1_DIR, "fixtures/v1"),
+    ):
+        fixture = root / image_id
+        if (fixture / "depth.npz").exists() and (fixture / "labels.npz").exists():
+            return fixture / "depth.npz", fixture / "labels.npz", name
     out = CFG.data_out_dir
     depth = out / f"{image_id}__unc" / "depth.npz"
     return depth, out / "c_map" / image_id / "labels.npy", "data/out"
@@ -355,6 +500,48 @@ def _sum(rows: list[dict]) -> dict:
     return {k: sum(r[k] for r in rows) for k in rows[0]} if rows else {}
 
 
+def _resolution(state: State) -> dict:
+    r, a = state.resolved, state.assigned
+    return {
+        "cycle_cost": r.cost,
+        "n_deleted": r.n_deleted,
+        "n_merge_groups": len(r.groups),
+        "n_splits": r.n_splits,
+        "n_regions": len(r.graph),
+        "n_sheets": len(set(a.sheet.values())),
+        "assign_total": a.total,
+        "n_floating": a.n_floating,
+    }
+
+
+def _pooled_cells(p) -> dict:
+    return {"pooled": p.pooled, "image_mean": p.image_mean, "num": p.num, "den": p.den}
+
+
+def _separation(state: State):
+    from paper_theater.metrics.separation import separation
+
+    return separation(state.resolved.graph, state.sheet)
+
+
+def _separation_total(results: list) -> dict:
+    from paper_theater.metrics.separation import aggregate_separation
+
+    return _pooled_cells(aggregate_separation(results))
+
+
+def _seam(state: State):
+    from paper_theater.metrics.seam_length import seam_length
+
+    return seam_length(state.resolved.graph, state.sheet)
+
+
+def _seam_total(results: list) -> dict:
+    from paper_theater.metrics.seam_length import aggregate_seam
+
+    return _pooled_cells(aggregate_seam(results))
+
+
 METRICS: dict[str, Metric] = {
     "direction": Metric(
         _direction,
@@ -364,6 +551,31 @@ METRICS: dict[str, Metric] = {
     ),
     "edges": Metric(_edges, dict, _sum, "인접 쌍 수와 그중 방향 미정 수"),
     "cycles": Metric(_cycles, dict, _sum, "scope 별 순환 성분 수 (State.graph 를 쓰는 예시)"),
+    "resolution": Metric(
+        _resolution,
+        dict,
+        _sum,
+        "순환 처리 · 배정 요약 — 순환 비용, 지운 간선 · 병합 그룹 · 분할 수, 영역 · 시트 수, "
+        "배정 total, 떠 있는 조각 수 (합산은 단순 합)",
+    ),
+    "separation": Metric(
+        _separation,
+        lambda r: {"kept_px": r.kept_px, "total_px": r.total_px, "ratio": r.ratio},
+        _separation_total,
+        "가림 분리율 Y3-5 (metrics/separation.py). pooled = Σ지킨 경계 / Σ방향 있는 인접 경계",
+    ),
+    "seam": Metric(
+        _seam,
+        lambda r: {
+            "seam_px": r.seam_px,
+            "d_all_px": r.d_all_px,
+            "ratio": r.ratio,
+            "undecided_px": r.undecided_px,
+            "split_px": r.split_px,
+        },
+        _seam_total,
+        "분절 가시 길이 Y3-6 (metrics/seam_length.py). pooled = Σ분절 / ΣD_all",
+    ),
 }
 
 
