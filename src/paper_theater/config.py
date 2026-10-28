@@ -291,8 +291,8 @@ class PixelSpec:
     """``split_region`` 이 자른 두 쪽의 대표 깊이(중앙값) 차 하한 (L5-1).
 
     이보다 덜 갈리면 자르지 않는다 — 병합 규칙이 다시 합칠 두 영역을 만드는 셈이라서다.
-    그래서 병합 τ 와 같은 0.05 다. ``merge_depth_range_tau`` 가 config 에 등재되면
-    그 값을 쓰도록 바꾼다.
+    그래서 병합 τ (``merge_depth_range_tau`` = 0.05) 와 같은 값이다. 따로 둔 것은 자르는
+    쪽 하한을 τ 와 독립으로 조절해 볼 여지를 남기려는 것이고, 지금은 같다.
     """
 
     sam_sweep: tuple[tuple[int, float, float, int], ...] = (
@@ -364,17 +364,27 @@ class PixelSpec:
     """
 
     merge_tau_sweep: tuple[float, ...] = (0.05, 0.10, 0.15, 0.20)
-    """L2-4 τ 스윕 후보. merge_depth_range_tau 확정 전까지 이 값들을 돌린다."""
+    """L2-4 τ 스윕 후보. τ 는 0.05 로 확정했고 (아래), 비교 실험에서만 이 값들을 돌린다."""
 
     merge_hist_bins: int = 256
     """병합 판정에서 깊이 백분위를 히스토그램으로 근사할 때의 구간 수 (정밀도 1/256)."""
 
-    merge_depth_range_tau: Any = Tbd(
-        "merge_depth_range_tau",
-        due="2주차 (L2-4 스윕)",
-        note="인접 영역 병합 후 허용하는 내부 깊이 범위 상한. 3~4값 스윕으로 정한다.",
-    )
-    """τ — 병합 깊이 범위 상한. 상대 깊이 단위 (0~1 정규화)."""
+    merge_depth_range_tau: float = 0.05
+    """τ — 병합 깊이 범위 상한. 상대 깊이 단위 (0~1 정규화). 2026-10-28 확정 (이윤교).
+
+    L2-4 스윕 (80 장, SAM default, ``data/out/merge_sweep.csv``) 에서 τ 별 이미지당 영역 수는
+    0.05 → 33.3, 0.10 → 26.9, 0.15 → 23.6, 0.20 → 21.4 (병합 전 49.0) 이고, 영역이
+    ``target_vertices`` 하한 30 개 아래로 떨어지는 사진이 0.05 에서 41 장, 0.10 부터 52 장
+    이상이다. 순환 성분은 0.96 → 0.75 (0.05) 로 줄고 더 키워도 0.47 까지만이다. 그래서 정점을
+    가장 덜 잃으면서 순환을 줄이는 0.05 를 골랐고, 2 주차부터 판정 표본 라벨맵 · 주석 · fixtures/v1 ·
+    게이트 판정 (G1 · G3) · ablation · 관통 (``run_pipeline --tau``) 이 모두 이 값으로 돌았다.
+    바꾸면 주석이 고정된 라벨맵이 바뀌므로 (``docs/annotation-guide.md``) 다시 정할 일은 없다.
+    ``PT_TAU`` 환경변수로 비교 실험에서만 덮어쓴다.
+
+    쓰는 곳: ``pixel.split.is_split_needed`` 기본 기준 (분할 단계 후보), ``split_min_depth_gap`` 의
+    근거. 병합 자체 (``pixel.merge.merge_regions``) 는 τ 를 인자로 받으므로 부르는 쪽이 이 값을
+    넘긴다.
+    """
 
     depth_uncertainty_method: Literal["tta_std", "guided_residual"] = "tta_std"
     """화소별 깊이 불확실도 산출 방식 (L2-1a, 2026-10-04 확정). 구현은 L4-1.

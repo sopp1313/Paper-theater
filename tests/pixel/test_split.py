@@ -233,15 +233,13 @@ def test_needs_split_uses_tau():
     assert not is_split_needed(depth, mask, max_range=0.9)
 
 
-def test_needs_split_reports_tbd_tau():
-    """τ 가 아직 미정이면 조용히 넘어가지 않고 알려야 한다."""
-    from paper_theater.config import is_tbd
-
-    if not is_tbd(CFG.pixel.merge_depth_range_tau):
-        pytest.skip("τ 가 이미 확정되었다")
+def test_needs_split_default_is_merge_tau():
+    """기준을 안 주면 병합 τ (0.05) 다 — 병합이 허용하지 않는 범위면 분할 후보다."""
     depth, mask = two_slab()
-    with pytest.raises(NotImplementedError, match="merge_depth_range_tau"):
-        is_split_needed(depth, mask)
+    tau = CFG.pixel.merge_depth_range_tau
+    assert is_split_needed(depth, mask) == is_split_needed(depth, mask, max_range=tau)
+    flat = np.full_like(depth, 0.3)
+    assert not is_split_needed(flat, mask)
 
 
 # --------------------------------------------------------------------------
@@ -352,7 +350,6 @@ def test_neighbor_pairs_refuse_pixels_outside_the_mask():
     node_index = np.array([[0, 1], [2, -1]], np.int64)  # 마스크 안인데 번호가 없다
     with pytest.raises(AssertionError):
         split_mod._collect_neighbor_pairs(np.zeros((2, 2)), mask, node_index)
-
 
 
 # ---------------------------------------------------------------------------
