@@ -19,6 +19,7 @@ from paper_theater.graph.assign_cost import (
     compact_sheets,
     cost_curve,
     depth_unary,
+    seam_pairs,
     sheet_centers,
 )
 from paper_theater.graph.assign_ilp import gap_limits, solve_assign
@@ -27,8 +28,9 @@ from paper_theater.graph.connectivity import (
     contract_connectivity,
     find_unanchored,
 )
-from paper_theater.graph.structures import Edge, RegionGraph, Vertex
+from paper_theater.graph.structures import Edge, RegionGraph, Undecided, Vertex
 from paper_theater.io.fixtures import load_fixture_v1
+from paper_theater.metrics.seam_length import seam_length
 
 
 def graph(depths, areas=None, edges=()) -> RegionGraph:
@@ -163,7 +165,8 @@ def test_curve_first_row_is_everything_on_one_sheet():
     assert rows[0].depth_cost == pytest.approx(one_sheet)
     assert rows[0].n_used == 1 and rows[0].proven
     for r in rows:
-        assert r.cost == pytest.approx(r.pair_cost + r.depth_cost)
+        assert r.cost == pytest.approx(r.pair_cost + r.depth_cost + r.seam_cost)
+        assert r.seam_cost == 0.0  # 미정 쌍도 분할 조각도 없다
         assert r.lower_bound == pytest.approx(r.cost)
         assert set(r.sheet) == set(range(7))
     # 연결성도 간격 상한이 걸리는 간선도 없으면 시트를 더 줄 때 나빠지지 않는다
@@ -222,3 +225,100 @@ def test_compact_sheets_closes_gaps_and_keeps_relations():
         for b, kb in sheet.items():
             assert (ka < kb) == (packed[a] < packed[b])
             assert abs(packed[a] - packed[b]) <= abs(ka - kb)
+
+
+# ---------------------------------------------------------------------------
+# 분절 비용 λ_s
+# ---------------------------------------------------------------------------
+
+
+def seam_graph() -> RegionGraph:
+    """0 → 1 (살아 있음), 미정 쌍 (1, 2) · (0, 3) nonadj, 분할 형제 3 · 4 (간선 3 → 4) 와 4 · 5 (지운 간선).
+
+    3 · 4 · 5 는 영역 9 에서 잘린 조각이다. (2, 4) 는 미정 쌍이면서 형제는 아니다.
+    """
+    g = RegionGraph(10, 10, "t")
+    for rid, d in enumerate([0.1, 0.3, 0.5, 0.6, 0.7, 0.8]):
+        g.add_vertex(Vertex(rid, d, 10, d, d, True, 9 if rid >= 3 else None))
+    g.add_edge(Edge(0, 1, 5.0, "adj", 5))
+    g.add_edge(Edge(3, 4, 2.0, "adj", 7))
+    g.add_edge(Edge(5, 4, 1.0, "adj", 3, deleted=True))
+    g.add_undecided(Undecided(1, 2, "adj", 11))
+    g.add_undecided(Undecided(2, 4, "adj", 13))
+    g.add_undecided(Undecided(0, 3, "nonadj"))
+    return g
+
+
+def test_seam_pairs_are_undecided_adjacent_pairs_and_split_siblings():
+    g = seam_graph()
+    assert seam_pairs(g) == {(1, 2): 11, (2, 4): 13, (3, 4): 7, (4, 5): 3}
+
+
+def test_seam_pairs_follow_merge_groups():
+    g = seam_graph()
+    # {1, 2} 를 합치면 (1, 2) 는 안쪽이라 빠지고 (2, 4) 는 대표 1 로 옮겨진다
+    assert seam_pairs(g, [(2, 1)]) == {(1, 4): 13, (3, 4): 7, (4, 5): 3}
+    # {3, 5} 를 합치면 (3, 4) 와 (4, 5) 가 같은 쌍 (3, 4) 가 되어 더해진다
+    assert seam_pairs(g, [[3, 5]]) == {(1, 2): 11, (2, 4): 13, (3, 4): 10}
+    with pytest.raises(ValueError, match="unknown vertex"):
+        seam_pairs(g, [[1, 42]])
+
+
+def test_assign_cost_prices_pairs_on_different_sheets():
+    g = seam_graph()
+    cost = assign_cost(g, 3, weight=0.0, seam_weight=2.0)
+    assert cost.seam_weight == 2.0
+    assert cost.seam_penalty == {(1, 2): 22.0, (2, 4): 26.0, (3, 4): 14.0, (4, 5): 6.0}
+    sheet = {0: 0, 1: 1, 2: 1, 3: 1, 4: 2, 5: 2}
+    assert cost.seam_cost(sheet) == pytest.approx(26.0 + 14.0)
+    assert cost.pair_cost(sheet) == 0.0
+    assert cost.total(sheet) == pytest.approx(40.0)
+    # λ_s = 0 이면 분절 항이 없다. 기본값은 config
+    assert assign_cost(g, 3, seam_weight=0.0).seam_penalty == {}
+    default = assign_cost(g, 3)
+    assert default.seam_weight == CFG.optimization.seam_weight
+    with pytest.raises(ValueError):
+        assign_cost(g, 3, seam_weight=-1.0)
+    # 주어진 seams 를 그대로 쓴다. 그래프에 없는 정점이면 거른다
+    given = assign_cost(g, 3, seam_weight=1.0, seams={(2, 0): 4})
+    assert given.seam_penalty == {(0, 2): 4.0}
+    with pytest.raises(ValueError, match="not in graph"):
+        assign_cost(g, 3, seam_weight=1.0, seams={(0, 42): 4})
+
+
+def test_seam_cost_equals_the_seam_length_metric():
+    """Y3-6 분절 가시 길이와 같은 쌍을 센다 — λ_s 로 나누면 그 분자다."""
+    fx = load_fixture_v1("p049_object_cc0", "all")
+    rng = np.random.default_rng(0)
+    cost = assign_cost(fx.graph, 4, seam_weight=1.0)
+    assert cost.seam_penalty  # 미정 쌍이 있는 그림이다
+    for _ in range(5):
+        sheet = {v.region_id: int(rng.integers(0, 4)) for v in fx.graph.vertices}
+        assert cost.seam_cost(sheet) == pytest.approx(
+            seam_length(fx.graph, sheet).seam_px
+        )
+
+
+@pytest.mark.parametrize("K", [2, 3])
+@pytest.mark.parametrize("seed", range(4))
+def test_ilp_with_seam_costs_matches_total(seed, K):
+    g = random_graph(7, seed)
+    rng = np.random.default_rng(seed)
+    seams = {
+        (a, b): int(rng.integers(1, 20))
+        for a in range(7)
+        for b in range(a + 1, 7)
+        if not g.nx.has_edge(a, b) and rng.random() < 0.4
+    }
+    cost = assign_cost(g, K, weight=1.0, seam_weight=0.5, seams=seams)
+    res = solve_assign(
+        g, K, unary=cost.unary, max_gap=cost.max_gap, seam=cost.seam_penalty
+    )
+    assert res.proven
+    assert cost.total(res.sheet) == pytest.approx(res.cost)
+    rows = cost_curve(g, ks=[K], weight=1.0, seam_weight=0.5, seams=seams)
+    assert rows[0].cost == pytest.approx(res.cost)
+    assert rows[0].seam_cost == pytest.approx(cost.seam_cost(rows[0].sheet))
+    assert rows[0].cost == pytest.approx(
+        rows[0].pair_cost + rows[0].depth_cost + rows[0].seam_cost
+    )

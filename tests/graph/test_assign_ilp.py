@@ -85,10 +85,13 @@ def random_graph(
     return build(n, edges, None if narrow else seed)
 
 
-def brute_force(g: RegionGraph, K: int, unary=None, max_gap=None, conn=None) -> float:
+def brute_force(
+    g: RegionGraph, K: int, unary=None, max_gap=None, conn=None, seam=None
+) -> float:
     """모든 배정을 훑어 ``sheet[u] ≤ sheet[v]`` (와 간격 상한 · 연결성) 를 지키는 것 중 최소 cost.
 
-    cost 는 같은 시트에 놓인 간선의 w 합에 ``unary[v][sheet[v]]`` 합을 더한 값이다.
+    cost 는 같은 시트에 놓인 간선의 w 합에 ``unary[v][sheet[v]]`` 합과, 다른 시트에 놓인
+    ``seam`` 쌍의 값을 더한 값이다.
     """
     ids = [v.region_id for v in g.vertices]
     edges = [(u, v, d["edge"].w) for u, v, d in g.nx.edges(data=True)]
@@ -104,6 +107,8 @@ def brute_force(g: RegionGraph, K: int, unary=None, max_gap=None, conn=None) -> 
         cost = sum(w for u, v, w in edges if s[u] == s[v])
         if unary is not None:
             cost += sum(unary[v][s[v]] for v in ids)
+        if seam is not None:
+            cost += sum(p for (a, b), p in seam.items() if s[a] != s[b])
         best = min(best, cost)
     return best
 
@@ -851,3 +856,86 @@ def test_regions_tied_by_order_are_not_treated_as_touching():
     assert res.cost == pytest.approx(brute_force(g, 3, None, None, conn)) == 7.0
     assert len({res.sheet[v] for v in (1, 2, 3, 4)}) == 1
     assert res.n_vertices == 3  # {0}, {1, 2, 3, 4}, {5}
+
+
+# ---------------------------------------------------------------------------
+# 분절 비용 (seam) — 다른 시트에 놓인 쌍에 값을 매긴다
+# ---------------------------------------------------------------------------
+
+
+def random_seam(
+    g: RegionGraph, seed: int, ratio: float = 0.3
+) -> dict[tuple[int, int], float]:
+    """간선이 있든 없든 정점 쌍의 일부에 0.25..10 의 분절 값."""
+    rng = np.random.default_rng(seed + 900)
+    ids = sorted(v.region_id for v in g.vertices)
+    return {
+        (a, b): float(rng.integers(1, 41)) / 4
+        for i, a in enumerate(ids)
+        for b in ids[i + 1 :]
+        if rng.random() < ratio
+    }
+
+
+@pytest.mark.parametrize("K", [2, 3])
+@pytest.mark.parametrize("seed", range(8))
+def test_seam_matches_brute_force(seed, K):
+    g = random_graph(6, 0.4, seed)
+    seam = random_seam(g, seed)
+    res = solve_assign(g, K, seam=seam)
+    assert res.proven
+    assert res.cost == pytest.approx(brute_force(g, K, seam=seam))
+    # cost 는 시트 맵에서 다시 센 값이다
+    pair = sum(e.w for e in live(g) if res.sheet[e.u] == res.sheet[e.v])
+    apart = sum(p for (a, b), p in seam.items() if res.sheet[a] != res.sheet[b])
+    assert res.cost == pytest.approx(pair + apart)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_seam_with_unary_gaps_and_connectivity_matches_brute_force(seed):
+    """축소 (연결성이 있을 때 같은 시트 묶음) 를 거쳐도 분절 값이 맞게 접힌다."""
+    K = 3
+    g = random_graph(6, 0.5, seed)
+    unary, max_gap = random_costs(g, K, seed)
+    seam = random_seam(g, seed, ratio=0.5)
+    conn = random_conn(g, seed, anchor_ratio=0.2)
+    res = solve_assign(g, K, unary=unary, max_gap=max_gap, seam=seam, connectivity=conn)
+    want = brute_force(g, K, unary, max_gap, conn, seam)
+    assert res.proven and res.cost == pytest.approx(want)
+    assert find_unanchored(res.sheet, conn) == []
+    # 단항 비용 없이 (빈 시트를 지우는 제약이 켜지는 경로) 도 같다
+    bare = solve_assign(g, K, seam=seam, connectivity=conn)
+    assert bare.cost == pytest.approx(brute_force(g, K, None, None, conn, seam))
+
+
+def test_seam_pulls_an_unrelated_pair_onto_one_sheet():
+    """간선 없는 두 영역은 비용이 같아 어디든 놓이지만, 분절 값이 있으면 같은 시트로 간다."""
+    g = build(3, [(0, 1, 5.0, "adj")])
+    unary = {0: [0.0, 9.0], 1: [9.0, 0.0], 2: [0.0, 1.0]}  # 2 는 혼자면 시트 0
+    free = solve_assign(g, 2, unary=unary)
+    assert free.sheet[2] == 0 and free.sheet[1] == 1
+    tied = solve_assign(g, 2, unary=unary, seam={(1, 2): 3.0})  # 2 를 1 곁으로: 1 < 3
+    assert tied.sheet[2] == tied.sheet[1] == 1
+    assert tied.cost == pytest.approx(1.0)
+    pricey = solve_assign(
+        g, 2, unary=unary, seam={(2, 1): 3.0, (1, 2): 0.5}
+    )  # 같은 쌍은 더한다
+    assert pricey.sheet[2] == 1 and pricey.cost == pytest.approx(1.0)
+    cheap = solve_assign(g, 2, unary=unary, seam={(1, 2): 0.5})  # 0.5 < 1 — 갈라놓는다
+    assert cheap.sheet[2] == 0 and cheap.cost == pytest.approx(0.5)
+
+
+def test_seam_is_checked():
+    g = build(3, [(0, 1, 5.0, "adj")])
+    with pytest.raises(ValueError, match="self pair"):
+        solve_assign(g, 2, seam={(1, 1): 1.0})
+    with pytest.raises(ValueError, match="not in scope graph"):
+        solve_assign(g, 2, seam={(1, 7): 1.0})
+    with pytest.raises(ValueError, match="finite"):
+        solve_assign(g, 2, seam={(1, 2): -1.0})
+    with pytest.raises(ValueError, match="finite"):
+        solve_assign(g, 2, seam={(1, 2): math.inf})
+    # 0 인 쌍과 빈 사전은 분절 항이 없는 것과 같다
+    base = solve_assign(g, 2)
+    assert solve_assign(g, 2, seam={(1, 2): 0.0}).sheet == base.sheet
+    assert solve_assign(g, 2, seam={}).sheet == base.sheet

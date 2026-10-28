@@ -20,11 +20,16 @@
   값의 정의 (깊이 왜곡 등) 는 부르는 쪽이 정한다. 0 이상이어야 한다.
 - 간격 상한 (선택, ``max_gap``): 살아 있는 간선 u → v 에 ``sheet[v] − sheet[u] ≤ G``.
   ``geometry.place`` 의 ``(b − a)·g_min ≤ g*`` 에 맞춘 값은 :func:`gap_limits` 가 만든다.
+- 분절 비용 (선택, ``seam``): ``{(a, b): p}`` 쌍이 **다른** 시트에 놓이면 p 를 더한다
+  (``assign_cost.seam_pairs`` 에 λ_s 를 곱한 ``AssignCost.seam_penalty``). 순서 제약은 없다. 쌍마다
+  이진 ``d_ab`` 를 두고 모든 k 에 ``d_ab ≥ x[a,k] − x[b,k]`` 를 건다 — 시트가 다르면 a 의 시트 k 에서
+  우변이 1 이라 ``d_ab = 1`` 이 강제되고, 같으면 최소화가 0 으로 내린다.
 - ``unary`` · ``max_gap`` 의 이름과 형식은 ``graph/ishikawa.py`` ``solve_ishikawa`` 와 같다. 같은 사전을
-  양쪽에 넣으면 같은 문제다 (거기의 ``same_sheet_penalty`` 가 여기서는 간선의 w 다).
+  양쪽에 넣으면 같은 문제다 (거기의 ``same_sheet_penalty`` 가 여기서는 간선의 w 다). ``seam`` 은
+  Ishikawa 에 없다.
 - 연결성 (선택, ``connectivity``): 시트마다 영역들이 프레임에 고정된 영역까지 이어져야 한다
   (지지 없이 연결되는 배정만 허용하는 제한 문제, 제안서 3.2 「정확해」). 아래 「연결성 절단면」.
-- 최소 폭, 지지 비용, 분절 항은 범위 밖이다.
+- 최소 폭, 지지 비용은 범위 밖이다.
 
 연결성 절단면
 ------------
@@ -114,13 +119,23 @@ __all__ = [
 Edges = list[tuple[int, int, float]]
 Unary = Mapping[int, Sequence[float]]
 Gaps = Mapping[tuple[int, int], int]
+Seams = Mapping[tuple[int, int], float]
 Cut = tuple[tuple[int, ...], tuple[int, ...]]
 """(S, C) — 고정 영역이 없는 영역 집합과, S 를 고정 영역과 갈라놓는 바깥 영역들."""
 
 
-def _cost(edges: Edges, sheet: Mapping[int, int], unary: Unary | None = None) -> float:
-    """같은 시트에 놓인 간선의 w 합 (+ 단항 비용). 순서가 고정이라 같은 시트 맵이면 같은 값이다."""
+def _cost(
+    edges: Edges,
+    sheet: Mapping[int, int],
+    unary: Unary | None = None,
+    seam: Seams | None = None,
+) -> float:
+    """같은 시트에 놓인 간선의 w 합 (+ 단항 비용 + 다른 시트에 놓인 분절 쌍).
+
+    순서가 고정이라 같은 시트 맵이면 같은 값이다."""
     pair = sum((w for u, v, w in edges if sheet[u] == sheet[v]), 0.0)
+    if seam:
+        pair += sum((p for (a, b), p in seam.items() if sheet[a] != sheet[b]), 0.0)
     if unary is None:
         return pair
     return pair + sum((unary[v][sheet[v]] for v in sorted(sheet)), 0.0)
@@ -149,6 +164,25 @@ def _check_unary(ids: list[int], unary: Unary, K: int) -> dict[int, list[float]]
             raise ValueError(f"unary[{v}] must be finite and >= 0, got {row}")
         out[v] = row
     return out
+
+
+def _check_seam(ids: list[int], seam: Seams) -> dict[tuple[int, int], float]:
+    """``(a, b)`` 를 ``(min, max)`` 로 맞추고 같은 쌍은 더한다. 0 인 쌍은 뺀다."""
+    known = set(ids)
+    out: dict[tuple[int, int], float] = {}
+    for (a, b), p in seam.items():
+        a, b = int(a), int(b)
+        if a == b:
+            raise ValueError(f"seam pair ({a}, {b}) is a self pair")
+        if a not in known or b not in known:
+            raise ValueError(f"seam pair ({a}, {b}) has a vertex not in scope graph")
+        p = float(p)
+        if not (math.isfinite(p) and p >= 0):
+            raise ValueError(f"seam[{a}, {b}] must be finite and >= 0, got {p}")
+        if p > 0:
+            key = (min(a, b), max(a, b))
+            out[key] = out.get(key, 0.0) + p
+    return dict(sorted(out.items()))
 
 
 def _check_gaps(edges: Edges, max_gap: Gaps) -> dict[tuple[int, int], int]:
@@ -216,6 +250,7 @@ def _model(
     *,
     unary: Unary | None,
     gaps: Gaps,
+    seam: Seams | None = None,
     cuts: Sequence[Cut] = (),
     compact: bool = False,
     cap: float | None,
@@ -263,6 +298,12 @@ def _model(
     for s, (u, v, _) in zip(sep, edges):
         m += s <= mip.xsum(y(u, j) - y(v, j) for j in range(k))
     cost = mip.xsum(w - w * s for s, (_, _, w) in zip(sep, edges))
+    if seam:
+        apart = {pair: m.add_var(var_type=mip.BINARY) for pair in seam}
+        for (a, b), d in apart.items():
+            for j in range(k):
+                m += d >= x[a, j] - x[b, j]
+        cost = cost + mip.xsum(p * apart[pair] for pair, p in seam.items())
     if unary is not None:
         cost = cost + mip.xsum(unary[v][j] * x[v, j] for v in ids for j in range(k))
     if cap is not None:
@@ -287,6 +328,7 @@ def timed_solve_assign(
     *,
     unary: Unary | None = None,
     max_gap: Gaps | None = None,
+    seam: Seams | None = None,
     connectivity: Connectivity | None = None,
     time_limit_s: float | None = None,
     max_vertices: int | None = None,
@@ -315,11 +357,13 @@ def timed_solve_assign(
     ]
     costs = None if unary is None else _check_unary(ids, unary, K)
     gaps = {} if max_gap is None else _check_gaps(edges, max_gap)
+    seams = {} if seam is None else _check_seam(ids, seam)
     conn = None if connectivity is None else _check_connectivity(ids, connectivity)
 
     # 연결성이 있으면 같은 시트에 놓일 수밖에 없는 영역을 합쳐 문제를 줄인다 (모듈 설명).
     # 아래는 줄인 문제 (ids · edges · costs · gaps · conn) 를 풀고, 끝에서 원래 정점으로 되돌린다
     full_ids, full_edges, full_costs, full_conn = ids, edges, costs, conn
+    full_seams = seams
     rep = {v: v for v in ids}  # 영역 → 같은 시트 묶음의 대표 (변수 하나)
     tied = {v: v for v in ids}  # 덩어리 → 같은 시트 묶음의 대표
     offset = 0.0  # 합친 영역 안의 간선 w 합 — 어떤 배정에서도 내는 비용
@@ -363,6 +407,14 @@ def timed_solve_assign(
             if pair[0] != pair[1]:
                 folded[pair] = min(g, folded.get(pair, g))
         gaps = dict(sorted(folded.items()))
+        # 분절 쌍: 같은 묶음 안이면 늘 같은 시트라 0 — 뺀다. 같은 쌍이 된 것은 더한다
+        joined: dict[tuple[int, int], float] = {}
+        for (a, b), p in full_seams.items():
+            ra, rb = rep[a], rep[b]
+            if ra != rb:
+                key = (min(ra, rb), max(ra, rb))
+                joined[key] = joined.get(key, 0.0) + p
+        seams = dict(sorted(joined.items()))
     size = dict.fromkeys(ids, 0)
     for v in full_ids:
         size[rep[v]] += 1
@@ -374,15 +426,17 @@ def timed_solve_assign(
     if n > cap_n:
         return _unsolved(n), 0.0, 0.0
     if not edges and costs is None:
-        # 제약도 목적도 없다 — 모두 맨 앞 시트 (연결성도 지킨다). 합친 영역 안의 w 만 남는다
+        # 제약도 목적도 없다 — 모두 맨 앞 시트 (연결성도 지킨다). 합친 영역 안의 w 만 남는다.
+        # 분절 쌍이 있어도 모두 같은 시트라 0 이 최적이다
         sheet = {v: 0 for v in full_ids}
         return ExactSolveResult(offset, offset, True, sheet, n_vertices=n), 0.0, 0.0
 
     # K_eff: 최장 경로 + 1 장을 넘는 시트는 cost 를 줄이지 못한다 (DAG 면 그만큼으로 cost 0).
     # 이 축소는 목적이 「같은 시트 w 합」뿐이고 다른 제약이 없을 때만 성립한다. 단항 비용이 있으면
     # 시트를 더 써서 비용을 줄일 수 있고, 간격 상한이나 연결성이 있으면 cost 0 이 보장되지 않아
-    # 시트를 더 나눠 이득을 볼 수 있으므로 K 를 그대로 쓴다 (docs/constants.md).
-    extended = costs is not None or bool(gaps) or conn is not None
+    # 시트를 더 나눠 이득을 볼 수 있으므로 K 를 그대로 쓴다 (docs/constants.md). 분절 항이 있어도
+    # 「최장 경로 + 1 장으로 충분하다」 는 증명이 없으므로 K 를 그대로 쓴다.
+    extended = costs is not None or bool(gaps) or bool(seams) or conn is not None
     k = K if extended else min(K, min_sheets(sub))
 
     # 처음부터 넣는 절단면: 고정이 아닌 영역은 혼자서는 프레임에 이어질 수 없으니, 그 영역이 있는
@@ -405,7 +459,7 @@ def timed_solve_assign(
             if b not in conn.anchored:
                 add_cut((b,))
     n_static = len(cuts)
-    # 단항 비용이 없으면 cost 는 영역끼리 같은 시트인지 · 앞뒤인지에만 달려 있어, 빈 시트를 지우고
+    # 단항 비용이 없으면 cost 는 영역끼리 같은 시트인지 · 앞뒤인지에만 달려 있어 (분절 항도 그렇다), 빈 시트를 지우고
     # 번호를 당겨도 cost · 순서 · 간격 상한 · 연결성이 그대로다. 그래서 「앞에서부터 빈틈없이 쓴다」
     # 를 걸어도 최적값이 같고, 번호만 다른 같은 해들을 한꺼번에 잘라낸다 (연결성이 있을 때만 켠다)
     compact = conn is not None and costs is None
@@ -423,7 +477,7 @@ def timed_solve_assign(
 
     # 해가 없을 때 CBC 하한은 아주 큰 값이다. 모두 시트 0 에 둔 해 (순서 · 간격 상한 · 연결성을 늘
     # 지킨다) 의 cost 가 늘 실행 가능하니 C* 는 그 이하이고, 하한도 그 이하로 자른다
-    all_front = _cost(edges, {v: 0 for v in ids}, costs) + offset
+    all_front = _cost(edges, {v: 0 for v in ids}, costs, seams) + offset
     solved = (
         mip.OptimizationStatus.OPTIMAL,
         mip.OptimizationStatus.FEASIBLE,
@@ -447,6 +501,7 @@ def timed_solve_assign(
             k,
             unary=costs,
             gaps=gaps,
+            seam=seams,
             cuts=cuts,
             compact=compact,
             cap=None,
@@ -486,16 +541,17 @@ def timed_solve_assign(
         )
         return res, t1, 0.0
 
-    cost = _cost(edges, sheet, costs)
+    cost = _cost(edges, sheet, costs, seams)
 
     t2 = 0.0
     if proven and limit - t1 > 0:
         t0 = time.perf_counter()
         # 허용 오차가 「한 번 움직여 생기는 가장 작은 비용 변화」의 절반을 넘으면 그 변화를 일으켜도
         # 제약이 지켜져 최적이 아닌 해가 proven 으로 나간다. 변화의 단위는 양수 w (간선 하나를
-        # 같은 시트로 당김) 와 한 영역의 단항 비용 사이의 양수 차 (그 영역을 다른 시트로 옮김) 다.
-        # 0 은 비용에 영향이 없어 뺀다
+        # 같은 시트로 당김), 분절 쌍의 값 (그 쌍을 갈라놓음) 과 한 영역의 단항 비용 사이의 양수 차
+        # (그 영역을 다른 시트로 옮김) 다. 0 은 비용에 영향이 없어 뺀다
         steps = [w for _, _, w in edges if w > 0]
+        steps.extend(p for p in seams.values() if p > 0)
         if costs is not None:
             for row in costs.values():
                 levels = sorted(set(row))
@@ -516,6 +572,7 @@ def timed_solve_assign(
                 k,
                 unary=costs,
                 gaps=gaps,
+                seam=seams,
                 cuts=cuts,
                 compact=compact,
                 cap=cost + tol,
@@ -534,7 +591,7 @@ def timed_solve_assign(
             ):
                 break
             sheet2 = _read(ids, x2, k)
-            cost2 = _cost(edges, sheet2, costs)
+            cost2 = _cost(edges, sheet2, costs, seams)
             if not (_feasible(edges, gaps, sheet2) and cost2 <= cost + tol):
                 break
             if separate(sheet2) == 0:
@@ -550,7 +607,7 @@ def timed_solve_assign(
         raise RuntimeError(
             "solution violates connectivity on the original regions: reduction is wrong"
         )
-    full_cost = _cost(full_edges, full_sheet, full_costs)
+    full_cost = _cost(full_edges, full_sheet, full_costs, full_seams)
     lower = full_cost if proven else min(bound, full_cost)
     res = ExactSolveResult(
         full_cost,
@@ -571,11 +628,12 @@ def solve_assign(
     *,
     unary: Unary | None = None,
     max_gap: Gaps | None = None,
+    seam: Seams | None = None,
     connectivity: Connectivity | None = None,
     time_limit_s: float | None = None,
     max_vertices: int | None = None,
 ) -> ExactSolveResult:
-    """K 장 안에서 같은 시트에 놓인 가림 쌍의 w 합 (+ 단항 비용) 을 최소화하는 정확해.
+    """K 장 안에서 같은 시트에 놓인 가림 쌍의 w 합 (+ 단항 비용 + 분절 비용) 을 최소화하는 정확해.
 
     정식화는 모듈 설명.
 
@@ -588,6 +646,9 @@ def solve_assign(
             K, 값은 유한하고 0 이상. 없으면 단항 비용 0.
         max_gap: ``{(u, v): G}``. ``sheet[v] − sheet[u] ≤ G``. ``(u, v)`` 는 scope 범위의 살아 있는
             간선이어야 하고 G 는 0 이상의 정수. 없으면 제약 없음. :func:`gap_limits` 참조.
+        seam: ``{(a, b): p}``. a · b 가 다른 시트면 p 를 더한다. 두 정점은 scope 그래프에 있어야
+            하고 p 는 유한한 0 이상. 순서는 상관없고 같은 쌍은 더한다. 없으면 분절 비용 0.
+            ``assign_cost.AssignCost.seam_penalty`` 를 그대로 넣는다.
         connectivity: 영역 인접 관계와 프레임에 고정된 영역 (``graph/connectivity.py``). 주면
             시트마다 모든 영역이 고정 영역까지 이어지는 배정만 허용한다. 정점이 그래프와 같아야
             하므로 축약한 그래프에는 ``contract_connectivity`` 로 접은 것을 넘긴다. 없으면 연결성을
@@ -607,11 +668,11 @@ def solve_assign(
     보장
         - 살아 있는 간선 u → v 마다 ``sheet[u] ≤ sheet[v]``, ``max_gap`` 이 있는 쌍은 그 상한 이내.
         - ``connectivity`` 가 있으면 ``find_unanchored(sheet, connectivity)`` 가 비어 있다.
-        - ``cost`` 는 시트 맵에서 다시 합산한 값이다 (같은 시트 w 합 + 단항 비용).
+        - ``cost`` 는 시트 맵에서 다시 합산한 값이다 (같은 시트 w 합 + 단항 비용 + 분절 비용).
         - 입력 그래프는 바뀌지 않는다.
 
     오류
-        ValueError: K < 1, time_limit_s <= 0, scope 범위의 순환, 맞지 않는 ``unary`` · ``max_gap``
+        ValueError: K < 1, time_limit_s <= 0, scope 범위의 순환, 맞지 않는 ``unary`` · ``max_gap`` · ``seam``
             (빠지거나 모르는 정점, 길이 ≠ K, 음수 · 무한, 간선이 아닌 쌍, 음수 · 비정수 간격),
             그래프와 정점이 다르거나 고정 영역에 닿을 수 없는 영역이 있는 ``connectivity``.
     """
@@ -621,6 +682,7 @@ def solve_assign(
         scope,
         unary=unary,
         max_gap=max_gap,
+        seam=seam,
         connectivity=connectivity,
         time_limit_s=time_limit_s,
         max_vertices=max_vertices,
@@ -634,6 +696,7 @@ def assign(
     *,
     unary: Unary | None = None,
     max_gap: Gaps | None = None,
+    seam: Seams | None = None,
     connectivity: Connectivity | None = None,
     time_limit_s: float | None = None,
     max_vertices: int | None = None,
@@ -650,6 +713,7 @@ def assign(
         scope,
         unary=unary,
         max_gap=max_gap,
+        seam=seam,
         connectivity=connectivity,
         time_limit_s=time_limit_s,
         max_vertices=max_vertices,

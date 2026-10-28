@@ -59,7 +59,7 @@ from paper_theater.config import CFG
 from paper_theater.geometry.place import PlacementInfeasible, place
 from paper_theater.graph.acyclic import contract_merge_groups
 from paper_theater.graph.acyclic_ilp import resolve_cycles_with
-from paper_theater.graph.assign_cost import assign_cost, compact_sheets
+from paper_theater.graph.assign_cost import assign_cost, compact_sheets, seam_pairs
 from paper_theater.graph.assign_ilp import expand_sheet, timed_solve_assign
 from paper_theater.graph.assign_local import SupportLength, local_search
 from paper_theater.graph.assign_penalty import WidthPenalty
@@ -131,6 +131,8 @@ def cost_doc(image_id, cost, merge_groups) -> dict:
             [u, v, cost.same_sheet_penalty[u, v]] for u, v in cost.order
         ],
         "max_gap": [[u, v, g] for (u, v), g in sorted(cost.max_gap.items())],
+        "seamWeight": cost.seam_weight,
+        "seam_penalty": [[a, b, p] for (a, b), p in sorted(cost.seam_penalty.items())],
     }
 
 
@@ -177,6 +179,8 @@ def build_image(
     conn = contract_connectivity(frame_connectivity(fx.graph, fx.labels), groups)
     support = SupportLength(fx.labels, conn, groups)
     width = WidthPenalty(fx.labels, groups)
+    # 분절 쌍은 축약 전 그래프에서 센다 — 축약하면 병합 정점의 split_from 과 겹치는 미정 쌍을 잃는다
+    seams = seam_pairs(resolved, groups)
 
     def measured(sheet) -> dict:
         return {
@@ -188,7 +192,7 @@ def build_image(
     t0 = time.perf_counter()
     curve, best = [], None
     for K in ks or range(1, CFG.max_sheets_by_thickness + 1):
-        cost = assign_cost(g, K, SCOPE)
+        cost = assign_cost(g, K, SCOPE, seams=seams)
         start = solve_ishikawa(
             cost.unary,
             cost.order,
@@ -205,7 +209,13 @@ def build_image(
     cost, start, found = best
 
     exact, t1, t2 = timed_solve_assign(
-        g, cost.K, SCOPE, unary=cost.unary, max_gap=cost.max_gap, connectivity=conn
+        g,
+        cost.K,
+        SCOPE,
+        unary=cost.unary,
+        max_gap=cost.max_gap,
+        seam=cost.seam_penalty,
+        connectivity=conn,
     )
 
     out = Path(out_dir) / image_id

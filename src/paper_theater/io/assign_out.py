@@ -110,6 +110,7 @@ def load_assign_cost(
 
     돌려주는 ``AssignCost`` 의 id 는 **축약 후** 다 (병합 그룹의 대표 = 최솟값 id). ``unary`` ·
     ``order`` · ``same_sheet_penalty`` · ``max_gap`` 을 ``solve_ishikawa`` 에 그대로 넣는다.
+    분절 항 (``seamWeight`` · ``seam_penalty``) 이 없는 옛 파일은 λ_s = 0 으로 읽는다.
     """
     from paper_theater.graph.assign_cost import AssignCost
 
@@ -128,5 +129,9 @@ def load_assign_cost(
             (int(u), int(v)): float(w) for u, v, w in doc["same_sheet_penalty"]
         },
         max_gap={(int(u), int(v)): int(g) for u, v, g in doc["max_gap"]},
+        seam_weight=float(doc.get("seamWeight", 0.0)),
+        seam_penalty={
+            (int(a), int(b)): float(p) for a, b, p in doc.get("seam_penalty", [])
+        },
     )
     return cost, tuple(tuple(int(r) for r in g) for g in doc["mergeGroups"])

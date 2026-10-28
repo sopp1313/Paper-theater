@@ -355,7 +355,8 @@ adj 와 nonadj 가 섞인 순환은 경계 합이 0 보다 크므로 보통 규�
 
 ## 정수계획 시트 배정 (Y4-6, 2026-10-06 확정)
 
-`graph/assign_ilp.py`. python-mip 2.0.0 + CBC. 최소 폭, 지지 비용, 분절 항은 범위 밖이다.
+`graph/assign_ilp.py`. python-mip 2.0.0 + CBC. 최소 폭, 지지 비용은 범위 밖이다. 분절 항은 `seam=` 으로
+받는다 (2026-10-28, `docs/assign-cost.md` ③).
 단항 비용과 간격 상한은 아래 「목적 확장」, 연결성은 「연결성 절단면」 참조.
 
 | 이름 | 값 | 근거 |
@@ -561,9 +562,9 @@ G1 에 함께 기록할 값 (`docs/gates.md` G1). 원인 분류는 τ 마다 따
 | `τ` (`merge_depth_range_tau`) | 인접 영역 병합 후 허용 깊이 범위 상한 | 2주차 | L2-4에서 3~4값 스윕 |
 | `E` (`allowed_exposure_mm2`) | 허용 노출 면적 | 3주차 | 손 절단 표본 1호, 간격별 노출 면적 실측 |
 
-목적 함수 가중치 λ_s 는 제안서가 값을 정해두지 않았고 시트
-배정(3.2) 담당이 정하므로 `config.py` 에 아직 넣지 않았다. 정해지면 위 표에
-함께 올린다. λ_d 는 `depth_distortion_weight = 0.1` 로 정했다 (2026-10-12,
+목적 함수 가중치는 제안서가 값을 정해두지 않아 시트 배정(3.2) 담당이 정했다.
+λ_s 는 `seam_weight = 1.0` 으로 **잠정** 했다 (2026-10-28) — 분절 길이도 px 라서 아래
+λ_c · λ_w 와 같은 근거다. 10 장 민감도 (0.5 · 1 · 2) 를 본 뒤 확정한다 (`docs/assign-cost.md` ③). λ_d 는 `depth_distortion_weight = 0.1` 로 정했다 (2026-10-12,
 근거는 `docs/assign-cost.md`). λ_c 는 `support_weight = 1.0` 으로 정했다
 (2026-10-12) — 지지 길이와 같은 시트 가림 쌍의 w 가 모두 px 라서 「지지 1 px =
 가림 경계 1 px」 로 둔 것이다 (`graph/assign_local.py`). λ_w 는 `min_width_weight = 1.0` 으로
