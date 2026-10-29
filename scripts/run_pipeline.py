@@ -23,7 +23,14 @@
     assign    시트 배정                 assign_cost → Ishikawa → 국소 탐색 (run_assign 과 같다)
     place     시트별 z                  geometry.place.place   (실패하면 스텁 z)
     drawings  시트별 절단 SVG           geometry.drawing.build_sheet_drawings
+    print     시트별 인쇄 그림          pixel.print_sheet.compose_sheet_prints (``--no-print`` 면 off)
     assembly  탭 · 바닥판 · 정합 검사   geometry.assembly.build_assembly
+
+인쇄 단계
+    도면과 같은 (매팅한) 라벨맵 · 배정 · z 로 시트마다 영역 + 노출 띠 (인페인팅) + 프레임을 그린다.
+    띠 폭은 두 시트의 z 차에서 나온다. 인페인터는 ``--print-inpainter`` (기본 lama — simple-lama-inpainting
+    과 가중치가 필요하다. ``telea`` 는 OpenCV 대체, 모양만 볼 때. ``none`` 은 띠 없이 plain).
+    PNG 는 ``geometry.drawing.print_dpi`` 로 저장되어 왼쪽 위를 맞추면 절단 SVG 와 겹친다.
 
 산출: ``data/out/pipeline/<id>/`` (커밋하지 않는다)
     pipeline_report.json   단계별 기록 + 계약 검사 + 불일치 목록 (``mismatches``)
@@ -31,6 +38,7 @@
                                                           분할했으면 자른 라벨맵)
     labels_merged.npy      분할 전 (병합 단계) 라벨맵 — 분할했을 때만
     sheet_NN.svg · base.svg · side_wall.svg
+    print_NN.png · print_NN_flat.png · print.json   시트별 인쇄 그림 (RGBA · 흰 바탕) 과 띠 기록
 종료 코드: 모든 단계와 계약 검사를 통과하면 0, 아니면 1.
 """
 
@@ -61,6 +69,7 @@ STAGES = (
     "assign",
     "place",
     "drawings",
+    "print",
     "assembly",
 )
 
@@ -99,10 +108,14 @@ class Report:
         rec["seconds"] = round(time.perf_counter() - t0, 2)
         return out
 
+    def off(self, stage: str, why: str) -> None:
+        """선택 단계를 끈 채 지나간다. 실패도 건너뜀도 아니다."""
+        self.doc["stages"][stage].update(status="off", reason=why)
+
     @property
     def ok(self) -> bool:
         return not self.doc["mismatches"] and all(
-            s["status"] == "ok" for s in self.doc["stages"].values()
+            s["status"] in ("ok", "off") for s in self.doc["stages"].values()
         )
 
 
@@ -314,6 +327,7 @@ def run(photo: Path, args) -> Report:
         from paper_theater.io.photo import load_photo
 
         image = None if args.no_matte else load_photo(photo.stem, S["labels"].shape, photo.parent)
+        S["image"] = image
         d = build_sheet_drawings(
             image, S["labels"], S["sheet"], matte=not args.no_matte, title=image_id
         )
@@ -329,6 +343,75 @@ def run(photo: Path, args) -> Report:
 
     if "z" in S:
         rep.run("drawings", drawings)
+
+    # -- print -------------------------------------------------------------
+    def print_stage(rec):
+        from paper_theater.io.photo import load_photo
+        from paper_theater.pixel.print_sheet import (
+            compose_sheet_prints,
+            save_sheet_prints,
+        )
+
+        image = S.get("image")
+        if image is None:
+            image = load_photo(photo.stem, S["labels"].shape, photo.parent)
+        labels = S["drawings"].labels  # 도면과 같은 (매팅한) 라벨맵
+        mode = "plain" if args.print_inpainter == "none" else "inpaint"
+        inpainter = None
+        if mode == "inpaint":
+            if args.print_inpainter == "telea":
+                from paper_theater.pixel.print_sheet import telea_inpainter
+
+                inpainter = telea_inpainter()
+            else:
+                from paper_theater.pixel.inpaint import load_lama_inpainter
+
+                inpainter = load_lama_inpainter()
+        prints = compose_sheet_prints(
+            image, labels, S["sheet"], S["z"], mode=mode, inpainter=inpainter
+        )
+        got = {p.sheet for p in prints.sheets}
+        if got != set(S["z"]):
+            rep.mismatch("print", f"인쇄 시트 {sorted(got)} ≠ z 시트 {sorted(S['z'])}")
+        by_sheet = {p.sheet: p for p in prints.sheets}
+        for dsheet in S["drawings"].sheets:
+            p = by_sheet.get(dsheet.sheet)
+            if p is None:
+                rep.mismatch("print", f"도면 시트 {dsheet.sheet} 의 인쇄 그림이 없다")
+            elif not (p.mask | ~dsheet.mask).all():
+                rep.mismatch(
+                    "print", f"시트 {p.sheet}: 도면 마스크에 그림이 없는 화소가 있다"
+                )
+        for old in (*out.glob("print_*.png"), out / "print.json"):
+            old.unlink(missing_ok=True)
+        save_sheet_prints(prints, out)
+        _write(
+            out / "print.json",
+            json.dumps(
+                {
+                    "imageId": image_id,
+                    "inpainter": args.print_inpainter if mode == "inpaint" else None,
+                    **prints.to_doc(),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+        )
+        rec.update(
+            mode=mode,
+            inpainter=args.print_inpainter if mode == "inpaint" else None,
+            n_sheets=len(prints.sheets),
+            n_band_px=sum(p.n_band_px for p in prints.sheets),
+            n_band_pairs=sum(len(p.bands) for p in prints.sheets),
+            dpi=round(prints.dpi, 3),
+        )
+
+    if "drawings" in S:
+        if args.no_print:
+            rep.off("print", "--no-print")
+        else:
+            rep.run("print", print_stage)
 
     # -- assembly ----------------------------------------------------------
     def assembly(rec):
@@ -358,6 +441,13 @@ def main() -> int:
     p.add_argument("--reuse", action="store_true", help="분할 · 깊이 결과가 있으면 다시 쓴다")
     p.add_argument("--no-matte", action="store_true", help="매팅하지 않는다")
     p.add_argument("--split", action="store_true", help="순환 처리에 분할 선택지를 켠다")
+    p.add_argument("--no-print", action="store_true", help="인쇄 그림 단계를 끈다")
+    p.add_argument(
+        "--print-inpainter",
+        choices=["lama", "telea", "none"],
+        default="lama",
+        help="인쇄 띠 인페인터. lama (기본) · telea (OpenCV 대체) · none (띠 없이 plain)",
+    )
     args = p.parse_args()
 
     photo = resolve_photo(args.photo)

@@ -48,6 +48,7 @@ python scripts/run_pipeline.py p054_portrait_cc0 --reuse    # 분할 · 깊이�
 | cycles → assign | 해소되지 않은 순환 없음 | 없음 |
 | assign | 배정의 id 집합 = 라벨 id 집합 (**병합 전 id**), 시트 번호 0..n-1 연속 | 맞음 |
 | assign → place | 같은 `resolved` 그래프와 scope 로 `place` | 10장 모두 배치됨 |
+| drawings → print | 인쇄 시트 = z 시트, 도면 시트 마스크 ⊆ 인쇄 마스크 (영역 ∪ 띠 ∪ 프레임), 같은 매팅 라벨맵 | p054 맞음 (띠 47,459 px) |
 | place → drawings | z 의 키 = 도면의 시트 번호 | 맞음 |
 | drawings → assembly | 시트 · 슬롯 · z 정합 (`check_assembly`) | 10/10 통과 |
 
