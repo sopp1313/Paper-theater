@@ -23,6 +23,21 @@ F2     테두리 거리 > w_f_px 인 조각 수       있음                    
 
 **판정값은 F2** 다. F2 는 J1-12(프레임 연결) 확정 전 임시 정의다. F0 / F1 은 참고값.
 
+J — 확정 연결 기준 (J1-12, 2026-10-12, ``graph/connectivity.py``)
+------------------------------------------------------------------
+화소 4-연결 대신 재료 최소 폭 w_min (1 mm ≈ 7 px) 으로 잇는다 (``frame_connectivity``).
+
+- 조각: 층 안에서 경계 길이 합이 w_min 이상인 영역끼리 이은 성분. 1 px 만 닿은 두 영역은
+  다른 조각이다 — 실제로 자르면 떨어지므로.
+- 프레임 고정: 조각의 영역 하나라도 프레임 띠 안쪽 경계선에 w_min 이상 **연속으로** 닿으면
+  고정 (``anchored_on_frame_ring``). 고립 성분 = 고정되지 않은 조각 수.
+- 지지 길이: F2 와 같은 MST. 조각–조각은 화소 중심 사이 최단 직선거리 (닿아 있으면 1), 고정된
+  조각–프레임은 0, 고정 안 된 조각–프레임은 max(0, b − w_f_px). 닿아 있지만 w_min 이 안 되는 곳을
+  1 px 로 세므로 실제로 이어야 할 다리 길이보다 **작게** 잰다 — 가시성 쪽으로는 G3 를 통과하기
+  어려운 쪽 (보수적) 이다. 고립 성분 수는 F2 보다 같거나 많다 (고정 조건이 더 엄격하다).
+
+판정 규칙을 J 로 바꿀지는 아직 정하지 않았다 (``JUDGED_FRAME`` 은 F2 그대로). 참고값으로 함께 낸다.
+
 직선 지지
 ---------
 층마다 조각들 (+ 프레임 노드) 의 최소 신장 트리 길이 합 [px]. 조각–조각 길이는 두
@@ -46,8 +61,8 @@ from paper_theater.graph.bounds import condensed_levels
 from paper_theater.graph.cycles import scope_graph
 from paper_theater.graph.structures import RegionGraph
 
-FrameRule = Literal["F0", "F1", "F2"]
-FRAME_RULES: tuple[FrameRule, ...] = ("F0", "F1", "F2")
+FrameRule = Literal["F0", "F1", "F2", "J"]
+FRAME_RULES: tuple[FrameRule, ...] = ("F0", "F1", "F2", "J")
 JUDGED_FRAME: FrameRule = "F2"
 """판정값의 프레임 규칙 (docs/gates.md G3). J1-12 확정 전 임시."""
 
@@ -68,6 +83,7 @@ G3_COLUMNS = (
     "num_unanchored",
     "num_layers",
     "num_pieces",
+    "num_pieces_J",
     *(f"isolated_{rule}" for rule in FRAME_RULES),
     *(f"support_px_{rule}" for rule in FRAME_RULES),
     "d_all_px",
@@ -119,8 +135,67 @@ def border_distance_px(rim: np.ndarray, height: int, width: int) -> int:
 
 
 def _band_px(rule: FrameRule, w_f_px: float) -> float | None:
-    """프레임에 고정되는 테두리 거리 상한. F0 은 프레임이 없어 None."""
+    """프레임에 고정되는 테두리 거리 상한. F0 은 프레임이 없어 None. J 는 따로 센다."""
+    if rule == "J":
+        raise ValueError("J 규칙은 테두리 거리가 아니라 연결 기준으로 센다 (_j_layer)")
     return {"F0": None, "F1": 0.0, "F2": float(w_f_px)}[rule]
+
+
+def _j_pieces(members: list[int], conn) -> list[tuple[int, ...]]:
+    """층 ``members`` 안에서 연결 기준 (``conn.pairs``) 으로 이은 성분. 번호 오름차순."""
+    member_set = set(members)
+    nbrs: dict[int, list[int]] = {m: [] for m in members}
+    for a, b in conn.pairs:
+        if a in member_set and b in member_set:
+            nbrs[a].append(b)
+            nbrs[b].append(a)
+    seen: set[int] = set()
+    out = []
+    for m in sorted(members):
+        if m in seen:
+            continue
+        stack, comp = [m], []
+        seen.add(m)
+        while stack:
+            v = stack.pop()
+            comp.append(v)
+            for w in nbrs[v]:
+                if w not in seen:
+                    seen.add(w)
+                    stack.append(w)
+        out.append(tuple(sorted(comp)))
+    return out
+
+
+def _j_layer(
+    labels: np.ndarray, members: list[int], conn, w_f_px: float
+) -> tuple[int, float, int]:
+    """J 규칙 한 층의 (고립 성분 수, 지지 길이 [px], 조각 수)."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import minimum_spanning_tree
+
+    height, width = labels.shape
+    pieces = _j_pieces(members, conn)
+    rims, borders, anchored = [], [], []
+    for piece in pieces:
+        rim = np.concatenate(find_piece_rims(np.isin(labels, piece)))
+        rims.append(rim)
+        borders.append(border_distance_px(rim, height, width))
+        anchored.append(any(r in conn.anchored for r in piece))
+    isolated = sum(1 for a in anchored if not a)
+    n = len(pieces)
+    if n == 0:
+        return 0, 0.0, 0
+    gaps = np.zeros((n + 1, n + 1))
+    for i in range(n):
+        for j in range(i + 1, n):
+            gaps[i, j] = gaps[j, i] = _min_gap_px(rims[i], rims[j])
+        gaps[i, -1] = gaps[-1, i] = (
+            0.0 if anchored[i] else max(0.0, borders[i] - w_f_px)
+        )
+    gaps[gaps == 0] = 1e-9
+    np.fill_diagonal(gaps, 0.0)
+    return isolated, round(float(minimum_spanning_tree(csr_matrix(gaps)).sum()), 6), n
 
 
 def isolated_count(border_px: list[int], rule: FrameRule, w_f_px: float) -> int:
@@ -196,9 +271,26 @@ def support_stats(labels: np.ndarray, g: RegionGraph, w_f_px: float | None = Non
     adj = scope_graph(g, "adj")
     num_unanchored = sum(1 for rid in regions if adj.degree(rid) == 0)
 
+    from paper_theater.graph.connectivity import (
+        anchored_from_labels,
+        connectivity_from_graph,
+        frame_connectivity,
+    )
+
+    try:
+        conn = frame_connectivity(g, labels, band_px=w_f_px)
+    except ValueError:
+        # 프레임 띠 안쪽 경계선이 없을 만큼 작은 그림 (합성 표본). 고정은 F2 로 대신하고
+        # 조각 연결만 w_min 으로 센다. 작업 해상도 사진에서는 일어나지 않는다.
+        from paper_theater.config import CFG
+
+        conn = connectivity_from_graph(
+            g, anchored_from_labels(labels, w_f_px), min_contact_px=CFG.w_min_px
+        )
     isolated = dict.fromkeys(FRAME_RULES, 0)
     support = dict.fromkeys(FRAME_RULES, 0.0)
     num_pieces = 0
+    num_pieces_j = 0
     per_layer = []
     for layer in sorted(set(level.values())):
         members = [rid for rid in regions if level[rid] == layer]
@@ -207,8 +299,13 @@ def support_stats(labels: np.ndarray, g: RegionGraph, w_f_px: float | None = Non
         num_pieces += len(rims)
         row: dict[str, Any] = {"layer": layer, "num_regions": len(members), "num_pieces": len(rims)}
         for rule in FRAME_RULES:
-            n = isolated_count(border_px, rule, w_f_px)
-            s = support_len_px(rims, border_px, rule, w_f_px)
+            if rule == "J":
+                n, s, n_pieces = _j_layer(labels, members, conn, w_f_px)
+                num_pieces_j += n_pieces
+                row["num_pieces_J"] = n_pieces
+            else:
+                n = isolated_count(border_px, rule, w_f_px)
+                s = support_len_px(rims, border_px, rule, w_f_px)
             isolated[rule] += n
             support[rule] += s
             row[f"isolated_{rule}"] = n
@@ -223,6 +320,7 @@ def support_stats(labels: np.ndarray, g: RegionGraph, w_f_px: float | None = Non
         "num_unanchored": num_unanchored,
         "num_layers": len(per_layer),
         "num_pieces": num_pieces,
+        "num_pieces_J": num_pieces_j,
         **{f"isolated_{rule}": isolated[rule] for rule in FRAME_RULES},
         **{f"support_px_{rule}": support[rule] for rule in FRAME_RULES},
         "d_all_px": d_all,

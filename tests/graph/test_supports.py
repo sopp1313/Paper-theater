@@ -281,3 +281,21 @@ def test_g3_rows_cover_both_judged_taus():
     assert rows[0]["d_all_px"] == 246
     assert rows[1]["num_regions"] <= rows[0]["num_regions"]
     assert set(sp.G3_COLUMNS) <= set(rows[0])
+
+
+def test_j_rule_splits_pieces_touching_less_than_w_min():
+    """J (확정 연결 기준): 1 px 만 닿은 두 영역은 4-연결로는 한 조각이지만 J 로는 두 조각이다."""
+    from paper_theater.graph.from_relation import graph_from_labels
+
+    labels = np.zeros((200, 200), np.int32)
+    labels[40:61, 40:61] = 1
+    labels[61:90, 60:90] = 2  # 영역 1 과 (60,60)-(61,60) 한 쌍으로만 닿는다
+    depth = np.full(labels.shape, 0.9, np.float32)
+    depth[labels > 0] = 0.2  # 1 · 2 는 같은 깊이 → 방향 미정 → 같은 층
+    g = graph_from_labels(labels, depth, image_id="j")
+    s = sp.support_stats(labels, g)
+    layer0 = next(row for row in s["per_layer"] if row["layer"] == 0)
+    assert layer0["num_pieces"] == 1 and layer0["num_pieces_J"] == 2
+    assert layer0["isolated_F2"] == 1 and layer0["isolated_J"] == 2
+    # 1 px 로 닿은 곳은 화소 중심 거리 1 만 더한다 (다리 길이를 작게 잰다 — 보수적)
+    assert layer0["support_px_J"] == pytest.approx(layer0["support_px_F2"] + 1.0)
