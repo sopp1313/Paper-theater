@@ -5,6 +5,7 @@
     python scripts/run_pipeline.py p054_portrait_cc0              # data/raw 에서 찾는다
     python scripts/run_pipeline.py p054_portrait_cc0 --reuse      # 분할 · 깊이는 있으면 다시 쓴다
     python scripts/run_pipeline.py p054_portrait_cc0 --tau 0.1 --no-matte
+    python scripts/run_pipeline.py p054_portrait_cc0 --split      # 순환 처리에 분할 선택지 (Y6-5)
 
 **목적은 결과가 아니라 인터페이스 오류를 찾는 것이다.** 단계마다 시간과 성공 여부, 단계 사이
 계약 검사 (크기 · id 집합 · 시트 번호) 를 ``pipeline_report.json`` 에 적는다. 단계가 실패하면
@@ -17,6 +18,8 @@
     merge     깊이 범위 병합 (τ)        pixel.merge.merge_regions
     graph     가림 관계 → RegionGraph   graph.from_relation.graph_from_labels
     cycles    순환 처리 (그리디)        graph.acyclic.resolve_cycles → contract_merge_groups
+              ``--split`` 이면 분할 선택지를 켠다. 자르면 라벨맵 · 그래프가 바뀌고, 뒤 단계는
+              자른 것을 쓴다 (labels.npy 를 자른 라벨맵으로 덮어쓰고, 분할 전은 labels_merged.npy)
     assign    시트 배정                 assign_cost → Ishikawa → 국소 탐색 (run_assign 과 같다)
     place     시트별 z                  geometry.place.place   (실패하면 스텁 z)
     drawings  시트별 절단 SVG           geometry.drawing.build_sheet_drawings
@@ -24,7 +27,9 @@
 
 산출: ``data/out/pipeline/<id>/`` (커밋하지 않는다)
     pipeline_report.json   단계별 기록 + 계약 검사 + 불일치 목록 (``mismatches``)
-    labels.npy · depth.npz · assignment.json · z.json
+    labels.npy · depth.npz · assignment.json · z.json   (labels.npy 는 assignment.json · SVG 와 같은 id.
+                                                          분할했으면 자른 라벨맵)
+    labels_merged.npy      분할 전 (병합 단계) 라벨맵 — 분할했을 때만
     sheet_NN.svg · base.svg · side_wall.svg
 종료 코드: 모든 단계와 계약 검사를 통과하면 0, 아니면 1.
 """
@@ -121,7 +126,8 @@ def run(photo: Path, args) -> Report:
     from paper_theater.geometry.drawing import build_sheet_drawings
     from paper_theater.geometry.place import place
     from paper_theater.graph.acyclic import contract_merge_groups, resolve_cycles
-    from paper_theater.graph.assign_cost import assign_cost, compact_sheets
+    from paper_theater.graph.acyclic_split import SplitInput
+    from paper_theater.graph.assign_cost import assign_cost, compact_sheets, seam_pairs
     from paper_theater.graph.assign_ilp import expand_sheet
     from paper_theater.graph.assign_local import SupportLength, local_search
     from paper_theater.graph.assign_penalty import WidthPenalty
@@ -211,7 +217,8 @@ def run(photo: Path, args) -> Report:
 
     # -- cycles ------------------------------------------------------------
     def cycles(rec):
-        resolved, res = resolve_cycles(S["graph"], SCOPE)
+        split = SplitInput(S["labels"], S["depth"]) if args.split else None
+        resolved, res = resolve_cycles(S["graph"], SCOPE, split=split)
         if res.has_unresolved:
             raise RuntimeError(f"해소되지 않은 순환 {res.unresolved}")
         g = contract_merge_groups(resolved, res.merge_groups)
@@ -219,8 +226,20 @@ def run(photo: Path, args) -> Report:
             n_components=len(res.components),
             n_deleted=len(res.deleted),
             n_merge_groups=len(res.merge_groups),
+            n_splits=len(res.splits),
             n_vertices_after=len(g),
         )
+        # 이전 실행 (다른 --split 설정) 의 찌꺼기가 남아 id 가 섞여 보이지 않게 먼저 지운다
+        (out / "labels_merged.npy").unlink(missing_ok=True)
+        (out / "labels_split.npy").unlink(missing_ok=True)
+        if res.splits:
+            # 자른 뒤로는 자른 라벨맵 · 그래프가 기준이다 (id 검사 · 연결성 · 도면 모두).
+            # assignment.json · SVG 가 조각 id 라서 labels.npy 도 자른 것이어야 폴더 안 id 가 같다.
+            np.save(out / "labels_merged.npy", S["labels"].astype(np.int32))
+            np.save(out / "labels.npy", res.labels.astype(np.int32))
+            S["labels"], S["graph"] = res.labels, resolved
+            rec["splits"] = [[r, list(p)] for r, p in res.splits]
+            rec["labels_merged"] = "labels_merged.npy"
         S.update(resolved=resolved, groups=res.merge_groups, contracted=g)
 
     if "graph" in S:
@@ -232,9 +251,10 @@ def run(photo: Path, args) -> Report:
         conn = contract_connectivity(frame_connectivity(S["graph"], labels), groups)
         support = SupportLength(labels, conn, groups)
         width = WidthPenalty(labels, groups)
+        seams = seam_pairs(S["resolved"], groups)  # 축약 전에 센다 (assign_cost 설명)
         best = None
         for K in range(1, CFG.max_sheets_by_thickness + 1):
-            cost = assign_cost(g, K, SCOPE)
+            cost = assign_cost(g, K, SCOPE, seams=seams)
             start = solve_ishikawa(
                 cost.unary,
                 cost.order,
@@ -337,6 +357,7 @@ def main() -> int:
     p.add_argument("--tau", type=float, default=0.05, help="깊이 범위 병합 τ (기본 0.05)")
     p.add_argument("--reuse", action="store_true", help="분할 · 깊이 결과가 있으면 다시 쓴다")
     p.add_argument("--no-matte", action="store_true", help="매팅하지 않는다")
+    p.add_argument("--split", action="store_true", help="순환 처리에 분할 선택지를 켠다")
     args = p.parse_args()
 
     photo = resolve_photo(args.photo)

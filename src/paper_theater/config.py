@@ -432,11 +432,9 @@ class ConfidenceSpec:
 class OptimizationSpec:
     """순환 처리·시트 배정 파라미터 (제안서 3.1~3.2)."""
 
-    # 목적 함수 가중치 λ_s 는 제안서가 값을 정해두지 않았고,
-    # 시트 배정(3.2) 담당인 이예은이 정한다. 여기에 1.0 같은 그럴듯한 값을
-    # 미리 박아두면 그 값으로 실험이 돌아간 뒤에야 알게 된다.
-    # λ_d 는 아래 depth_distortion_weight, λ_c 는 support_weight,
-    # λ_w 는 min_width_weight 로 정했다.
+    # 목적 함수 가중치는 제안서가 값을 정해두지 않아 시트 배정(3.2) 담당인
+    # 이예은이 정했다. λ_d 는 아래 depth_distortion_weight, λ_c 는 support_weight,
+    # λ_w 는 min_width_weight, λ_s 는 seam_weight 다.
 
     depth_distortion_weight: float = 0.1
     """λ_d — 깊이 왜곡 Σ area·(d − 시트 중심 깊이)² 에 곱하는 계수 (graph/assign_cost.py).
@@ -458,6 +456,23 @@ class OptimizationSpec:
 
     위반 길이 (가늘다고 판정된 넓이 / w_min, graph/assign_penalty.py) 도 px 라서 λ_c 와 같은
     근거로 1 이다. 10 장에서 0.5 · 1 · 2 의 결과가 거의 같았다. 2026-10-12 확정.
+    """
+
+    seam_weight: float = 1.0
+    """λ_s — 분절 길이 [px] 에 곱하는 계수 (graph/assign_cost.py ``seam_pairs``).
+
+    분절 길이는 가림이 아닌데 시트가 갈라져 생기는 절단선의 길이다 — 방향 미정 인접 쌍과
+    분할로 생긴 형제 조각 쌍 (``split_from`` 이 같다) 이 서로 다른 시트에 놓이면 그 경계
+    길이를 낸다 (metrics/seam_length.py 의 분자와 같은 쌍). 같은 시트 가림 쌍의 w 도 px 라서
+    λ_c · λ_w 와 같은 근거로 1 이면 「절단선 1 px = 가림 경계 1 px」 이다. 2026-10-28 잠정 —
+    10 장 민감도 (0.5 · 1 · 2) 를 본 뒤 확정한다 (docs/assign-cost.md).
+    """
+
+    split_max_candidates: int = 5
+    """순환 성분마다 분할 선택지로 볼 영역 수 상한 (graph/acyclic_split.py, Y6-5).
+
+    깊이 범위가 τ 를 넘는 영역을 면적 큰 순으로 이만큼 본다. 후보마다 자르기 + 그래프 갱신 +
+    삭제 풀이를 하므로 시간을 묶어 두려는 상한이다 — 결과를 보고 고른 값이 아니다. 2026-10-28.
     """
 
     edge_weight_eps: float = 1e-3

@@ -10,6 +10,7 @@ import importlib.util
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from paper_theater.geometry.place import place
@@ -140,6 +141,59 @@ def test_build_with_exact_cycle_resolution(built, built_ilp):
     assert cy_greedy["method"] == "greedy" and cy_greedy["proven"] is None
     assert record["exact"]["proven"]
     check_image(SMALL, out, record)
+
+
+SPLITS = "p049_object_cc0"  # 분할을 고르는 성분이 있다
+
+
+@pytest.fixture(scope="module")
+def built_split(tmp_path_factory):
+    """분할 선택지를 켜고 (``--split``) K = 3, 4 만."""
+    out = tmp_path_factory.mktemp("assign_split")
+    record = load_script().build_image(SPLITS, out, ks=(3, 4), split=True)
+    return out, record
+
+
+def test_build_with_split(built_split):
+    out, record = built_split
+    assert {"labels_split.npz", "graph_split.json"} <= set(record["files"])
+    cy = record["cycles"]
+    assert cy["n_splits"] >= 1 and len(cy["splits"]) == cy["n_splits"]
+    assert record["n_regions_after_split"] > record["n_regions"]
+    cost, groups = load_assign_cost(SPLITS, out)
+    for exact in (False, True):
+        fx = load_assign(SPLITS, exact=exact, root=out)
+        assert fx.split
+        # 배정 · 그래프 · 라벨맵이 모두 자른 뒤 기준이다
+        ids = {v.region_id for v in fx.graph.vertices}
+        assert set(fx.sheet) == ids == {int(x) for x in np.unique(fx.labels)}
+        for s in cy["splits"]:
+            for p in s["pieces"]:
+                assert fx.graph.nx.nodes[p]["vertex"].split_from == s["region"]
+        # graph_split.json 은 순환을 푼 그래프다 — 그대로 순서 제약 · 배치에 쓴다
+        for u, v in scope_graph(fx.graph, SCOPE).edges:
+            same_group = any(u in g and v in g for g in groups)
+            assert same_group or fx.sheet[u] <= fx.sheet[v], (u, v)
+        for group in groups:
+            assert len({fx.sheet[r] for r in group}) == 1
+        assert sorted(place(fx.sheet, fx.graph, scope=SCOPE)) == list(
+            range(fx.n_sheets)
+        )
+        sheet = cost_sheet(fx, groups)
+        assert violations(cost, sheet) == []
+        key = "exact" if exact else "local_search"
+        assert cost.total(sheet) == pytest.approx(record[key]["cost"])
+    # 분할 형제 쌍이 분절 항에 들어 있다
+    assert cost.seam_weight > 0 and cost.seam_penalty
+
+
+def test_split_folders_do_not_mix():
+    mod = load_script()
+    assert mod.out_dir_for("greedy").name == "assign"
+    assert mod.out_dir_for("ilp", split=True).name == "assign_ilp_split"
+    assert mod.out_dir_for("greedy", True, 0.5).name == "assign_split_ls0.5"
+    with pytest.raises(ValueError):
+        mod.out_dir_for("nope")
 
 
 def test_unknown_cycle_method_is_rejected(tmp_path):

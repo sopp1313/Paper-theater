@@ -42,7 +42,7 @@ def island_conn() -> Connectivity:
     )
 
 
-def make_cost(K, unary, order=(), penalty=None, max_gap=None) -> AssignCost:
+def make_cost(K, unary, order=(), penalty=None, max_gap=None, seam=None) -> AssignCost:
     return AssignCost(
         K=K,
         scope="all",
@@ -52,6 +52,8 @@ def make_cost(K, unary, order=(), penalty=None, max_gap=None) -> AssignCost:
         order=tuple(order),
         same_sheet_penalty={e: float(w) for e, w in (penalty or {}).items()},
         max_gap=dict(max_gap or {}),
+        seam_weight=1.0 if seam else 0.0,
+        seam_penalty={e: float(p) for e, p in (seam or {}).items()},
     )
 
 
@@ -319,8 +321,17 @@ def test_fixture_connected_mode_against_exact(p054):
     assert violations(cost, r.sheet) == []
     assert r.n_floating == 0 and find_unanchored(r.sheet, conn) == []
     assert r.cost == pytest.approx(cost.total(r.sheet))
+    assert (
+        cost.seam_penalty
+    )  # p054 에는 방향 미정 인접 쌍이 있다 — 분절 항이 들어간 비교다
     exact = solve_assign(
-        g, 3, "all", unary=cost.unary, max_gap=cost.max_gap, connectivity=conn
+        g,
+        3,
+        "all",
+        unary=cost.unary,
+        max_gap=cost.max_gap,
+        seam=cost.seam_penalty,
+        connectivity=conn,
     )
     assert exact.proven
     assert r.cost >= exact.cost - 1e-6  # 같은 문제의 최적값보다 좋을 수 없다
@@ -362,3 +373,69 @@ def test_full_mode_default_weights_come_from_config(p054):
     assert CFG.optimization.min_width_weight == 1.0
     r = local_search(cost, start, mode="full", support=support, width=width)
     assert r.total == pytest.approx(r.cost + r.support_px + r.width_px)
+
+
+# ---------------------------------------------------------------------------
+# 분절 비용
+# ---------------------------------------------------------------------------
+
+
+def test_seam_keeps_an_unrelated_pair_together():
+    """1 과 2 는 순서 관계가 없다. 단항만 보면 2 는 시트 0 이지만 분절 값이 크면 1 곁에 남는다."""
+    unary = {0: [0, 9], 1: [9, 0], 2: [1, 0]}
+    start = {0: 0, 1: 1, 2: 1}
+    alone = local_search(
+        make_cost(2, {**unary, 2: [0, 1]}, [(0, 1)], {(0, 1): 5}),
+        start,
+        mode="connected",
+        connectivity=Connectivity(
+            frozenset({0, 1, 2}), frozenset({(0, 1), (1, 2)}), frozenset({0, 1, 2})
+        ),
+    )
+    assert alone.sheet[2] == 0  # 분절이 없으면 단항 비용대로 앞으로 간다
+    conn = Connectivity(
+        frozenset({0, 1, 2}), frozenset({(0, 1), (1, 2)}), frozenset({0, 1, 2})
+    )
+    cheap = make_cost(
+        2, {**unary, 2: [0, 1]}, [(0, 1)], {(0, 1): 5}, seam={(1, 2): 0.5}
+    )
+    r = local_search(cheap, start, mode="connected", connectivity=conn)
+    assert r.sheet[2] == 0 and r.cost == pytest.approx(
+        0.5
+    )  # 0.5 < 1 — 갈라놓는 편이 싸다
+    dear = make_cost(2, {**unary, 2: [0, 1]}, [(0, 1)], {(0, 1): 5}, seam={(1, 2): 3.0})
+    r = local_search(dear, start, mode="connected", connectivity=conn)
+    assert r.sheet[2] == 1 and r.cost == pytest.approx(1.0)  # 3 > 1 — 같이 둔다
+    assert r.cost == pytest.approx(dear.total(r.sheet))
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_seam_moves_are_priced_like_the_total(seed):
+    """매 이동 · 교환의 비용 변화를 더한 값이 total 의 실제 변화와 같아야 단조 감소가 보장된다."""
+    rng = np.random.default_rng(seed)
+    n, K = 7, 3
+    ids = list(range(n))
+    order = [(u, v) for u in ids for v in ids if u < v and rng.random() < 0.25]
+    penalty = {e: float(rng.integers(1, 10)) for e in order}
+    seam = {
+        (a, b): float(rng.integers(1, 10))
+        for a in ids
+        for b in ids
+        if a < b and (a, b) not in penalty and rng.random() < 0.4
+    }
+    unary = {v: rng.integers(0, 10, K).tolist() for v in ids}
+    cost = make_cost(K, unary, order, penalty, seam=seam)
+    start = dict.fromkeys(ids, 0)  # 모두 맨 앞 — 순서 제약을 지킨다
+    conn = Connectivity(frozenset(ids), frozenset(), frozenset(ids))
+    prev = cost.total(start)
+    for steps in range(1, 30):
+        r = local_search(
+            cost, start, mode="connected", connectivity=conn, max_steps=steps
+        )
+        assert r.cost == pytest.approx(cost.total(r.sheet))
+        assert r.cost <= prev + 1e-9
+        prev = r.cost
+        if r.converged:
+            break
+    assert r.converged
+    assert violations(cost, r.sheet) == []

@@ -4,6 +4,8 @@
     python scripts/run_assign.py                    # 10 장 (20 분쯤)
     python scripts/run_assign.py p054_portrait_cc0  # 그 장만 (1~4 분)
     python scripts/run_assign.py --cycles ilp       # 순환 해소를 정확해로 (data/out/assign_ilp/)
+    python scripts/run_assign.py --split            # 분할 선택지를 켠다 (data/out/assign_split/)
+    python scripts/run_assign.py --split --seam-weight 2   # λ_s 민감도 (폴더 이름에 _ls2 가 붙는다)
 
 입력
     tests/fixtures/v1/<id>/graph.json · labels.npz (C-1). 대상은 ``io.sources.JUDGED_SAMPLE``.
@@ -28,6 +30,14 @@
 순환 해소 (``--cycles``)
     greedy (기본) — ``acyclic.resolve_cycles``. ilp — ``acyclic_ilp.resolve_cycles_ilp`` (성분마다
     최소 삭제를 정수계획으로 구한다). 배정 파일의 ``cycleMethod`` 와 manifest 의 ``cycles`` 에 적는다.
+
+분할 선택지 (``--split``, Y6-5)
+    순환 해소에 영역 분할을 더한다 (``graph/acyclic_split.py``). 깊이는 ``tests/fixtures/v1/<id>/depth.npz``
+    의 ``depth``. 영역을 자르면 라벨맵과 정점이 바뀌므로 그 장의 폴더에 ``labels_split.npz`` (자른 라벨맵) 와
+    ``graph_split.json`` (자르고 순환을 푼 그래프, 지운 간선은 deleted) 를 함께 쓰고, 배정 파일의 id 는 그
+    라벨맵 기준이다 (``split: true``). 지지 길이 · 최소 폭 · 연결성도 그 라벨맵으로 잰다. 결과 폴더는
+    방법 폴더 이름에 ``_split`` 을 붙인 것이다 — 분할 없는 결과와 섞이지 않게.
+    ``--seam-weight`` 는 λ_s (분절 비용 · 절단선 비용) 를 바꿔 본다 (기본은 config). 폴더 이름에 ``_ls<값>``.
 
 절차 (장마다, scope = all)
     순환 해소 → contract_merge_groups → K = 1 .. 두께 상한 마다
@@ -59,13 +69,15 @@ from paper_theater.config import CFG
 from paper_theater.geometry.place import PlacementInfeasible, place
 from paper_theater.graph.acyclic import contract_merge_groups
 from paper_theater.graph.acyclic_ilp import resolve_cycles_with
-from paper_theater.graph.assign_cost import assign_cost, compact_sheets
+from paper_theater.graph.acyclic_split import SplitInput
+from paper_theater.graph.assign_cost import assign_cost, compact_sheets, seam_pairs
 from paper_theater.graph.assign_ilp import expand_sheet, timed_solve_assign
 from paper_theater.graph.assign_local import SupportLength, local_search
 from paper_theater.graph.assign_penalty import WidthPenalty
 from paper_theater.graph.connectivity import contract_connectivity, frame_connectivity
 from paper_theater.graph.ishikawa import solve_ishikawa
-from paper_theater.io.fixtures import load_fixture_v1
+from paper_theater.io import schema
+from paper_theater.io.fixtures import FIXTURE_V1_DIR, load_fixture_v1
 from paper_theater.io.sources import JUDGED_SAMPLE
 
 OUT_DIR = CFG.data_out_dir / "assign"
@@ -95,8 +107,30 @@ def file_record(path: Path) -> dict:
     return {"sha256": sha256_of(path), "bytes": path.stat().st_size}
 
 
+def out_dir_for(
+    cycles: str, split: bool = False, seam_weight: float | None = None
+) -> Path:
+    """결과 폴더. 분할을 켜면 ``_split``, λ_s 를 바꾸면 ``_ls<값>`` 을 붙인다."""
+    if cycles not in OUT_DIRS:
+        raise ValueError(f"cycles must be one of {CYCLE_METHODS}, got {cycles!r}")
+    name = OUT_DIRS[cycles].name
+    if split:
+        name += "_split"
+    if seam_weight is not None:
+        name += f"_ls{seam_weight:g}"
+    return OUT_DIRS[cycles].with_name(name)
+
+
 def assignment_doc(
-    image_id, method, K, sheet, resolved, merge_groups, extra=None, cycles="greedy"
+    image_id,
+    method,
+    K,
+    sheet,
+    resolved,
+    merge_groups,
+    extra=None,
+    cycles="greedy",
+    split=False,
 ):
     """축약 그래프의 시트 맵 → v1 형식 문서와 펼친 배정."""
     columns = sorted(set(sheet.values()))
@@ -109,6 +143,7 @@ def assignment_doc(
         "K": K,
         "costColumns": columns,
         "cycleMethod": cycles,
+        "split": split,
         **(extra or {}),
         "regionToSheet": {str(v): full[v] for v in sorted(full)},
     }
@@ -131,6 +166,8 @@ def cost_doc(image_id, cost, merge_groups) -> dict:
             [u, v, cost.same_sheet_penalty[u, v]] for u, v in cost.order
         ],
         "max_gap": [[u, v, g] for (u, v), g in sorted(cost.max_gap.items())],
+        "seamWeight": cost.seam_weight,
+        "seam_penalty": [[a, b, p] for (a, b), p in sorted(cost.seam_penalty.items())],
     }
 
 
@@ -151,32 +188,65 @@ def cycles_record(res, seconds: float) -> dict:
         "n_components": len(res.components),
         "n_deleted": len(res.deleted),
         "n_merge_groups": len(res.merge_groups),
+        "n_splits": len(res.splits),
+        "splits": [
+            {
+                "region": c.split_region,
+                "pieces": list(c.pieces),
+                "cut_len": c.cut_len,
+                "cost": c.split_cost,
+            }
+            for c in res.components
+            if c.choice == "split"
+        ],
         "seconds": seconds,
     }
 
 
+def load_depth(image_id: str, root: Path = FIXTURE_V1_DIR) -> np.ndarray:
+    with np.load(Path(root) / image_id / "depth.npz") as z:
+        return z["depth"]
+
+
 def build_image(
-    image_id: str, out_dir: Path | None = None, ks=None, cycles: str = "greedy"
+    image_id: str,
+    out_dir: Path | None = None,
+    ks=None,
+    cycles: str = "greedy",
+    split: bool = False,
+    seam_weight: float | None = None,
 ) -> dict:
     """한 장을 만들어 ``out_dir/<id>/`` 에 쓰고 manifest 에 넣을 기록을 돌려준다.
 
     ``ks`` 는 돌려 볼 K 들. 기본은 1 .. 두께 상한. ``cycles`` 는 순환 해소 방법
-    (``greedy`` · ``ilp``), ``out_dir`` 기본은 그 방법의 폴더 (``OUT_DIRS``).
+    (``greedy`` · ``ilp``), ``split`` 은 분할 선택지, ``seam_weight`` 는 λ_s (기본 config).
+    ``out_dir`` 기본은 :func:`out_dir_for`.
     """
-    if cycles not in OUT_DIRS:
+    if out_dir is None:
+        out_dir = out_dir_for(cycles, split, seam_weight)
+    elif cycles not in OUT_DIRS:
         raise ValueError(f"cycles must be one of {CYCLE_METHODS}, got {cycles!r}")
-    out_dir = OUT_DIRS[cycles] if out_dir is None else out_dir
     fx = load_fixture_v1(image_id, SCOPE)
+    split_in = (
+        SplitInput(fx.labels, load_depth(image_id), seam_weight=seam_weight)
+        if split
+        else None
+    )
     t_cycles = time.perf_counter()
-    resolved, res = resolve_cycles_with(cycles, fx.graph, SCOPE)
+    resolved, res = resolve_cycles_with(cycles, fx.graph, SCOPE, split=split_in)
     t_cycles = time.perf_counter() - t_cycles
     if res.has_unresolved:
         raise RuntimeError(f"{image_id}: 해소되지 않은 순환 {res.unresolved}")
     groups = res.merge_groups
     g = contract_merge_groups(resolved, groups)
-    conn = contract_connectivity(frame_connectivity(fx.graph, fx.labels), groups)
-    support = SupportLength(fx.labels, conn, groups)
-    width = WidthPenalty(fx.labels, groups)
+    # 분할했으면 라벨맵 · 정점이 바뀌었다 — 연결성 · 지지 · 폭은 자른 라벨맵과 그래프로 잰다
+    labels = res.labels if split else fx.labels
+    base_graph = resolved if split else fx.graph
+    conn = contract_connectivity(frame_connectivity(base_graph, labels), groups)
+    support = SupportLength(labels, conn, groups)
+    width = WidthPenalty(labels, groups)
+    # 분절 쌍은 축약 전 그래프에서 센다 — 축약하면 병합 정점의 split_from 과 겹치는 미정 쌍을 잃는다
+    seams = seam_pairs(resolved, groups)
 
     def measured(sheet) -> dict:
         return {
@@ -188,7 +258,7 @@ def build_image(
     t0 = time.perf_counter()
     curve, best = [], None
     for K in ks or range(1, CFG.max_sheets_by_thickness + 1):
-        cost = assign_cost(g, K, SCOPE)
+        cost = assign_cost(g, K, SCOPE, seam_weight=seam_weight, seams=seams)
         start = solve_ishikawa(
             cost.unary,
             cost.order,
@@ -205,17 +275,34 @@ def build_image(
     cost, start, found = best
 
     exact, t1, t2 = timed_solve_assign(
-        g, cost.K, SCOPE, unary=cost.unary, max_gap=cost.max_gap, connectivity=conn
+        g,
+        cost.K,
+        SCOPE,
+        unary=cost.unary,
+        max_gap=cost.max_gap,
+        seam=cost.seam_penalty,
+        connectivity=conn,
     )
 
     out = Path(out_dir) / image_id
     out.mkdir(parents=True, exist_ok=True)
     doc, full = assignment_doc(
-        image_id, METHOD, cost.K, found.sheet, resolved, groups, cycles=cycles
+        image_id,
+        METHOD,
+        cost.K,
+        found.sheet,
+        resolved,
+        groups,
+        cycles=cycles,
+        split=split,
     )
     write_json(out / "assignment.json", doc)
     write_json(out / "assign_cost.json", cost_doc(image_id, cost, groups))
     files = ["assignment.json", "assign_cost.json"]
+    if split:
+        np.savez_compressed(out / "labels_split.npz", labels=labels.astype(np.int32))
+        schema.dump(resolved, out / "graph_split.json")
+        files += ["labels_split.npz", "graph_split.json"]
     record_exact = {
         "method": EXACT_METHOD,
         "cost": exact.cost if exact.sheet is not None else None,
@@ -238,6 +325,7 @@ def build_image(
             groups,
             {"proven": exact.proven},
             cycles=cycles,
+            split=split,
         )
         write_json(exact_path, exact_doc)
         files.append("assignment_exact.json")
@@ -255,6 +343,7 @@ def build_image(
             np.ascontiguousarray(fx.labels).tobytes()
         ).hexdigest(),
         "n_regions": len(fx.graph),
+        "n_regions_after_split": len(resolved),
         "n_vertices": len(g),
         "n_merge_groups": len(groups),
         "cycles": cycles_record(res, t_cycles),
@@ -288,23 +377,34 @@ def main(argv=None) -> int:
         default="greedy",
         help="순환 해소 방법 (기본 greedy)",
     )
+    parser.add_argument(
+        "--split", action="store_true", help="순환 해소에 분할 선택지를 켠다 (Y6-5)"
+    )
+    parser.add_argument(
+        "--seam-weight",
+        type=float,
+        default=None,
+        help="λ_s — 분절 · 절단선 비용 계수 (기본 config, 민감도 확인용)",
+    )
     args = parser.parse_args(argv)
-    only, cycles = args.ids, args.cycles
+    only, cycles, split, lam_s = args.ids, args.cycles, args.split, args.seam_weight
     unknown = [i for i in only if i not in JUDGED_SAMPLE]
     if unknown:
         raise SystemExit(f"표본에 없는 id: {unknown}")
-    out_dir = OUT_DIRS[cycles]
+    out_dir = out_dir_for(cycles, split, lam_s)
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = out_dir / MANIFEST_NAME
     images = {}
     if only and manifest_path.exists():  # 일부만 다시 만들 때는 나머지를 그대로 둔다
         images = json.loads(manifest_path.read_text(encoding="utf-8"))["images"]
     for image_id in only or JUDGED_SAMPLE:
-        rec = images[image_id] = build_image(image_id, out_dir, cycles=cycles)
+        rec = images[image_id] = build_image(
+            image_id, out_dir, cycles=cycles, split=split, seam_weight=lam_s
+        )
         ls, ex, cy = rec["local_search"], rec["exact"], rec["cycles"]
         print(
             f"{image_id}: 순환 {cy['method']} {cy['cost']:.1f} (삭제 {cy['n_deleted']}, "
-            f"병합 {cy['n_merge_groups']}, proven={cy['proven']}) · "
+            f"병합 {cy['n_merge_groups']}, 분할 {cy['n_splits']}, proven={cy['proven']}) · "
             f"K {rec['K']} · 시트 {rec['n_sheets']} · 국소 탐색 {ls['total']:.1f} "
             f"(조각 {ls['n_floating']}) · 정확해 {ex['cost']} proven={ex['proven']} "
             f"{ex['seconds_stage1'] + ex['seconds_stage2']:.1f}s",
@@ -317,6 +417,7 @@ def main(argv=None) -> int:
         "source": "tests/fixtures/v1/<id>/graph.json · labels.npz",
         "scope": SCOPE,
         "cycle_method": cycles,
+        "split": split,
         "ids": {
             "assignment": "축약 전 region_id (라벨맵과 같다)",
             "assign_cost": "축약 후 — 병합 그룹의 대표 = 최솟값 id (mergeGroups)",
@@ -326,6 +427,8 @@ def main(argv=None) -> int:
             "depth_distortion_weight": o.depth_distortion_weight,
             "support_weight": o.support_weight,
             "min_width_weight": o.min_width_weight,
+            "seam_weight": o.seam_weight if lam_s is None else lam_s,
+            "split_max_candidates": o.split_max_candidates,
             "min_sheet_width_mm": o.min_sheet_width_mm,
             "gstar_mm": p.gstar_mm,
             "g_min_mm": c.g_min_mm,

@@ -16,17 +16,20 @@
 그래서 출발 배정이 두 제약을 지키면 결과도 지킨다. 밀기가 없으면 가림 관계가 촘촘한 그림에서
 영역 하나만으로는 거의 움직일 수 없다. 출발 배정은 보통 같은
 비용표로 푼 Ishikawa 해다 (``solve_ishikawa(cost.unary, cost.order,
-same_sheet_penalty=cost.same_sheet_penalty, max_gap=cost.max_gap)``).
+same_sheet_penalty=cost.same_sheet_penalty, max_gap=cost.max_gap)``). Ishikawa 는 분절 항
+(``cost.seam_penalty``) 을 모르므로 출발 해는 분절을 보지 않은 해이고, 분절은 여기서 줄인다.
+
+「가림 쌍 + 깊이 왜곡 + 분절」 은 ``AssignCost.total`` 이다 (분절은 λ_s = 0 이면 없다).
 
 두 가지 비용
 ------------
 ``mode="connected"`` (정확해와 비교용)
-    (떠 있는 조각 수, 가림 쌍 + 깊이 왜곡) 을 사전식으로 줄인다. 떠 있는 조각이 늘어나는
+    (떠 있는 조각 수, 가림 쌍 + 깊이 왜곡 + 분절) 을 사전식으로 줄인다. 떠 있는 조각이 늘어나는
     이웃은 받지 않고, 조각 수가 같을 때만 비용을 본다. 조각이 0 이 되면 연결성을 넣은
     정수계획과 같은 문제를 푸는 것이라 비용을 그 최적값과 바로 비교할 수 있다.
 
 ``mode="full"`` (만들 배정용)
-    가림 쌍 + 깊이 왜곡 + λ_c · 지지 길이 [px] + λ_w · 최소 폭 위반 길이 [px] 를 줄인다.
+    가림 쌍 + 깊이 왜곡 + 분절 + λ_c · 지지 길이 [px] + λ_w · 최소 폭 위반 길이 [px] 를 줄인다.
     떠 있는 조각을 금지하지 않고 지지 길이로 값을 매긴다. 지지 길이는 :class:`SupportLength`,
     최소 폭 위반 길이는 ``assign_penalty.WidthPenalty`` 다.
 
@@ -211,7 +214,8 @@ class LocalSearchResult:
     sheet: dict[int, int]
     """영역 id → 시트 (0 이 맨 앞)."""
     cost: float
-    """가림 쌍 + 깊이 왜곡 (``AssignCost.total``). 정수계획의 cost 와 같은 잣대."""
+    """가림 쌍 + 깊이 왜곡 + 분절 (``AssignCost.total``). 정수계획의 cost 와 같은 잣대
+    (정수계획에 ``seam=cost.seam_penalty`` 를 넣었을 때)."""
     n_floating: int | None
     """떠 있는 조각 수. 연결성을 안 준 full 모드가 아니면 항상 채운다."""
     support_px: float | None
@@ -326,6 +330,7 @@ def local_search(
     before: dict[int, list[tuple[int, int]]] = {v: [] for v in order}  # (앞 영역, G)
     after: dict[int, list[tuple[int, int]]] = {v: [] for v in order}  # (뒤 영역, G)
     paired: dict[int, list[tuple[int, float]]] = {v: [] for v in order}
+    seamed: dict[int, list[tuple[int, float]]] = {v: [] for v in order}
     touching: dict[int, list[tuple[int, int, int]]] = {v: [] for v in order}
     for u, v in cost.order:
         touching[u].append((u, v, limits[u, v]))
@@ -335,6 +340,9 @@ def local_search(
     for (u, v), w in cost.same_sheet_penalty.items():
         paired[u].append((v, w))
         paired[v].append((u, w))
+    for (a, b), p in cost.seam_penalty.items():
+        seamed[a].append((b, p))
+        seamed[b].append((a, p))
     on = {k: frozenset(vs) for k, vs in _members(sheet).items()}
 
     def pushed(v: int, b: int) -> dict[int, int] | None:
@@ -365,9 +373,10 @@ def local_search(
         return new
 
     def base_change(new: Mapping[int, int]) -> float:
-        """가림 쌍 + 깊이 왜곡의 변화."""
+        """가림 쌍 + 깊이 왜곡 + 분절의 변화."""
         d = 0.0
         seen: set[tuple[int, int]] = set()
+        apart: set[tuple[int, int]] = set()
         for x, s in new.items():
             d += cost.unary[x][s] - cost.unary[x][sheet[x]]
             for o, w in paired[x]:
@@ -375,6 +384,11 @@ def local_search(
                     continue
                 seen.add((x, o))
                 d += w * ((new.get(o, sheet[o]) == s) - (sheet[o] == sheet[x]))
+            for o, p in seamed[x]:
+                if (o, x) in apart:
+                    continue
+                apart.add((x, o))
+                d += p * ((new.get(o, sheet[o]) != s) - (sheet[o] != sheet[x]))
         return d
 
     def change(new: Mapping[int, int], best: float) -> tuple[int, float] | None:

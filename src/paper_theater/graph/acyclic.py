@@ -12,6 +12,11 @@
 
 병합 비용이 삭제 비용보다 **작을 때만** 병합한다 (동률은 삭제 — 정점을 보존한다).
 
+``split=`` 을 주면 세 번째 선택지 **분할** 이 더해진다 (Y6-5, ``graph/acyclic_split.py``). 성분 안의
+영역 하나를 둘 이상으로 잘라, 「λ_s · 절단선 길이 + 자른 뒤 남은 순환의 삭제 비용」 이 삭제 · 병합
+보다 **작을 때만** 자른다. 자르면 정점과 라벨맵이 바뀌므로 반환 그래프의 정점이 입력과 달라지고,
+새 라벨맵은 :attr:`CycleResolution.labels` 에 담긴다.
+
 내부 adj 경계 길이 합이 0 인 성분 (nonadj 간선만으로 이룬 순환) 은 병합 후보에서 **제외하고
 삭제로 처리한다** (2026-10-06 확정). 병합 손실이 0 이라 항상 병합이 이기게 되는데, 비인접
 간선은 보수적 추정이라 먼저 끊는 것이 원래 설계이기 때문이다 (``from_relation.edge_weight``,
@@ -32,8 +37,8 @@ adj 와 nonadj 가 섞여 경계 합이 0 보다 크면 보통 규칙대로 비�
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
-from typing import Literal
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Literal
 
 import networkx as nx
 
@@ -41,6 +46,11 @@ from paper_theater.config import CFG
 from paper_theater.graph.bounds import condensed_levels
 from paper_theater.graph.cycles import EdgeScope, cyclic_components, scope_graph
 from paper_theater.graph.structures import Edge, RegionGraph, Vertex
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from paper_theater.graph.acyclic_split import SplitInput
 
 __all__ = [
     "ComponentResolution",
@@ -121,10 +131,11 @@ class ComponentResolution:
     """순환 성분 하나에서 무엇을 골랐고 비용이 얼마였는지."""
 
     members: tuple[int, ...]
-    """성분의 region_id (오름차순)."""
-    choice: Literal["delete", "merge"]
+    """성분의 region_id (오름차순). 분할을 골라도 자르기 **전** id 다."""
+    choice: Literal["delete", "merge", "split"]
     deleted: tuple[tuple[int, int], ...]
-    """삭제를 고르면 지운 간선 (u, v) (복원 후 최종, (u, v) 순). 병합이면 빈 튜플."""
+    """삭제를 고르면 지운 간선 (u, v) (복원 후 최종, (u, v) 순). 병합이면 빈 튜플.
+    분할이면 자른 **뒤** 그래프에서 남은 순환을 끊으려고 지운 간선 (조각 id 가 낄 수 있다)."""
     delete_cost: float
     """삭제를 골랐을 때의 비용 — 지운 간선의 w 합 [px]. 고르지 않았어도 계산해 둔다."""
     merge_cost: float
@@ -139,11 +150,23 @@ class ComponentResolution:
     proven: bool | None = None
     """정확해로 풀었을 때 최적이 증명됐는지 (``acyclic_ilp``). 그리디는 None — 증명을 시도하지 않았다."""
     lower_bound: float | None = None
-    """이 성분의 최적 비용 (삭제 · 병합 중 싼 쪽) 의 하한. 증명되면 :attr:`cost` 와 같다. 그리디는 None."""
+    """이 성분의 최적 비용 (삭제 · 병합 · 분할 중 싼 쪽) 의 하한. 증명되면 :attr:`cost` 와 같다. 그리디는 None."""
+    split_cost: float | None = None
+    """분할을 골랐을 때의 비용 — ``λ_s · cut_len + 자른 뒤 지운 간선의 w 합``. 분할 선택지를 보지
+    않았거나 자를 수 있는 영역이 없으면 None. 분할을 골랐으면 실제로 지운 간선으로 다시 센 값이다."""
+    split_region: int | None = None
+    """가장 싼 분할 후보 (고르지 않았어도 적는다). 후보가 없으면 None."""
+    cut_len: int = 0
+    """그 후보의 절단선 길이 [px] (``pixel.split.split_region`` 의 ``cut_visible_len``)."""
+    pieces: tuple[int, ...] = ()
+    """분할을 골랐으면 자른 조각의 region_id (첫째가 원래 id). 아니면 빈 튜플."""
 
     @property
     def cost(self) -> float:
         """고른 쪽의 비용."""
+        if self.choice == "split":
+            assert self.split_cost is not None
+            return self.split_cost
         return self.merge_cost if self.choice == "merge" else self.delete_cost
 
 
@@ -166,6 +189,19 @@ class CycleResolution:
     아닌 것. ``scope="all"`` 이면 항상 비어 있다."""
     method: Literal["greedy", "ilp"] = "greedy"
     """성분마다 삭제할 간선을 무엇으로 골랐는지. ilp 는 :func:`acyclic_ilp.resolve_cycles_ilp`."""
+    labels: np.ndarray | None = field(default=None, compare=False, repr=False)
+    """분할 선택지를 봤으면 (``split=``) 자른 뒤의 라벨맵. 아무것도 자르지 않았으면 입력 라벨맵
+    그대로다. 분할 선택지를 보지 않았으면 None. 비교 (``==``) 에서는 뺀다 — 같은 입력이면 같은
+    배열이고, 그래프 정점이 이미 그 결과를 담는다."""
+
+    @property
+    def splits(self) -> tuple[tuple[int, tuple[int, ...]], ...]:
+        """자른 영역마다 (원래 region_id, 조각 id 들)."""
+        return tuple(
+            (c.split_region, c.pieces)
+            for c in self.components
+            if c.choice == "split" and c.split_region is not None
+        )
 
     @property
     def has_unresolved(self) -> bool:
@@ -250,14 +286,21 @@ def _resolve_component(
 
 
 def resolve_cycles(
-    g: RegionGraph, scope: EdgeScope = "all", *, scale: float | None = None
+    g: RegionGraph,
+    scope: EdgeScope = "all",
+    *,
+    scale: float | None = None,
+    split: SplitInput | None = None,
 ) -> tuple[RegionGraph, CycleResolution]:
-    """순환 성분마다 「간선 삭제」와 「병합」 중 비용이 낮은 쪽을 고른다.
+    """순환 성분마다 「간선 삭제」와 「병합」 (과 「분할」) 중 비용이 낮은 쪽을 고른다.
 
     입력
         g: 순환이 있어도 되는 영역 그래프. 고치지 않는다.
         scope: 순환을 찾고 지울 간선 범위. ``"adj"`` 면 nonadj 는 건드리지 않는다.
         scale: λ. 기본은 ``CFG.optimization.merge_loss_scale`` (민감도 확인용 인자).
+        split: 분할 선택지의 입력 (라벨맵 · 깊이맵, ``acyclic_split.SplitInput``). 없으면
+            분할을 보지 않는다 (지금까지와 같다). 주면 ``g`` 는 그 라벨맵에서 만든 그래프여야 한다
+            (병합 그룹을 축약하기 전, 정점 = 라벨맵의 영역).
 
     출력
         ``(새 RegionGraph, CycleResolution)``. 새 그래프는 width / height / image_id 와
@@ -265,15 +308,22 @@ def resolve_cycles(
         ``replace(e, deleted=True)`` 로 기록한다. 병합을 고른 성분은 간선을 그대로 둔다 —
         축약하지 않는다 (축약은 :func:`contract_merge_groups`).
 
+        분할을 고른 성분이 있으면 새 그래프의 정점은 자른 뒤의 것이고 (조각의 ``split_from`` 이
+        원래 영역), 자른 라벨맵은 ``CycleResolution.labels`` 다.
+
     보장
         - DAG 를 넣으면 간선이 하나도 지워지지 않는다.
-        - 삭제를 고른 성분은 scope 범위에서 비순환이 된다.
-        - 같은 입력이면 같은 결과다 (동률은 (u, v) 오름차순).
-        - 입력 그래프는 바뀌지 않는다.
+        - 삭제 · 분할을 고른 성분은 scope 범위에서 비순환이 된다.
+        - 같은 입력이면 같은 결과다 (동률은 (u, v) 오름차순, 분할 후보는 면적 큰 순 → id 순).
+        - 입력 그래프와 라벨맵은 바뀌지 않는다.
     """
     lam = CFG.optimization.merge_loss_scale if scale is None else scale
     sub = scope_graph(g, scope)
     comps = tuple(_resolve_component(g, sub, c, lam) for c in cyclic_components(sub))
+    if split is not None:
+        from paper_theater.graph.acyclic_split import greedy_delete, with_splits
+
+        return with_splits(g, scope, lam, comps, split, greedy_delete, "greedy")
     return _assemble(g, scope, lam, comps, "greedy")
 
 

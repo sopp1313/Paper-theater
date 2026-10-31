@@ -43,9 +43,9 @@
 
 분할
 ----
-영역 분할은 아직 선택지에 없다. 넣을 자리는 ``split_options`` 인자와 :func:`_choose` 다 —
-분할 후보마다 「분할 비용 (절단선 길이) + 분할 뒤 성분의 최소 삭제 비용」을 구해 삭제 · 병합과
-같이 비교하면 된다. 지금은 값을 주면 ``NotImplementedError`` 다.
+``split=`` 을 주면 성분마다 영역 분할도 견준다 (``graph/acyclic_split.py``). 분할 비용은
+「λ_s · 절단선 길이 + 자른 뒤 남은 순환의 최소 삭제 비용」 이고 그 삭제도 여기의 정확해로 푼다.
+시간 한도는 분할 후보까지 합친 호출 전체의 것이다.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ import itertools
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
 import mip
 import networkx as nx
@@ -71,11 +71,13 @@ from paper_theater.graph.acyclic import (
     _undecided_boundary_len,
     resolve_cycles,
 )
+from paper_theater.graph.acyclic_split import DeleteResult, SplitInput, with_splits
 from paper_theater.graph.cycles import EdgeScope, cyclic_components, scope_graph
 from paper_theater.graph.structures import RegionGraph
 
 __all__ = [
     "CycleMethod",
+    "exact_delete",
     "resolve_cycles_ilp",
     "resolve_cycles_with",
 ]
@@ -215,6 +217,14 @@ def _solve_delete(
     return _DeleteSolution(tuple(deleted), cost, lower, proven)
 
 
+def exact_delete(
+    inside: nx.DiGraph, w: Mapping[_Edge, float], seconds: float
+) -> DeleteResult:
+    """정확해 삭제를 ``acyclic_split`` 의 삭제 풀이 형식으로 (분할 뒤 순환 · 마무리 삭제에 쓴다)."""
+    sol = _solve_delete(inside, w, seconds)
+    return DeleteResult(sol.deleted, sol.cost, sol.lower_bound, sol.proven)
+
+
 def _choose(
     g: RegionGraph,
     sub: nx.DiGraph,
@@ -258,16 +268,16 @@ def resolve_cycles_ilp(
     *,
     scale: float | None = None,
     time_limit_s: float | None = None,
-    split_options: Mapping[int, Sequence[Any]] | None = None,
+    split: SplitInput | None = None,
 ) -> tuple[RegionGraph, CycleResolution]:
-    """순환 성분마다 「최소 삭제」와 「병합」 중 비용이 낮은 쪽을 고른다 (정확해).
+    """순환 성분마다 「최소 삭제」와 「병합」 (과 「분할」) 중 비용이 낮은 쪽을 고른다 (정확해).
 
     입력 · 출력 · 보장은 :func:`acyclic.resolve_cycles` 와 같다. 다른 점만 적는다.
 
     입력
         time_limit_s: 모든 성분을 합친 시간 한도 [s]. 기본은
             ``CFG.optimization.exact_solve_timeout_s``.
-        split_options: 영역 분할 선택지 자리. 아직 지원하지 않아 값을 주면 NotImplementedError.
+        split: 분할 선택지의 입력 (``acyclic_split.SplitInput``). 없으면 분할을 보지 않는다.
 
     출력
         ``CycleResolution.method == "ilp"``. 성분마다 ``proven`` (최적 증명) 과 ``lower_bound``
@@ -277,8 +287,6 @@ def resolve_cycles_ilp(
         - 각 성분의 고른 비용은 그리디가 같은 성분에서 고른 비용보다 크지 않다.
         - 증명된 성분의 비용은 그 성분의 최적값이다.
     """
-    if split_options:
-        raise NotImplementedError("분할 선택지는 아직 지원하지 않는다")
     lam = CFG.optimization.merge_loss_scale if scale is None else scale
     limit = (
         CFG.optimization.exact_solve_timeout_s if time_limit_s is None else time_limit_s
@@ -292,6 +300,17 @@ def resolve_cycles_ilp(
     for members in cyclic_components(sub):
         remaining = limit - (time.perf_counter() - t0)
         comps.append(_choose(g, sub, members, lam, remaining))
+    if split is not None:
+        return with_splits(
+            g,
+            scope,
+            lam,
+            comps,
+            split,
+            exact_delete,
+            "ilp",
+            remaining=lambda: limit - (time.perf_counter() - t0),
+        )
     return _assemble(g, scope, lam, tuple(comps), "ilp")
 
 
@@ -301,10 +320,11 @@ def resolve_cycles_with(
     scope: EdgeScope = "all",
     *,
     scale: float | None = None,
+    split: SplitInput | None = None,
 ) -> tuple[RegionGraph, CycleResolution]:
     """``method`` 로 순환을 해소한다. 파이프라인 (``scripts/run_assign.py``) 이 쓴다."""
     if method == "greedy":
-        return resolve_cycles(g, scope, scale=scale)
+        return resolve_cycles(g, scope, scale=scale, split=split)
     if method == "ilp":
-        return resolve_cycles_ilp(g, scope, scale=scale)
+        return resolve_cycles_ilp(g, scope, scale=scale, split=split)
     raise ValueError(f"method must be 'greedy' or 'ilp', got {method!r}")
