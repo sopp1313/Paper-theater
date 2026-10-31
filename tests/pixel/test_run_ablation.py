@@ -50,7 +50,12 @@ def write_config(tmp_path: Path, doc: dict) -> Path:
 
 def test_settings_take_defaults_then_base_then_variant():
     got = MOD.settings_of({"depth.upsample": "naive_blur"}, {"relation.uncertainty_abstain": 0.1})
-    assert got == {"depth.upsample": "naive_blur", "relation.uncertainty_abstain": 0.1}
+    assert got == {
+        "depth.upsample": "naive_blur",
+        "relation.uncertainty_abstain": 0.1,
+        "cycles.method": "greedy",
+        "cycles.split": False,
+    }
     assert MOD.settings_of({}, {}) == {n: e.default for n, e in MOD.ELEMENTS.items()}
 
 
@@ -61,6 +66,9 @@ def test_settings_take_defaults_then_base_then_variant():
         {"depth.upsample": "bicubic"},
         {"relation.uncertainty_abstain": -0.1},
         {"relation.uncertainty_abstain": True},
+        {"cycles.method": "nope"},
+        {"cycles.split": 1},
+        {"cycles.method": "merge_all", "cycles.split": True},
     ],
 )
 def test_settings_reject_unknown_elements_and_bad_values(overrides):
@@ -192,9 +200,14 @@ def test_committed_config_is_valid():
 
 
 def test_inputs_prefer_fixture_full(tmp_path, monkeypatch):
-    """fixtures/full 에 장이 있으면 그것을, 없으면 data/out 을 읽는다."""
+    """fixtures/full → fixtures/v1 → data/out 순으로 있는 것을 읽는다."""
     monkeypatch.setattr(MOD, "FIXTURE_FULL_DIR", tmp_path)
+    monkeypatch.setattr(MOD, "FIXTURE_V1_DIR", tmp_path / "v1")
     assert MOD.input_paths("pX")[2] == "data/out"
+    (tmp_path / "v1" / "pX").mkdir(parents=True)
+    for name in ("depth.npz", "labels.npz"):
+        (tmp_path / "v1" / "pX" / name).write_bytes(b"")
+    assert MOD.input_paths("pX")[2] == "fixtures/v1"
     (tmp_path / "pX").mkdir()
     for name in ("depth.npz", "labels.npz"):
         (tmp_path / "pX" / name).write_bytes(b"")

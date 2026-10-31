@@ -1,0 +1,42 @@
+{
+  "name": "cycles",
+  "description": "Y6 예은 몫 — 순환 처리 방법 (SCC 전체 병합 비교군 · 그리디 · 정확해 · 분할 선택지). 배정은 모든 변형이 같다 (파이프라인 Ishikawa → 국소 탐색). 판정 표본 10 장",
+  "images": "judged",
+  "metrics": [
+    "resolution",
+    "separation",
+    "seam"
+  ],
+  "base": {},
+  "variants": [
+    {
+      "name": "기준 (그리디, 파이프라인 기본)",
+      "set": {}
+    },
+    {
+      "name": "SCC 전체 병합 (비교군)",
+      "set": {
+        "cycles.method": "merge_all"
+      }
+    },
+    {
+      "name": "그리디 + 분할",
+      "set": {
+        "cycles.split": true
+      }
+    },
+    {
+      "name": "정확해",
+      "set": {
+        "cycles.method": "ilp"
+      }
+    },
+    {
+      "name": "정확해 + 분할",
+      "set": {
+        "cycles.method": "ilp",
+        "cycles.split": true
+      }
+    }
+  ]
+}
