@@ -19,7 +19,7 @@
     graph     가림 관계 → RegionGraph   graph.from_relation.graph_from_labels
     cycles    순환 처리 (그리디)        graph.acyclic.resolve_cycles → contract_merge_groups
               ``--split`` 이면 분할 선택지를 켠다. 자르면 라벨맵 · 그래프가 바뀌고, 뒤 단계는
-              자른 것을 쓴다 (labels_split.npy)
+              자른 것을 쓴다 (labels.npy 를 자른 라벨맵으로 덮어쓰고, 분할 전은 labels_merged.npy)
     assign    시트 배정                 assign_cost → Ishikawa → 국소 탐색 (run_assign 과 같다)
     place     시트별 z                  geometry.place.place   (실패하면 스텁 z)
     drawings  시트별 절단 SVG           geometry.drawing.build_sheet_drawings
@@ -27,7 +27,9 @@
 
 산출: ``data/out/pipeline/<id>/`` (커밋하지 않는다)
     pipeline_report.json   단계별 기록 + 계약 검사 + 불일치 목록 (``mismatches``)
-    labels.npy · depth.npz · assignment.json · z.json
+    labels.npy · depth.npz · assignment.json · z.json   (labels.npy 는 assignment.json · SVG 와 같은 id.
+                                                          분할했으면 자른 라벨맵)
+    labels_merged.npy      분할 전 (병합 단계) 라벨맵 — 분할했을 때만
     sheet_NN.svg · base.svg · side_wall.svg
 종료 코드: 모든 단계와 계약 검사를 통과하면 0, 아니면 1.
 """
@@ -227,11 +229,17 @@ def run(photo: Path, args) -> Report:
             n_splits=len(res.splits),
             n_vertices_after=len(g),
         )
+        # 이전 실행 (다른 --split 설정) 의 찌꺼기가 남아 id 가 섞여 보이지 않게 먼저 지운다
+        (out / "labels_merged.npy").unlink(missing_ok=True)
+        (out / "labels_split.npy").unlink(missing_ok=True)
         if res.splits:
-            # 자른 뒤로는 자른 라벨맵 · 그래프가 기준이다 (id 검사 · 연결성 · 도면 모두)
+            # 자른 뒤로는 자른 라벨맵 · 그래프가 기준이다 (id 검사 · 연결성 · 도면 모두).
+            # assignment.json · SVG 가 조각 id 라서 labels.npy 도 자른 것이어야 폴더 안 id 가 같다.
+            np.save(out / "labels_merged.npy", S["labels"].astype(np.int32))
+            np.save(out / "labels.npy", res.labels.astype(np.int32))
             S["labels"], S["graph"] = res.labels, resolved
-            np.save(out / "labels_split.npy", res.labels.astype(np.int32))
             rec["splits"] = [[r, list(p)] for r, p in res.splits]
+            rec["labels_merged"] = "labels_merged.npy"
         S.update(resolved=resolved, groups=res.merge_groups, contracted=g)
 
     if "graph" in S:
