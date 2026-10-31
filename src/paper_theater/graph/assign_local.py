@@ -54,9 +54,18 @@ from paper_theater.graph.assign_cost import AssignCost
 from paper_theater.graph.assign_penalty import WidthPenalty
 from paper_theater.graph.connectivity import Connectivity, _components
 
-__all__ = ["LocalSearchResult", "SupportLength", "local_search", "violations"]
+__all__ = [
+    "LocalSearchResult",
+    "Segment",
+    "SupportLength",
+    "local_search",
+    "violations",
+]
 
 Mode = Literal["connected", "full"]
+
+Segment = tuple[tuple[float, float], tuple[float, float]]
+"""지지 선분 ``((r0, c0), (r1, c1))`` — 화소 좌표 (행, 열). 첫 점이 떠 있는 조각 쪽, 둘째 점이 잇는 곳."""
 
 
 # ---------------------------------------------------------------------------
@@ -79,6 +88,10 @@ class SupportLength:
 
     거리 계산은 ``graph/supports.py`` (G3) 와 같고, 조각을 나누는 기준만 다르다 — G3 는 화소가
     닿으면 한 조각 (F2), 여기는 확정된 연결 기준이다.
+
+    지지 선분 (:meth:`segments`) 은 그 트리의 간선을 화소 좌표로 돌려준다. 도면이 선분에 폭을 줘
+    그려 떠 있는 조각을 프레임 쪽에 잇는다 (2026-10-29 정아람 합의). 도면은 **매팅 후 라벨맵** 과 그
+    연결성 (``geometry.drawing.label_connectivity``) 으로 이 클래스를 만들어 부른다.
 
     입력
         labels: int 라벨맵. 값이 region_id.
@@ -157,32 +170,91 @@ class SupportLength:
         return self.sheet(members)[0]
 
     def _measure(self, members: frozenset[int]) -> tuple[float, int]:
+        _, _, tree = self._tree(members)
+        return sum((d for _, _, d in tree), 0.0), len(tree)
+
+    def _tree(self, members: frozenset[int]):
+        """(떠 있는 조각들 [순번], 프레임과 한 몸인 순번, 트리 간선 [(조각 번호, 잇는 곳, 길이)]).
+
+        잇는 곳은 ``"frame"`` (프레임 띠), ``"fixed"`` (프레임과 한 몸인 조각), 다른 떠 있는 조각
+        번호 중 하나. 프레임 쪽에서 시작하는 Prim 이고, 같은 거리면 프레임 → 한 몸인 조각 → 앞 번호.
+        """
         pieces = _components(members, self._conn)
         floating = [p for p in pieces if self._conn.anchored.isdisjoint(p)]
-        if not floating:
-            return 0.0, 0
         fixed = [self._position[v] for p in pieces if p not in floating for v in p]
         slots = [[self._position[v] for v in p] for p in floating]
+        if not floating:
+            return slots, fixed, []
         gaps = [np.min([self._gaps_from(v) for v in p], axis=0) for p in floating]
-        # 프레임 쪽 (프레임 + 프레임과 한 몸인 조각) 에서 시작하는 Prim
-        near = np.array(
-            [
-                min(
-                    float(self._to_frame[s].min()),
-                    float(g[fixed].min()) if fixed else np.inf,
-                )
-                for s, g in zip(slots, gaps, strict=True)
-            ]
-        )
+        near, source = [], []
+        for s, g in zip(slots, gaps, strict=True):
+            to_frame = float(self._to_frame[s].min())
+            to_fixed = float(g[fixed].min()) if fixed else np.inf
+            near.append(min(to_frame, to_fixed))
+            source.append("frame" if to_frame <= to_fixed else "fixed")
         todo = list(range(len(floating)))
-        total = 0.0
+        tree = []
         while todo:
             j = min(todo, key=lambda t: (near[t], t))
-            total += float(near[j])
+            tree.append((j, source[j], float(near[j])))
             todo.remove(j)
             for t in todo:
-                near[t] = min(near[t], float(gaps[j][slots[t]].min()))
-        return total, len(floating)
+                d = float(gaps[j][slots[t]].min())
+                if d < near[t]:
+                    near[t], source[t] = d, j
+        return slots, fixed, tree
+
+    def segments(self, members: Iterable[int]) -> list[Segment]:
+        """이 영역들이 한 시트에 놓였을 때 떠 있는 조각을 잇는 지지 선분. 떠 있는 조각이 없으면 [].
+
+        선분 하나가 트리 간선 하나이고 (트리에 넣은 순서), 길이 합이 :meth:`sheet_px` 와 같다.
+
+        * 조각 ↔ 조각 (또는 프레임과 한 몸인 조각): 두 쪽 화소 중심 사이 가장 짧은 선분. 같은 거리면
+          행 · 열 순으로 앞선 화소.
+        * 조각 ↔ 프레임: 테두리에 가장 가까운 조각 화소에서 가장 가까운 테두리 쪽으로 곧게, 프레임 띠
+          안쪽 경계까지 (``테두리 거리 − 띠 폭``). 그 거리가 1 px 보다 짧으면 (이미 띠에 걸쳤지만 접촉이
+          연결 기준에 모자란 조각) 지지 길이 정의대로 1 px 만큼 — 사진 테두리에 붙은 조각이면 끝점이
+          사진 밖 1 px (행 −1 · H, 열 −1 · W) 일 수 있다. 도면은 프레임 띠와 합치므로 상관없다.
+        """
+        key = frozenset(members)
+        unknown = sorted(key - self._conn.vertices)
+        if unknown:
+            raise ValueError(f"unknown regions {unknown}")
+        slots, fixed, tree = self._tree(key)
+        out = []
+        for j, target, length in tree:
+            piece = np.isin(self._index, slots[j])
+            if target == "frame":
+                out.append(self._to_frame_segment(piece, length))
+            else:
+                goal = fixed if target == "fixed" else slots[target]
+                out.append(self._between(piece, np.isin(self._index, goal)))
+        return out
+
+    def _between(self, piece: np.ndarray, goal: np.ndarray) -> Segment:
+        from scipy.ndimage import distance_transform_edt
+
+        dist, (ri, ci) = distance_transform_edt(~piece, return_indices=True)
+        masked = np.where(goal, dist, np.inf)
+        r, c = np.unravel_index(int(np.argmin(masked)), masked.shape)
+        return (float(ri[r, c]), float(ci[r, c])), (float(r), float(c))
+
+    def _to_frame_segment(self, piece: np.ndarray, length: float) -> Segment:
+        height, width = piece.shape
+        rows, cols = np.nonzero(piece)  # 행 · 열 순
+        sides = np.stack([rows, height - 1 - rows, cols, width - 1 - cols])
+        border = sides.min(axis=0)
+        i = int(np.argmin(border))
+        side = int(np.argmin(sides[:, i]))
+        r, c = float(rows[i]), float(cols[i])
+        step = [(-length, 0.0), (length, 0.0), (0.0, -length), (0.0, length)][side]
+        return (r, c), (r + step[0], c + step[1])
+
+    def segments_by_sheet(self, sheet: Mapping[int, int]) -> dict[int, list[Segment]]:
+        """시트 번호 → 지지 선분 목록 (:meth:`segments`). 떠 있는 조각이 없는 시트는 빈 목록."""
+        if set(sheet) != self._conn.vertices:
+            raise ValueError("sheet map and connectivity have different vertices")
+        return {k: self.segments(vs) for k, vs in sorted(_members(sheet).items())}
 
     def by_sheet(self, sheet: Mapping[int, int]) -> dict[int, tuple[float, int]]:
         """시트 번호 → (지지 길이 [px], 떠 있는 조각 수)."""
