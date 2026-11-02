@@ -5,16 +5,19 @@
     {
       "sheet": 0,
       "file": "sheet_00.svg",
+      "print": "print_00.png",
       "zMm": 0.0
     },
     {
       "sheet": 1,
       "file": "sheet_01.svg",
+      "print": "print_01.png",
       "zMm": 3.5
     },
     {
       "sheet": 2,
       "file": "sheet_02.svg",
+      "print": "print_02.png",
       "zMm": 7.0
     }
   ],

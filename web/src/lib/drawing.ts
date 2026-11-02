@@ -19,6 +19,8 @@ export interface DrawingPart {
   widthMm: number
   heightMm: number
   zMm: number | null
+  /** 시트 인쇄 그림 (print_NN.png, RGBA). 3D 뷰가 시트 면에 입힌다. 없으면 null */
+  printUrl: string | null
 }
 
 export interface DrawingSet {
@@ -28,7 +30,7 @@ export interface DrawingSet {
 
 interface IndexFile {
   imageId: string
-  sheets: { sheet: number; file: string; zMm: number | null }[]
+  sheets: { sheet: number; file: string; zMm: number | null; print?: string | null }[]
   base: string | null
   sideWall: string | null
 }
@@ -77,7 +79,12 @@ function zFromJson(data: unknown): Map<number, number> {
   return out
 }
 
-function toPart(name: string, text: string, zs: Map<number, number>): DrawingPart | null {
+function toPart(
+  name: string,
+  text: string,
+  zs: Map<number, number>,
+  printUrl: string | null = null,
+): DrawingPart | null {
   const c = classifyName(name)
   if (!c) return null
   const { svg, w, h } = normalizeSvg(text, name)
@@ -90,6 +97,7 @@ function toPart(name: string, text: string, zs: Map<number, number>): DrawingPar
     widthMm: w,
     heightMm: h,
     zMm: c.sheet === null ? null : (zs.get(c.sheet) ?? null),
+    printUrl: c.sheet === null ? null : printUrl,
   }
 }
 
@@ -113,8 +121,13 @@ export async function loadDrawingFromUrl(baseUrl: string): Promise<DrawingSet> {
     ...(index.base ? [index.base] : []),
     ...(index.sideWall ? [index.sideWall] : []),
   ]
+  const printOf = new Map(
+    index.sheets.map((s) => [s.file, s.print ? `${baseUrl}/${s.print}` : null]),
+  )
   const parts = await Promise.all(
-    names.map(async (n) => toPart(n, await fetchText(`${baseUrl}/${n}`), zs)),
+    names.map(async (n) =>
+      toPart(n, await fetchText(`${baseUrl}/${n}`), zs, printOf.get(n) ?? null),
+    ),
   )
   return { imageId: index.imageId, parts: sortParts(parts.filter((p) => p !== null)) }
 }

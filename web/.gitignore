@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# 인쇄 그림 샘플 (run_print.py 산출물). 3D 뷰 확인용으로 로컬에서만 둔다
+public/dummy/drawing/print_*.png
