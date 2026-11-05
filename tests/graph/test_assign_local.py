@@ -83,6 +83,60 @@ def test_support_is_the_shortest_tree_to_the_frame_side():
     assert support.n_floating({0: 0, 3: 0, 1: 1, 2: 2}) == 2
 
 
+def seg_len(seg) -> float:
+    (r0, c0), (r1, c1) = seg
+    return float(np.hypot(r1 - r0, c1 - c0))
+
+
+def test_segments_are_the_support_tree():
+    support = SupportLength(island_map(), island_conn(), band_px=BAND)
+    assert support.segments([0, 1, 2, 3]) == []
+    assert support.segments([]) == []
+    # 섬 1 혼자: 맨 위 행의 첫 화소 (20, 40) 에서 위 테두리 쪽으로 20 − 4 = 16 px
+    assert support.segments([1]) == [((20.0, 40.0), (4.0, 40.0))]
+    # 섬 둘: 섬 1 을 프레임에 (16), 섬 2 는 섬 1 의 오른쪽 끝 열에 (11)
+    two = support.segments([1, 2])
+    assert two == [((20.0, 40.0), (4.0, 40.0)), ((20.0, 60.0), (20.0, 49.0))]
+    assert sum(map(seg_len, two)) == pytest.approx(support.sheet_px([1, 2]))
+    # 띠 3 이 같은 시트에 있어도 프레임 쪽이 가깝다 (21 > 16)
+    assert support.segments([1, 3]) == [((20.0, 40.0), (4.0, 40.0))]
+
+
+def test_segment_to_a_fixed_piece_when_it_is_closer():
+    labels = np.zeros((60, 100), np.int32)
+    labels[:, :20] = 3
+    labels[25:35, 26:30] = 1  # 띠 3 에서 6 px, 위 · 아래 테두리에서 25 px
+    conn = Connectivity(
+        frozenset({0, 1, 3}), frozenset({(0, 1), (0, 3)}), frozenset({0, 3})
+    )
+    support = SupportLength(labels, conn, band_px=BAND)
+    (seg,) = support.segments([1, 3])
+    assert seg == ((25.0, 26.0), (25.0, 19.0))
+    assert seg_len(seg) == pytest.approx(support.sheet_px([1, 3])) == 7.0
+
+
+def test_segments_by_sheet_match_support_length(p054):
+    fx, res, _, conn, _, start = p054
+    support = SupportLength(fx.labels, conn, res.merge_groups)
+    by_sheet = support.segments_by_sheet(start)
+    lengths = support.by_sheet(start)
+    assert set(by_sheet) == set(lengths)
+    assert any(by_sheet.values())  # 출발 배정에는 떠 있는 조각이 있다
+    h, w = fx.labels.shape
+    for k, segs in by_sheet.items():
+        length, n = lengths[k]
+        assert len(segs) == n
+        assert sum(map(seg_len, segs)) == pytest.approx(length)
+        for (r0, c0), (r1, c1) in segs:
+            assert 0 <= r0 < h and 0 <= c0 < w  # 조각 쪽 끝점은 조각 화소
+            assert (
+                -1 <= r1 <= h and -1 <= c1 <= w
+            )  # 테두리에 붙은 조각은 사진 밖 1 px 까지
+    assert support.segments_by_sheet(start) == by_sheet  # 결정적
+    with pytest.raises(ValueError):
+        support.segments([10**6])
+
+
 def test_touching_but_unconnected_piece_needs_one_px():
     labels = island_map()
     conn = Connectivity(frozenset({0, 1, 2, 3}), frozenset({(0, 3)}), frozenset({0, 3}))

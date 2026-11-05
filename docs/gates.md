@@ -212,14 +212,17 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 판정일 | |
-| 정점 수 | 30 |
+| 판정일 | 2026-10-31 |
+| 정점 수 | 30 (기준). 측정은 판정 표본 10장 실제 규모 — 축약 · 줄이기 뒤 16 ~ 59개 (`exact_solve_max_vertices` = 60 이하) |
 | 기본 솔버 | python-mip + CBC |
-| 실제로 쓴 솔버 (10분 초과로 Gurobi 전환 시 기록) | |
-| 풀이 시간 (장당, 중앙값 / 최댓값) | |
-| 측정 환경 (CPU, 스레드) | |
-| 판정 | ☐ 통과 ☐ 미달 |
+| 실제로 쓴 솔버 (10분 초과로 Gurobi 전환 시 기록) | python-mip 2.0.0 + CBC (전환 없음) |
+| 풀이 시간 (장당, 중앙값 / 최댓값) | 0.4 s / 3.1 s (p029, 59개). 10장 모두 최적 증명 |
+| 측정 환경 (CPU, 스레드) | Linux · Python 3.13, Intel Xeon 2.1 GHz 2 코어, CBC 1 스레드 (`exact_solve_threads`) |
+| 판정 | ☑ 통과 ☐ 미달 |
 | 커밋 | |
+
+측정: `python scripts/run_assign.py` 의 정확해 (연결성 · 간격 상한 · 깊이 왜곡 · 분절 항을 모두 넣은 정수계획, scope all,
+K = 국소 탐색이 고른 시트 수). 시간은 1 · 2 단계 합 (`manifest.json` 의 `exact.seconds_stage1 + seconds_stage2`).
 
 ---
 
