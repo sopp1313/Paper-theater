@@ -378,12 +378,21 @@ class PixelSpec:
     이상이다. 순환 성분은 0.96 → 0.75 (0.05) 로 줄고 더 키워도 0.47 까지만이다. 그래서 정점을
     가장 덜 잃으면서 순환을 줄이는 0.05 를 골랐고, 2 주차부터 판정 표본 라벨맵 · 주석 · fixtures/v1 ·
     게이트 판정 (G1 · G3) · ablation · 관통 (``run_pipeline --tau``) 이 모두 이 값으로 돌았다.
-    바꾸면 주석이 고정된 라벨맵이 바뀌므로 (``docs/annotation-guide.md``) 다시 정할 일은 없다.
-    ``PT_TAU`` 환경변수로 비교 실험에서만 덮어쓴다.
+    판정 표본의 라벨맵 · 주석이 이 값으로 만든 것이라 (``docs/annotation-guide.md``), 바꾸면 주석을
+    다시 달아야 한다.
 
-    쓰는 곳: ``pixel.split.is_split_needed`` 기본 기준 (분할 단계 후보), ``split_min_depth_gap`` 의
-    근거. 병합 자체 (``pixel.merge.merge_regions``) 는 τ 를 인자로 받으므로 부르는 쪽이 이 값을
-    넘긴다.
+    읽는 곳 — ``PT_TAU`` 로 덮어쓰면 둘이 함께 바뀐다:
+
+    - 관통 병합: ``scripts/run_pipeline.py`` ``--tau`` 기본값
+    - 분할 후보: ``pixel.split.is_split_needed`` 기본 기준 (``split_min_depth_gap`` 의 근거)
+
+    읽지 않는 곳 — τ 를 직접 받는다:
+
+    - 스윕 · 게이트 도구 (``run_merge.py`` · ``run_g1_batch.py`` · ``scripts/gates/``): ``merge_tau_sweep``
+      또는 ``--tau``
+    - 주석 준비 (``tools/annotate/prepare.py``): ``--tau`` 필수
+    - fixtures 빌드 (``build_fixtures_v1`` · ``build_fixtures_full``): 판정 라벨맵을 재현하려고 0.05 상수
+    - 병합 함수 ``pixel.merge.merge_regions``: τ 를 인자로 받는다
     """
 
     depth_uncertainty_method: Literal["tta_std", "guided_residual"] = "tta_std"

@@ -334,7 +334,12 @@ def run(photo: Path, args) -> Report:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("photo", help="사진 경로 또는 data/raw 의 id")
-    p.add_argument("--tau", type=float, default=0.05, help="깊이 범위 병합 τ (기본 0.05)")
+    p.add_argument(
+        "--tau",
+        type=float,
+        default=CFG.pixel.merge_depth_range_tau,
+        help="깊이 범위 병합 τ (기본 %(default)s = config 의 merge_depth_range_tau, PT_TAU 로 덮어씀)",
+    )
     p.add_argument("--reuse", action="store_true", help="분할 · 깊이 결과가 있으면 다시 쓴다")
     p.add_argument("--no-matte", action="store_true", help="매팅하지 않는다")
     args = p.parse_args()

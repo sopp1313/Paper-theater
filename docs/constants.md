@@ -567,8 +567,12 @@ L2-4 스윕 (`scripts/run_g1_batch.py` → `data/out/merge_sweep.csv`, 80 장, S
 이상이 하한 아래다. 순환은 0.05 에서 이미 1/4 가 줄고 나머지는 분할 (`pixel/split.py`) 과 순환
 처리가 맡는다. 그래서 **0.05** 다. 2 주차부터 판정 표본 라벨맵 (`data/out/c_map/<id>/labels.npy`) ·
 주석 (`docs/annotation-guide.md`, 이 라벨맵에 고정) · fixtures/v1 · 게이트 판정 (G1 · G3) · ablation ·
-관통 (`run_pipeline.py --tau` 기본값) 이 모두 이 값으로 돌았으므로, 확정은 쓰던 값을 등재한 것이고
-바꾸는 일은 없다 — 바꾸면 주석이 무효가 된다. 비교 실험은 `PT_TAU` 환경변수로 덮어쓴다.
+관통 (`run_pipeline.py --tau` 기본값) 이 모두 이 값으로 돌았으므로, 확정은 쓰던 값을 등재한 것이다.
+바꾸면 판정 표본 주석을 다시 달아야 한다.
+
+비교 실험은 `PT_TAU` 환경변수로 덮어쓴다. 관통 병합 (`run_pipeline.py --tau` 기본값) 과 분할 후보 기준
+(`is_split_needed`) 이 함께 바뀐다. 스윕 · 게이트 도구 (`run_merge.py` · `run_g1_batch.py` ·
+`scripts/gates/`) · 주석 준비 (`prepare.py --tau`) 는 τ 를 직접 받고, fixtures 빌드는 0.05 상수를 쓴다.
 
 ## 미정 상수
 

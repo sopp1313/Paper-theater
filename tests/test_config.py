@@ -145,6 +145,28 @@ def test_env_overrides_apply(monkeypatch):
     assert cfg.pixel.merge_depth_range_tau == 0.1
 
 
+def test_pipeline_merge_tau_follows_config(monkeypatch):
+    """관통 병합 (``run_pipeline --tau`` 기본값) 도 PT_TAU 를 따른다 — 분할 후보 기준과 어긋나지 않게."""
+    import argparse
+    import runpy
+    from pathlib import Path
+
+    monkeypatch.setenv("PT_TAU", "0.1")
+    monkeypatch.setattr(config_module, "CFG", config_module._build())
+    seen = {}
+    real = argparse.ArgumentParser.parse_args
+
+    def grab(self, args=None, namespace=None):
+        seen["tau"] = real(self, ["p054_portrait_cc0"]).tau
+        raise SystemExit(0)
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", grab)
+    script = Path(__file__).resolve().parents[1] / "scripts" / "run_pipeline.py"
+    with pytest.raises(SystemExit):
+        runpy.run_path(str(script), run_name="__main__")
+    assert seen["tau"] == 0.1
+
+
 def test_no_env_gives_defaults(monkeypatch):
     for k in ("PT_THETA_DEG", "PT_DEVICE", "PT_TAU"):
         monkeypatch.delenv(k, raising=False)
