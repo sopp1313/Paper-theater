@@ -27,8 +27,8 @@
     assembly  탭 · 바닥판 · 정합 검사   geometry.assembly.build_assembly
 
 인쇄 단계
-    도면과 같은 (매팅한) 라벨맵 · 배정 · z 로 시트마다 영역 + 노출 띠 (인페인팅) + 프레임을 그린다.
-    띠 폭은 두 시트의 z 차에서 나온다. 인페인터는 ``--print-inpainter`` (기본 lama — simple-lama-inpainting
+    도면과 같은 (매팅한) 라벨맵 · 배정 · z 로 시트마다 영역 + 노출 띠 (인페인팅) + 지지대 + 프레임을 그린다.
+    띠 폭은 두 시트의 z 차에서 나온다. 지지대는 떠 있는 조각의 직선 지지 선분에 w_min 폭을 준 자리다. 인페인터는 ``--print-inpainter`` (기본 lama — simple-lama-inpainting
     과 가중치가 필요하다. ``telea`` 는 OpenCV 대체, 모양만 볼 때. ``none`` 은 띠 없이 plain).
     PNG 는 ``geometry.drawing.print_dpi`` 로 저장되어 왼쪽 위를 맞추면 절단 SVG 와 겹친다.
 
@@ -404,6 +404,8 @@ def run(photo: Path, args) -> Report:
             n_sheets=len(prints.sheets),
             n_band_px=sum(p.n_band_px for p in prints.sheets),
             n_band_pairs=sum(len(p.bands) for p in prints.sheets),
+            n_support_px=sum(p.n_support_px for p in prints.sheets),
+            n_supports=sum(len(p.supports) for p in prints.sheets),
             dpi=round(prints.dpi, 3),
         )
 

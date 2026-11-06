@@ -14,6 +14,7 @@ from paper_theater.pixel.print_sheet import (
     band_widths_from_z,
     compose_sheet_prints,
     save_sheet_prints,
+    support_masks,
 )
 
 FILL = np.array([255, 0, 255], np.uint8)  # 인페인터가 채우는 색 (사진에 없는 색)
@@ -157,3 +158,69 @@ def test_band_masks_match_print_band_pixels():
     back = prints.sheets[1]
     region = np.isin(labels, back.region_ids)
     assert np.array_equal(masks[1], back.mask & ~region)
+
+
+def _island_scene():
+    """0: 배경 (뒤 시트 1, 테두리에 닿음), 1: 가운데 섬 (앞 시트 0, 혼자 떠 있다)."""
+    labels = np.zeros((120, 160), np.int32)
+    labels[50:70, 70:90] = 1
+    image = np.zeros((*labels.shape, 3), np.uint8)
+    image[..., 0] = np.arange(160, dtype=np.uint8)[None, :]  # 화소마다 다른 색
+    image[..., 1] = np.arange(120, dtype=np.uint8)[:, None]
+    image[labels == 1, 2] = 200
+    return image, labels, {0: 1, 1: 0}, {0: 0.0, 1: 3.5}
+
+
+def test_floating_piece_gets_a_support_painted_with_the_photo():
+    image, labels, sheet, z = _island_scene()
+    prints = compose_sheet_prints(image, labels, sheet, z, mode="plain", frame_px=0)
+    front, back = prints.sheets
+    assert len(front.supports) == 1 and front.n_support_px > 0
+    assert back.supports == () and back.n_support_px == 0  # 배경은 테두리에 닿아 있다
+    region = labels == 1
+    support = front.mask & ~region
+    assert support.sum() == front.n_support_px
+    # 지지대 자리는 그 자리의 사진 그림 (지어내지 않는다)
+    assert (front.rgba[support, :3] == image[support]).all()
+    # 알파 = 마스크
+    assert np.array_equal(front.rgba[..., 3] > 0, front.mask)
+    # 섬에서 가장 가까운 테두리 (위, 50 px) 쪽으로 곧게 — 폭 w 만큼 번진 것 말고는 섬 위쪽
+    rows, cols = np.nonzero(support)
+    w = CFG.w_min_px
+    assert rows.min() < 50 - w and rows.max() < 50 + w
+    assert cols.min() >= 70 - w and cols.max() < 70 + w
+
+
+def test_support_masks_match_print_support_pixels():
+    """도면에 넘기는 지지대 모양 = 인쇄 그림에서 영역을 뺀 지지대 화소."""
+    image, labels, sheet, z = _island_scene()
+    masks = support_masks(labels, sheet)
+    assert set(masks) == {0, 1}
+    assert not masks[1].any()
+    prints = compose_sheet_prints(image, labels, sheet, z, mode="plain", frame_px=0)
+    front = prints.sheets[0]
+    region = labels == 1
+    assert np.array_equal(masks[0] & ~region, front.mask & ~region)
+    # 폭을 바꾸면 같이 바뀐다
+    wide = support_masks(labels, sheet, support_px=2 * CFG.w_min_px)
+    assert wide[0].sum() > masks[0].sum()
+
+
+def test_support_px_zero_turns_supports_off():
+    image, labels, sheet, z = _island_scene()
+    prints = compose_sheet_prints(
+        image, labels, sheet, z, mode="plain", frame_px=0, support_px=0
+    )
+    front = prints.sheets[0]
+    assert front.supports == () and front.n_support_px == 0
+    assert np.array_equal(front.mask, labels == 1)
+    assert not any(m.any() for m in support_masks(labels, sheet, support_px=0).values())
+
+
+def test_supports_are_recorded_in_the_doc():
+    image, labels, sheet, z = _island_scene()
+    doc = compose_sheet_prints(image, labels, sheet, z, mode="plain").to_doc()
+    front = doc["sheets"][0]
+    assert front["n_support_px"] > 0
+    assert len(front["supports"]) == 1 and len(front["supports"][0]) == 4
+    json.dumps(doc)  # 직렬화 가능
