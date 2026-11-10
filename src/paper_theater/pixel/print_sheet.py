@@ -1,4 +1,4 @@
-"""시트별 인쇄 그림 — 영역 + 노출 띠 (인페인팅) + 프레임을 시트마다 한 장의 PNG 로 (제안서 4절, 8주차 「인쇄 내용 단계를 관통에 연결」).
+"""시트별 인쇄 그림 — 영역 + 노출 띠 (인페인팅) + 지지대 + 프레임을 시트마다 한 장의 PNG 로 (제안서 4절, 8주차 「인쇄 내용 단계를 관통에 연결」).
 
 담당: 이윤교 · 부르는 쪽: ``scripts/run_pipeline.py`` (``print`` 단계), ``scripts/run_print.py``.
 
@@ -11,6 +11,10 @@
   b 가 ``g·tanθ`` 만큼 드러난다 (``pixel.band``). 그 자리는 사진에서 a 가 덮고 있어 b 의 그림이 없으므로
   인페인팅으로 지어낸다 (``pixel.inpaint``). 띠 폭은 **두 시트의 실제 간격** z_b − z_a 로 쌍마다 정한다
   (``band.compute_band_width_px``) — 배치가 끝난 뒤라야 만들 수 있는 이유다.
+- **지지대**: 떠 있는 조각을 프레임 쪽에 잇는 직선 지지 (``graph.assign_local.SupportLength.segments``) 에
+  폭을 준 자리. 시트 k 의 빈 곳을 가로지르므로 **그 자리의 사진 그림** 을 칠한다 — 정면에서는 지지대 뒤
+  (또는 앞) 에 실제로 보이는 그림과 같아서 눈에 덜 띈다. 앞 시트 영역 밑을 지나는 부분도 사진 그대로라,
+  비껴보면 앞 물체 색의 가는 줄이 보일 수 있다 (띠처럼 지어내지 않는다 — 지지대는 영역이 아니라서).
 - **프레임**: 테두리 띠 (``geometry.drawing.frame_band``, w_f). 모든 시트에 들어가므로 사진 그대로 인쇄한다.
 
 앞뒤는 그래프 방향이 아니라 **배정과 z** 로 본다. 종이에서 실제로 앞에 놓이는 쪽이 앞이다. 같은 시트의
@@ -33,11 +37,15 @@ x ∈ [c·s, (c+1)·s] mm 를 덮으므로 (``geometry.drawing`` 「좌표와 �
 
 재료 모양과의 관계
 ------------------
-``SheetPrint.mask`` 는 그림이 있는 자리 (영역 ∪ 띠 ∪ 프레임) 다. 절단 SVG (``geometry.drawing``) 의 시트
+``SheetPrint.mask`` 는 그림이 있는 자리 (영역 ∪ 띠 ∪ 지지대 ∪ 프레임) 다. 절단 SVG (``geometry.drawing``) 의 시트
 마스크는 지금 영역 ∪ 프레임이라 **띠가 없어서** 띠 그림이 잘려 나간다. 도면 시트 마스크에 띠를 더하기로
 했다 (정아람과 합의). 도면 쪽은 :func:`band_masks` (그림 없이 시트별 띠 모양만) 를 매팅한 라벨맵으로 불러
 합집합한다. ``mode="plain"`` 은 띠 없이 영역 ∪ 프레임만 그린 것이라 (보정 전) 지금 절단 모양과 같고,
 사용자 평가의 보정 전 · 후 비교쌍이 ``plain`` · ``inpaint`` 다.
+
+지지대도 같다. 도면은 :func:`support_masks` (시트별 지지대 모양) 를 같은 라벨맵 · 같은 폭으로 불러 합집합하면
+절단 모양과 인쇄 그림이 맞는다. 지지대는 ``plain`` 에도 들어간다 — 띠와 달리 보정이 아니라 조각이
+떨어지지 않게 하는 구조라서다.
 """
 
 from __future__ import annotations
@@ -60,6 +68,8 @@ __all__ = [
     "band_widths_from_z",
     "compose_sheet_prints",
     "save_sheet_prints",
+    "support_masks",
+    "support_segments",
     "telea_inpainter",
 ]
 
@@ -90,6 +100,10 @@ class SheetPrint:
     n_band_px: int
     n_frame_px: int
     bands: tuple[BandRecord, ...] = ()
+    n_support_px: int = 0
+    """실제로 시트 그림에 새로 들어간 지지대 화소 수 (영역 · 띠 · 프레임과 겹치지 않는 부분)."""
+    supports: tuple[tuple[tuple[float, float], tuple[float, float]], ...] = ()
+    """지지 선분 ``((r0, c0), (r1, c1))`` 화소 좌표 — ``SupportLength.segments`` 그대로."""
 
 
 @dataclass(frozen=True)
@@ -117,6 +131,11 @@ class SheetPrints:
                     "n_region_px": s.n_region_px,
                     "n_band_px": s.n_band_px,
                     "n_frame_px": s.n_frame_px,
+                    "n_support_px": s.n_support_px,
+                    "supports": [
+                        [round(r0, 2), round(c0, 2), round(r1, 2), round(c1, 2)]
+                        for (r0, c0), (r1, c1) in s.supports
+                    ],
                     "bands": [
                         {
                             "front": b.front_id,
@@ -222,6 +241,73 @@ def telea_inpainter(radius_px: int = 5) -> Inpainter:
     return _fill
 
 
+def support_segments(
+    labels: np.ndarray, sheet: Mapping[int, int]
+) -> dict[int, list[tuple[tuple[float, float], tuple[float, float]]]]:
+    """시트 → 지지 선분 목록. 떠 있는 조각이 없는 시트는 빈 목록.
+
+    도면과 같은 기준으로 잰다: 라벨맵에서 다시 잰 연결성 (``geometry.drawing.label_connectivity``) 과
+    ``graph.assign_local.SupportLength.segments_by_sheet`` (#162). 라벨맵은 도면과 같은 (매팅한) 것을 넘긴다.
+    """
+    from paper_theater.geometry.drawing import label_connectivity
+    from paper_theater.graph.assign_local import SupportLength
+
+    labels = np.asarray(labels)
+    ids = [int(i) for i in np.unique(labels)]
+    missing = [i for i in ids if i not in sheet]
+    if missing:
+        raise ValueError(f"시트가 배정되지 않은 영역: {missing[:10]}")
+    own = {i: int(sheet[i]) for i in ids}
+    return SupportLength(labels, label_connectivity(labels)).segments_by_sheet(own)
+
+
+def _rasterize_supports(
+    shape: tuple[int, int],
+    segments,
+    width_px: float,
+) -> np.ndarray:
+    """선분마다 폭 ``width_px`` 의 띠를 그린 bool 마스크. 사진 밖 끝점은 잘린다."""
+    import cv2
+
+    out = np.zeros(shape, np.uint8)
+    thickness = max(1, round(float(width_px)))
+    for (r0, c0), (r1, c1) in segments:
+        cv2.line(
+            out,
+            (round(float(c0)), round(float(r0))),
+            (round(float(c1)), round(float(r1))),
+            1,
+            thickness,
+            cv2.LINE_8,
+        )
+    return out.astype(bool)
+
+
+def support_masks(
+    labels: np.ndarray,
+    sheet: Mapping[int, int],
+    *,
+    support_px: float | None = None,
+) -> dict[int, np.ndarray]:
+    """시트 → 지지대 모양 (H×W bool). 그림 없이 모양만 — 도면 시트 마스크에 합집합할 때 쓴다.
+
+    인쇄 그림 (:func:`compose_sheet_prints`) 과 같은 선분 · 같은 래스터화라서, 도면이 같은 ``support_px`` 로
+    부르면 절단 모양의 지지대가 인쇄 그림 안에 들어간다. 폭 기본은 ``CFG.w_min_px`` (오릴 수 있는 최소 폭),
+    0 이면 지지대 없음.
+    """
+    labels = np.asarray(labels)
+    width = CFG.w_min_px if support_px is None else float(support_px)
+    out = {
+        k: np.zeros(labels.shape, bool)
+        for k in sorted({int(sheet[int(i)]) for i in np.unique(labels)})
+    }
+    if width <= 0:
+        return out
+    for k, segs in support_segments(labels, sheet).items():
+        out[int(k)] = _rasterize_supports(labels.shape, segs, width)
+    return out
+
+
 def compose_sheet_prints(
     image: np.ndarray,
     labels: np.ndarray,
@@ -233,6 +319,7 @@ def compose_sheet_prints(
     frame_px: float | None = None,
     context_px: float | None = None,
     mm_per_px: float | None = None,
+    support_px: float | None = None,
 ) -> SheetPrints:
     """시트마다 인쇄 그림 (RGBA) 을 만든다.
 
@@ -246,6 +333,7 @@ def compose_sheet_prints(
         frame_px: 프레임 띠 폭 [px]. 기본 ``CFG.w_f_px``. 0 이면 프레임 없이.
         context_px: 인페인팅에 넘길 둘레 폭. ``fill_region_band`` 와 같다.
         mm_per_px: 기본 ``CFG.s_mm_per_px``.
+        support_px: 지지대 폭 [px]. 기본 ``CFG.w_min_px``. 0 이면 지지대 없이 (#167 이전과 같다).
 
     오류
         ValueError: 사진 · 라벨맵 크기가 다를 때, 배정 · z 가 라벨맵과 안 맞을 때, ``mode="inpaint"`` 인데
@@ -293,6 +381,9 @@ def compose_sheet_prints(
     for rid in (int(i) for i in np.unique(labels)):
         by_sheet[int(sheet[rid])].append(rid)
 
+    support_width = CFG.w_min_px if support_px is None else float(support_px)
+    segs_by_sheet = support_segments(labels, sheet) if support_width > 0 else {}
+
     prints: list[SheetPrint] = []
     for k in sheets_sorted:
         rids = by_sheet[k]
@@ -324,12 +415,22 @@ def compose_sheet_prints(
             (front, back): int(((owner == back) & (labels == front)).sum())
             for (front, back) in widths
         }
+        # 지지대 — 시트의 빈 곳을 가로지르는 자리에 사진 그림 (그 자리에 실제로 보이는 것)
+        segs = segs_by_sheet.get(k, [])
+        support = (
+            _rasterize_supports(labels.shape, segs, support_width)
+            if segs
+            else np.zeros((h, w), bool)
+        )
+        support_take = support & ~region_mask & ~band_total & ~frame
+        rgba[support_take, :3] = image[support_take]
+        rgba[support_take, 3] = 255
         # 프레임 — 영역 · 띠가 아닌 자리에 사진
         frame_take = frame & ~region_mask & ~band_total
         rgba[frame_take, :3] = image[frame_take]
         rgba[frame_take, 3] = 255
 
-        mask = region_mask | band_total | frame
+        mask = region_mask | band_total | support | frame
         records = tuple(
             BandRecord(
                 front, back, fs, bs, gap, wpx, band_px_by_pair.get((front, back), 0)
@@ -347,6 +448,11 @@ def compose_sheet_prints(
                 n_band_px=int(band_total.sum()),
                 n_frame_px=int(frame_take.sum()),
                 bands=records,
+                n_support_px=int(support_take.sum()),
+                supports=tuple(
+                    ((float(r0), float(c0)), (float(r1), float(c1)))
+                    for (r0, c0), (r1, c1) in segs
+                ),
             )
         )
     return SheetPrints(

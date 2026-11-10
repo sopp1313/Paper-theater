@@ -53,6 +53,12 @@ def main() -> int:
     ap.add_argument(
         "--no-matte", action="store_true", help="관통을 --no-matte 로 돌렸으면"
     )
+    ap.add_argument(
+        "--support-px",
+        type=float,
+        default=None,
+        help="지지대 폭 [px]. 기본 CFG.w_min_px, 0 이면 지지대 없이",
+    )
     args = ap.parse_args()
 
     from paper_theater.io.photo import load_photo
@@ -90,6 +96,7 @@ def main() -> int:
         z_mm,
         mode=mode,
         inpainter=make_inpainter(args.inpainter if mode == "inpaint" else "none"),
+        support_px=args.support_px,
     )
     out = args.out or src
     written = save_sheet_prints(prints, out)
@@ -106,7 +113,8 @@ def main() -> int:
     )
     for s in prints.sheets:
         print(
-            f"시트 {s.sheet}: 영역 {len(s.region_ids)} · 영역 {s.n_region_px} px · 띠 {s.n_band_px} px · 프레임 {s.n_frame_px} px"
+            f"시트 {s.sheet}: 영역 {len(s.region_ids)} · 영역 {s.n_region_px} px · 띠 {s.n_band_px} px · "
+            f"지지대 {len(s.supports)}개 {s.n_support_px} px · 프레임 {s.n_frame_px} px"
         )
     print(f"{len(written)} 파일 · {doc['seconds']} s → {out}")
     return 0
