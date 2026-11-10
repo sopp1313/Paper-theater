@@ -13,6 +13,7 @@ import {
   type LayoutMode,
   type Placed,
 } from '../lib/drawingLayout'
+import { jobFilesUrl } from '../lib/jobs'
 import { useAppStore } from '../store/useAppStore'
 
 // J6-5 도면 뷰 초판. 파이프라인이 쓴 절단 SVG (mm 단위 viewBox) 를 Paper.js 로 보여준다.
@@ -47,11 +48,18 @@ function useDrawing() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
+  const jobId = useAppStore((s) => s.jobId)
+
   useEffect(() => {
-    loadDrawingFromUrl(SAMPLE_URL)
-      .then(setSet)
+    // 업로드한 작업이 있으면 그 결과 폴더, 없으면 더미 샘플
+    loadDrawingFromUrl(jobId ? jobFilesUrl(jobId) : SAMPLE_URL)
+      .then((next) => {
+        setSet(next)
+        setSource(jobId ? `업로드 ${jobId}` : SAMPLE_URL)
+        setError(null)
+      })
       .catch((e: unknown) => setError(String(e)))
-  }, [])
+  }, [jobId])
 
   async function loadFiles(files: File[]) {
     try {

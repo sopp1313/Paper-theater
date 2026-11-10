@@ -1,1 +1,35 @@
 @import 'tailwindcss';
+
+/* Figma '캡디' 페이지의 Paper-Theater Colors 변수와 같은 값 */
+@theme {
+  --color-paper: #f5efe3;
+  --color-surface: #fffdf8;
+  --color-track: #eadfcb;
+  --color-ink: #2a211b;
+  --color-muted: #7a6d61;
+  --color-line: #e0d6c5;
+  --color-accent: #d2452b;
+  --color-accent-soft: #f8ddd3;
+  --color-done: #3c8d5a;
+  --color-sheet-0: #e8d9b8;
+  --color-sheet-1: #d9b98a;
+  --color-sheet-2: #c98b5a;
+  --color-sheet-3: #8e5b3a;
+  --font-sans: 'Noto Sans KR', system-ui, sans-serif;
+  --shadow-card: 0 6px 18px rgb(42 33 27 / 0.06);
+  --shadow-paper: 0 5px 0 #8c2e1a;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  word-break: keep-all;
+}
