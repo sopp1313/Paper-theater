@@ -50,12 +50,21 @@ def test_inpaint_band_equals_nonadjacent_radius():
 
 def test_tbd_constants_raise_on_arithmetic():
     """미정 상수는 그럴듯한 기본값이 아니라 예외여야 한다."""
-    tau = CFG.pixel.merge_depth_range_tau
-    assert is_tbd(tau)
+    e = CFG.placement.allowed_exposure_mm2
+    assert is_tbd(e)
     with pytest.raises(NotImplementedError):
-        _ = tau * 2.0
+        _ = e * 2.0
     with pytest.raises(NotImplementedError):
-        _ = float(tau)
+        _ = float(e)
+
+
+def test_merge_tau_decided():
+    """τ 는 0.05 로 확정했다 (2026-10-28). 주석 · fixtures/v1 이 이 값의 라벨맵에 고정돼 있다."""
+    assert CFG.pixel.merge_depth_range_tau == pytest.approx(0.05)
+    assert CFG.pixel.split_min_depth_gap == pytest.approx(
+        CFG.pixel.merge_depth_range_tau
+    )
+    assert CFG.pixel.merge_depth_range_tau in CFG.pixel.merge_tau_sweep
 
 
 def test_known_tbd_set():
@@ -65,12 +74,10 @@ def test_known_tbd_set():
     의 미정 표를 함께 고치라는 신호다.
     """
     pending = {
-        CFG.pixel.merge_depth_range_tau,
         CFG.placement.allowed_exposure_mm2,
     }
     names = {t.name for t in pending if is_tbd(t)}
     assert names == {
-        "merge_depth_range_tau",
         "allowed_exposure_mm2",
     }
 
@@ -138,9 +145,31 @@ def test_env_overrides_apply(monkeypatch):
     assert cfg.pixel.merge_depth_range_tau == 0.1
 
 
+def test_pipeline_merge_tau_follows_config(monkeypatch):
+    """관통 병합 (``run_pipeline --tau`` 기본값) 도 PT_TAU 를 따른다 — 분할 후보 기준과 어긋나지 않게."""
+    import argparse
+    import runpy
+    from pathlib import Path
+
+    monkeypatch.setenv("PT_TAU", "0.1")
+    monkeypatch.setattr(config_module, "CFG", config_module._build())
+    seen = {}
+    real = argparse.ArgumentParser.parse_args
+
+    def grab(self, args=None, namespace=None):
+        seen["tau"] = real(self, ["p054_portrait_cc0"]).tau
+        raise SystemExit(0)
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", grab)
+    script = Path(__file__).resolve().parents[1] / "scripts" / "run_pipeline.py"
+    with pytest.raises(SystemExit):
+        runpy.run_path(str(script), run_name="__main__")
+    assert seen["tau"] == 0.1
+
+
 def test_no_env_gives_defaults(monkeypatch):
     for k in ("PT_THETA_DEG", "PT_DEVICE", "PT_TAU"):
         monkeypatch.delenv(k, raising=False)
     cfg = config_module._build()
     assert cfg.viewing.theta_deg == 20.0
-    assert is_tbd(cfg.pixel.merge_depth_range_tau)
+    assert cfg.pixel.merge_depth_range_tau == 0.05

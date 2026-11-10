@@ -136,7 +136,8 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 | `sam_crop_n_layers` | 0 | 1 이상이면 여러 배율로 재시도. 느려짐 |
 | `sam_sweep` | 3조합 | L1-8 파라미터 스윕 후보 (points/iou/stability/min_area) |
 | `sam_preset_week3` | 48 / 0.80 / 0.88 / 400 px | 이름 붙은 프리셋 `week3` (points/iou/stability/min_area). 3주차 잠정 판정의 명령줄 값. min_area 는 기본값 그대로이고 앞의 세 값만 다르다. **기본값 아님** — 게이트는 `default` 와 `week3` 둘 다 통과해야 한다 (docs/gates.md) |
-| `merge_tau_sweep` | 0.05 / 0.10 / 0.15 / 0.20 | L2-4 τ 스윕 후보 |
+| `merge_depth_range_tau` (`τ`) | **0.05** | 인접 영역 병합 후 허용하는 내부 깊이 범위 (p90 − p10) 상한. 2026-10-28 확정 (이윤교). 근거는 아래 「τ 확정」. `is_split_needed` 의 기본 기준이기도 하다 |
+| `merge_tau_sweep` | 0.05 / 0.10 / 0.15 / 0.20 | L2-4 τ 스윕 후보. 확정 뒤에는 비교 실험용 |
 | `merge_hist_bins` | 256 | 병합 판정에서 깊이 백분위를 근사하는 히스토그램 구간 수 |
 | `direction_min_depth_diff` | 0.005 | 밴드 중앙값 차가 이보다 작으면 방향 미정 (L2-8) |
 | `depth_uncertainty_method` | **tta_std** | 입력 변환 추론의 화소별 표준편차 (L2-1a 확정). 근거는 아래 「깊이 불확실도 방식」 |
@@ -558,6 +559,29 @@ G1 에 함께 기록할 값 (`docs/gates.md` G1). 원인 분류는 τ 마다 따
 `scripts/run_g1_batch.py` 가 두 CSV 끝에 `sam_preset`, `category`, `judged` 를 붙인다.
 `category` 는 사진 폴더 `SOURCES.csv` 의 `type`(없으면 빈 칸), `judged` 는 판정 표본이면 1.
 
+## τ 확정 (2026-10-28, 이윤교)
+
+L2-4 스윕 (`scripts/run_g1_batch.py` → `data/out/merge_sweep.csv`, 80 장, SAM `default`, scope all)
+의 이미지당 평균이다. 병합 전 영역 수는 49.0, 순환 성분 수는 0.96 이다.
+
+| τ | 영역 수 | 영역 30 개 미만인 사진 | 순환 성분 수 | 병합 수 |
+| --- | --- | --- | --- | --- |
+| 0.05 | 33.3 | 41 / 80 | 0.75 | 15.8 |
+| 0.10 | 26.9 | 52 / 80 | 0.68 | 22.1 |
+| 0.15 | 23.6 | 58 / 80 | 0.54 | 25.5 |
+| 0.20 | 21.4 | 60 / 80 | 0.47 | 27.6 |
+
+τ 를 키우면 순환은 줄지만 정점을 그만큼 잃고 (`target_vertices` 하한 30), 0.10 부터는 사진 절반
+이상이 하한 아래다. 순환은 0.05 에서 이미 1/4 가 줄고 나머지는 분할 (`pixel/split.py`) 과 순환
+처리가 맡는다. 그래서 **0.05** 다. 2 주차부터 판정 표본 라벨맵 (`data/out/c_map/<id>/labels.npy`) ·
+주석 (`docs/annotation-guide.md`, 이 라벨맵에 고정) · fixtures/v1 · 게이트 판정 (G1 · G3) · ablation ·
+관통 (`run_pipeline.py --tau` 기본값) 이 모두 이 값으로 돌았으므로, 확정은 쓰던 값을 등재한 것이다.
+바꾸면 판정 표본 주석을 다시 달아야 한다.
+
+비교 실험은 `PT_TAU` 환경변수로 덮어쓴다. 관통 병합 (`run_pipeline.py --tau` 기본값) 과 분할 후보 기준
+(`is_split_needed`) 이 함께 바뀐다. 스윕 · 게이트 도구 (`run_merge.py` · `run_g1_batch.py` ·
+`scripts/gates/`) · 주석 준비 (`prepare.py --tau`) 는 τ 를 직접 받고, fixtures 빌드는 0.05 상수를 쓴다.
+
 ## 미정 상수
 
 `src/paper_theater/config.py`에서 `Tbd` 센티넬로 두었다. 산술에 쓰이면 그 자리에서
@@ -566,7 +590,6 @@ G1 에 함께 기록할 값 (`docs/gates.md` G1). 원인 분류는 τ 마다 따
 
 | 상수 | 뜻 | 확정 시점 | 확정 방법 |
 | --- | --- | --- | --- |
-| `τ` (`merge_depth_range_tau`) | 인접 영역 병합 후 허용 깊이 범위 상한 | 2주차 | L2-4에서 3~4값 스윕 |
 | `E` (`allowed_exposure_mm2`) | 허용 노출 면적 | 3주차 | 손 절단 표본 1호, 간격별 노출 면적 실측 |
 
 목적 함수 가중치는 제안서가 값을 정해두지 않아 시트 배정(3.2) 담당이 정했다.
