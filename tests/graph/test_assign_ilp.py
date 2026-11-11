@@ -13,12 +13,13 @@ import math
 import numpy as np
 import pytest
 
-from paper_theater.config import CFG
+from paper_theater.config import CFG, Config, OutputSpec, PlacementSpec
 from paper_theater.geometry.place import (
     PlacementInfeasible,
     _check_feasible,
     sheet_pairs,
 )
+from paper_theater.geometry.place import place as graph_place
 from paper_theater.graph import synth
 from paper_theater.graph.acyclic import contract_merge_groups, resolve_cycles
 from paper_theater.graph.assign_greedy import greedy_assign
@@ -575,8 +576,7 @@ def test_gap_limits_follow_placement_constants():
     g.add_edge(Edge(3, 0, 9.0, "adj", 9, deleted=True))
     limits = gap_limits(g)
     want = math.floor(CFG.placement.gstar_mm / CFG.output.g_min_mm + 1e-9)
-    assert limits == {(0, 1): want, (1, 2): want, (2, 3): want}  # 삭제 간선은 없다
-    assert set(gap_limits(g, "adj")) == {(0, 1), (2, 3)}
+    assert limits == {(0, 1): want, (2, 3): want}  # 비인접 1 → 2 와 삭제 간선은 없다
     assert set(gap_limits(g, gstar_mm=7.0, g_min_mm=3.0).values()) == {2}
     assert set(gap_limits(g, gstar_mm=9.0, g_min_mm=3.0).values()) == {3}
     assert set(gap_limits(g, gstar_mm=2.0, g_min_mm=3.0).values()) == {0}
@@ -590,7 +590,7 @@ def test_gap_limits_follow_placement_constants():
 def test_gap_limits_make_the_assignment_placeable():
     """gap_limits 없이 푼 배정은 place 의 쌍별 간격 검사에서 떨어지고, 넣고 풀면 통과한다."""
     chain = [(i, i + 1, 5.0, "adj") for i in range(4)]
-    g = build(5, chain + [(0, 4, 3.0, "nonadj")])  # 0 → 4 가 시트 4 장을 건너뛴다
+    g = build(5, chain + [(0, 4, 3.0, "adj")])  # 인접 0 → 4 가 시트 4 장을 건너뛴다
     g_min, gstar, T_mm = 3.0, 7.0, 50.0
     edges = [(e.u, e.v) for e in live(g)]
 
@@ -605,6 +605,18 @@ def test_gap_limits_make_the_assignment_placeable():
     assert res.cost == pytest.approx(brute_force(g, 5, None, limits)) == 10.0
     assert res.sheet[4] - res.sheet[0] <= 2
     _check_feasible(5, sheet_pairs(res.sheet, edges, gstar), g_min, T_mm)
+
+
+def test_nonadj_edge_keeps_order_but_has_no_gap_limit():
+    """비인접 간선은 간격 상한 없이 순서만 — 시트를 여러 장 건너뛰어도 배치된다."""
+    chain = [(i, i + 1, 5.0, "adj") for i in range(4)]
+    g = build(5, chain + [(0, 4, 3.0, "nonadj")])
+    limits = gap_limits(g, gstar_mm=7.0, g_min_mm=3.0)
+    assert (0, 4) not in limits and set(limits) == {(i, i + 1) for i in range(4)}
+    res = solve_assign(g, 5, max_gap=limits)
+    assert res.sheet == {0: 0, 1: 1, 2: 2, 3: 3, 4: 4} and res.cost == 0.0
+    graph_place(res.sheet, g, Config(output=OutputSpec(T_mm=50.0, g_min_mm=3.0),
+                                     placement=PlacementSpec(gstar_mm=7.0)))
 
 
 def test_matches_ishikawa_on_the_same_cost_tables():

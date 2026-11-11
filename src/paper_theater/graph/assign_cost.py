@@ -9,7 +9,7 @@
                 + λ_s · Σ_{(a,b) ∈ P, sheet[a] ≠ sheet[b]} L_ab 분절 [px]
 
     제약  sheet[u] ≤ sheet[v]              (u 가 v 를 가린다)
-          sheet[v] − sheet[u] ≤ G_uv      (간격 상한, ``assign_ilp.gap_limits``)
+          sheet[v] − sheet[u] ≤ G_uv      (간격 상한, 인접 간선만, ``assign_ilp.gap_limits``)
 
 ``P`` 는 가림이 아닌데 시트가 갈라지면 절단선이 보이는 인접 쌍이다 (:func:`seam_pairs`) —
 방향 미정 인접 쌍과 분할로 생긴 형제 조각 쌍. ``L`` 은 그 경계 길이 [px] 다.
@@ -176,7 +176,7 @@ class AssignCost:
     same_sheet_penalty: dict[tuple[int, int], float]
     """``{(u, v): w}`` — 그 쌍이 같은 시트에 놓이면 내는 값 [px]. ``order`` 와 같은 쌍."""
     max_gap: dict[tuple[int, int], int]
-    """``{(u, v): G}`` — ``sheet[v] − sheet[u] ≤ G``. ``assign_ilp.gap_limits``."""
+    """``{(u, v): G}`` — ``sheet[v] − sheet[u] ≤ G``. ``order`` 중 인접 간선만 (``assign_ilp.gap_limits``)."""
     seam_weight: float = 0.0
     """λ_s."""
     seam_penalty: dict[tuple[int, int], float] = field(default_factory=dict)
@@ -256,7 +256,7 @@ def assign_cost(
         same_sheet_penalty={
             (u, v): float(graph.nx.edges[u, v]["edge"].w) for u, v in order
         },
-        max_gap=gap_limits(graph, scope),
+        max_gap=gap_limits(graph),
         seam_weight=lam_s,
         seam_penalty=dict(sorted(seam_penalty.items())),
     )

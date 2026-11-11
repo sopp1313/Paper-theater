@@ -49,12 +49,48 @@ cost = Σ_{u→v, sheet[u] = sheet[v]} w_uv                 ① 같은 시트에
 | 제약 | 식 | 대상 |
 | --- | --- | --- |
 | 순서 | `sheet[u] ≤ sheet[v]` — **같은 시트는 허용**, 뒤집힘만 금지 | scope 범위의 살아 있는 간선 u → v (u 가 앞) |
-| 간격 **상한** | `sheet[v] − sheet[u] ≤ G` | 같은 간선 전부. `G` = `G·g_min ≤ g*` 인 가장 큰 정수 = 7 mm ÷ 3 mm → **2** (`assign_ilp.gap_limits`) |
+| 간격 **상한** | `sheet[v] − sheet[u] ≤ G` | 그중 **인접 간선만** (`type = "adj"`, scope 와 상관없이). `G` = `G·g_min ≤ g*` 인 가장 큰 정수 = 7 mm ÷ 3 mm → **2** (`assign_ilp.gap_limits`) |
 | 연결성 | 시트마다 모든 영역이 프레임에 고정된 영역까지 이어진다 | 정수계획만 (`connectivity=`). Ishikawa 에는 없다 |
 
 간격은 최소가 아니라 **최대**다. 모든 영역을 시트 0 에 두면 세 제약을 다 지키므로 해는 늘 있다.
-간격 상한을 비인접 간선에도 거는 것은 `geometry.place` 가 그렇게 검사하기 때문이다 — 인접 쌍에만
-걸어야 한다고 정해지면 `gap_limits` 한 곳을 바꾼다 (**정아람 확인 필요**).
+
+### 비인접 간선 (#171)
+
+**방침 (2026-11-11).** 비인접 간선은 **순서 제약만** 받고 간격 상한은 받지 않는다.
+
+- 근거: 간격 상한 g* 는 앞 시트의 가림 경계를 따라 뒤 시트가 드러나는 **노출 띠** 폭을 묶는 값이다
+  (`pixel/band.py`, 띠 폭 `g·tanθ/s`). 비인접 쌍은 공유 경계가 없어 그 띠가 생기지 않는다. 비인접 간선이
+  나타내는 것은 「시차로 겹쳐 보일 수 있으니 앞뒤가 바뀌면 안 된다」 는 순서뿐이다.
+- 배정 (`assign_ilp.gap_limits` → `AssignCost.max_gap`) 과 배치 (`geometry.place`) 가 **같은 규칙**을 쓴다.
+  한쪽만 바꾸면 배정이 낸 해를 배치가 `PlacementInfeasible` 로 거부한다. 그래서 같은 커밋에서 바꾼다.
+- 병합 축약으로 합쳐진 간선은 인접 간선이 하나라도 섞였으면 인접이다 (`acyclic._merge_edges`).
+- 이전 (main `55f0a6b` 까지): scope 범위의 살아 있는 간선 전부 (인접 · 비인접) 에 간격 상한.
+
+**배치 후 재검사 (다음 커밋에서 구현).** 비인접 간선은 보수적 반경 `T_mm·tanθ/s` (126 px) 안의 쌍으로
+뽑는다 (`docs/constants.md` 「θ에서 유도되는 값」). z 가 정해지면 실제 반경으로 다시 본다.
+
+- 비인접 간선 u → v (시트 a = sheet[u] < b = sheet[v]) 는 `distance_px > (z[b] − z[a])·tanθ/s` 이면
+  어느 시점에서도 겹쳐 보이지 않으므로 **불필요 간선**이다 (스키마 이름 `redundant_after_placement`).
+  같은 시트 (a = b) 의 비인접 간선은 겹칠 수 없으니 불필요다.
+- 불필요 간선이 하나라도 있으면 그 간선을 빼고 **같은 K · 같은 방법으로 한 번** 다시 배정 · 배치한다.
+  다시 정해진 z 에서 뺀 간선이 실제 반경 안으로 들어오면 (재위반) 고치지 않고 개수를 보고한다.
+  반복하지 않는 이유: 빼고 넣기가 진동할 수 있고, 1 회로 충분한지 자체를 아래 비교표로 본다.
+
+**변경 전후 비교 (완료 조건, 결과 전에 정의).** 판정 10장 (`io.sources.JUDGED_SAMPLE`), scope all,
+순환 처리 정확해 — `run_assign.py` → `run_compare.py` → `run_compare_metrics.py` 와 같은 입력
+(`data/out/fixtures_v3`) · 같은 K 선택 규칙 (`best_k`). 변경 전 = main `55f0a6b`, 변경 후 = 이 이슈의 마지막 코드 커밋.
+방법은 정수계획 (연결성 없음 · 있음) 두 가지.
+
+| 지표 | 정의 | 계산 위치 |
+| --- | --- | --- |
+| `K_min` | 축약 그래프 (scope all) 의 최장 경로 + 1. 재검사로 뺀 간선이 있으면 뺀 뒤 | `bounds.condensed_min_sheets` |
+| `K` | 비용 곡선으로 고른 시트 수 | `assign_cost.best_k` |
+| `place_ok` | 배치 가능 여부 (`PlacementInfeasible` · 순서 위반이면 False) | `run_compare_metrics` |
+| `violated_w` | 가림 위반 [px] | `interval_cost(..., "violated_w")` |
+| `n_floating` | 떠 있는 조각 수 | `SupportLength.n_floating` |
+| `n_redundant` · `n_reviolated` | 불필요 간선 수 · 재배정 후 재위반 수 (변경 후만) | 다음 커밋 |
+
+장마다 한 줄, 10장 합계 · 바뀐 장 수를 낸다. 판정 기준은 두지 않는다 (방침 변경의 영향 보고).
 
 ## 중심 깊이 `c_k`
 
@@ -121,7 +157,7 @@ K = 3 에서 6,868, K = 4 부터 같다. 제안서의 목적은 입체감이 주
 | `seam_penalty` | `{(a, b): λ_s · L}` (a < b) | ③ — 다른 시트에 놓이면 내는 값. Ishikawa 인자에는 없다 |
 | `order` | `[(u, v), …]` | 순서 제약. u 가 앞 |
 | `same_sheet_penalty` | `{(u, v): w}` | ① — `order` 와 같은 쌍 |
-| `max_gap` | `{(u, v): G}` | 간격 상한 — `order` 와 같은 쌍 |
+| `max_gap` | `{(u, v): G}` | 간격 상한 — `order` 중 인접 간선만 |
 
 - **`graph` 는 순환을 풀고 병합 그룹을 축약한 뒤의 그래프다** (`resolve_cycles` → `contract_merge_groups`).
   region_id 와 간선이 축약 후 기준이고, 결과 시트 맵은 `assign_ilp.expand_sheet` 로 원래 id 로 펼친다.

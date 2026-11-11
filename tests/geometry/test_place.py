@@ -218,6 +218,16 @@ def test_place_adj_scope_ignores_nonadj_edges():
         place({0: 1, 1: 0}, g, consts(), scope="all")
 
 
+def test_place_nonadj_edge_has_order_but_no_gstar_cap():
+    # 비인접 0 → 3 은 시트 3 장을 건너뛰어도 g* 에 묶이지 않는다. 순서는 그대로 검사한다
+    g = make_graph(4)
+    g.add_edge(Edge(0, 3, 1.0, "nonadj"))
+    z = place({0: 0, 1: 1, 2: 2, 3: 3}, g, consts(gstar=7.0))
+    assert list(z.values()) == pytest.approx([0.0, 50 / 3, 100 / 3, 50.0], abs=TOL)
+    with pytest.raises(ValueError, match="violates order"):
+        place({0: 3, 1: 1, 2: 2, 3: 0}, g, consts(gstar=7.0))
+
+
 def test_place_single_sheet():
     assert place({0: 0, 1: 0}, make_graph(2, [(0, 1)]), consts()) == {0: 0.0}
 
