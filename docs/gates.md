@@ -54,13 +54,37 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 판정일 | |
+| 판정일 | 2026-11-04 — `python scripts/run_g1_batch.py` (2026-11-04 14:02–14:49 실행, 80장 × SAM 2 프리셋, 성공 160 / 실패 0) |
 | 측정 표본 | 10장 (초기 주석 표본) |
-| 크기 3 이상 SCC 포함 이미지 수 — SAM default / week3 | |
-| 비율 — SAM default / week3 | |
-| 참고: 54장 비율 (유형별) — SAM default / week3 | |
-| 판정 | ☐ 통과 ☐ 미달 |
-| 커밋 | |
+| 크기 3 이상 SCC 포함 이미지 수 — SAM default / week3 | 5 / 9 (10장 중) |
+| 비율 — SAM default / week3 | **50 % / 90 %** (기준 10 %) |
+| 참고: 80장 비율 (유형별) — SAM default / week3 | default 45 % (36/80; 실내 40 · 풍경 40 · 사물 50 · 인물 50) / week3 60 % (48/80; 실내 85 · 풍경 50 · 사물 40 · 인물 65). 참고 표본이 54장에서 80장(유형별 20장)으로 늘었다 |
+| 참고: 비인접 포함(all) — SAM default / week3 | 10장 90 % / 100 %, 80장 81.3 % / 90.0 % |
+| 판정 표본과 참고값 엇갈림 | 없음 (`disagreements` 빈 목록) |
+| 판정 | ☑ 통과 ☐ 미달 |
+| 커밋 | `57c6c50` (main). 실행 당시 체크아웃은 기록되지 않았으나, 실행 시점에 있던 `4185232`(main) · `df115b0`(feat/#161)과 `57c6c50`은 배치가 쓰는 코드가 같다(차이는 `pixel/print_sheet.py` · `graph/assign_local.py`뿐이고 배치는 둘 다 쓰지 않는다). 산출물(`data/out/gate_summary.json`)은 `.gitignore` 대상이라 커밋되지 않으며, 이 커밋에서 위 명령으로 재현한다 |
+
+**판정 근거 (이미지별, adj, 크기 3 이상 SCC)**
+
+| 그림 | default: 포함 / 가장 큰 SCC | week3: 포함 / 가장 큰 SCC |
+| --- | --- | --- |
+| p021 | ✗ / 1 | ✗ / 1 |
+| p023 | ✗ / 1 | ✓ / 3 |
+| p025 | ✓ / 3 | ✓ / 4 |
+| p029 | ✓ / 3 | ✓ / 4 |
+| p035 | ✓ / 3 | ✓ / 9 |
+| p039 | ✗ / 1 | ✓ / 5 |
+| p041 | ✓ / 18 | ✓ / 4 |
+| p046 | ✗ / 1 | ✓ / 4 |
+| p049 | ✓ / 3 | ✓ / 6 |
+| p054 | ✗ / 1 | ✓ / 3 |
+| 합계 | 5 / 10 | 9 / 10 |
+
+- default 에서 순환이 있는 5장 중 4장은 가장 큰 SCC 가 3 (기준 하한)이다. 판정은 통과지만 여유는 작다.
+- 80장에서도 같은 경향이다. 순환이 있는 사진 중 가장 큰 SCC 가 3 인 사진은 default 19/36장, week3 10/48장이다.
+- **fixture 값과 다른 이유**: `tests/fixtures/v1/*/graph.json` 으로 세면 adj 8/10 · all 10/10 이 나온다. fixture 는 τ = 0.05 **병합 후** 그래프이고 라벨맵 출처 · SAM 프리셋이 다르다 (`manifest.json` `tau: 0.05`, `sam_preset: 미확인`). G1 판정 입력은 **병합 전** 배치 그래프이므로 fixture 값은 G1 판정값으로 쓰지 않는다.
+
+**재현 확인 (2026-11-05)**: 저장된 `labels.npy` · `depth.npz` 로 80장 × 2 프리셋(160건, 실패 0) 전부를 `run_g1_batch.run_stats(force=True)` 로 다시 계산하고 배치와 같은 방식으로 `summarize` 했다. `gate_summary.json` 의 `judged`(10장) · `reference`(80장) 요약이 모든 필드에서 같고, 줄 단위로도 `cycle_stats.csv` 320줄 · `cycle_extra.csv` 1,280줄 · `g3_stats.csv` 320줄 · `freedom.csv` 640줄이 모두 같다. `merge_sweep.csv` 1,280줄은 시간 열(`t0_s` · `t1_s`)만 다르고 나머지 값은 같다. 160건 모두 `regions.json` 설정이 프리셋과 일치한다(`check_labels_params`). 관련 단위 테스트(`test_cycle_stats` · `test_cycles` · `test_freedom_stats` · `test_from_relation` · `test_supports`)는 170개 통과했고, 1개(`test_scope_excludes_deleted_edges`)는 재현 환경에 `web/public/dummy/` 를 복사하지 않아 파일을 찾지 못한 것이다.
 
 측정 시 함께 기록할 것
 
@@ -163,13 +187,22 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 판정일 | |
-| 측정 표본 | 판정 10장(G1과 동일), 54장 참고값 병기. 둘의 판정이 엇갈리면 보고서에 명시 |
-| 이미지당 고립 성분 평균 (F2) — raw / τ=0.05 × SAM default / week3 | |
-| 직선 지지의 절단 가시성 (D_all 대비) — raw / τ=0.05 × SAM default / week3 | |
-| 참고: 고립 성분 평균 F0 / F1, 가시성 D_occ 대비 | |
-| 판정 | ☐ 통과 ☐ 미달 |
-| 커밋 | |
+| 판정일 | 2026-11-04 — `python scripts/run_g1_batch.py` (2026-11-04 14:02–14:49 실행, 80장 × SAM 2 프리셋, 성공 160 / 실패 0) |
+| 측정 표본 | 판정 10장(G1과 동일), 80장 참고값 병기 (참고 표본이 54장에서 80장으로 늘었다). 엇갈림 없음 (`disagreements` 빈 목록) |
+| 이미지당 고립 성분 평균 (F2) — raw / τ=0.05 × SAM default / week3 | default **26.2 / 20.3**, week3 **61.2 / 28.1** (기준 3개 이상). 80장 참고: default 21.5 / 16.5, week3 52.8 / 27.4 |
+| 직선 지지의 절단 가시성 (D_all 대비) — raw / τ=0.05 × SAM default / week3 | default **7.68 % / 6.65 %**, week3 **9.01 % / 5.96 %** (기준 5 % 초과). 80장 참고: default 7.13 % / 6.23 %, week3 8.20 % / 6.45 % |
+| 참고: 고립 성분 평균 F0 / F1, 가시성 D_occ 대비 | 고립 F0 / F1 — default raw 39.1 / 30.2, τ=0.05 29.7 / 23.6; week3 raw 84.1 / 70.2, τ=0.05 41.8 / 32.9. D_occ 대비 (F2) — default 11.6 % / 9.6 %, week3 13.5 % / 7.3 % |
+| 판정 | ☑ 통과 ☐ 미달 |
+| 커밋 | `57c6c50` (main). 실행 당시 체크아웃은 기록되지 않았으나, 실행 시점에 있던 `4185232`(main) · `df115b0`(feat/#161)과 `57c6c50`은 배치가 쓰는 코드가 같다(차이는 `pixel/print_sheet.py` · `graph/assign_local.py`뿐이고 배치는 둘 다 쓰지 않는다). 산출물(`data/out/gate_summary.json`)은 `.gitignore` 대상이라 커밋되지 않으며, 이 커밋에서 위 명령으로 재현한다 |
+
+**판정 근거와 주의**
+
+- 판정은 표본 평균(고립 성분)과 표본 합산 비율(가시성 = Σ 지지 길이 / Σ D_all)이다 (supports.py `g3_summary`). 이미지 단위로 보면 가시성이 5 % 이하인 사진이 있다 — default raw: p021 3.9 %, p035 2.6 %, p039 4.8 % / default τ=0.05: p021 3.1 %, p035 2.6 %, p039 4.8 %, p046 4.7 %, p049 1.9 % / week3 raw: p039 4.2 % / week3 τ=0.05: p021 1.8 %, p039 3.7 %, p049 2.0 %.
+- **여유가 가장 작은 칸은 week3 τ=0.05 가시성 5.96 % (기준 5 %)다.**
+- 80장에서 가시성이 5 % 이하인 사진 수 (raw / τ=0.05): default 20 / 30장, week3 11 / 31장. 고립 성분이 3개 미만인 사진 수: default 2 / 4장, week3 1 / 3장. 합산 기준으로는 통과지만 사진마다 편차가 크다.
+- 프레임 F2 는 임시 정의다 (위 인용 참고). J1-12 가 확정되면 다시 재고 이 표를 갱신한다.
+
+**재현 확인 (2026-11-05)**: 저장된 `labels.npy` · `depth.npz` 로 80장 × 2 프리셋(160건, 실패 0) 전부를 `run_g1_batch.run_stats(force=True)` 로 다시 계산하고 배치와 같은 방식으로 `summarize` 했다. `gate_summary.json` 의 `judged`(10장) · `reference`(80장) 요약이 모든 필드에서 같고, 줄 단위로도 `cycle_stats.csv` 320줄 · `cycle_extra.csv` 1,280줄 · `g3_stats.csv` 320줄 · `freedom.csv` 640줄이 모두 같다. `merge_sweep.csv` 1,280줄은 시간 열(`t0_s` · `t1_s`)만 다르고 나머지 값은 같다. 160건 모두 `regions.json` 설정이 프리셋과 일치한다(`check_labels_params`). 관련 단위 테스트(`test_cycle_stats` · `test_cycles` · `test_freedom_stats` · `test_from_relation` · `test_supports`)는 170개 통과했고, 1개(`test_scope_excludes_deleted_edges`)는 재현 환경에 `web/public/dummy/` 를 복사하지 않아 파일을 찾지 못한 것이다.
 
 ### Y3-1 — 시트 배치 자유도
 
@@ -190,12 +223,12 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 판정일 | |
+| 판정일 | 2026-11-04 — `python scripts/run_g1_batch.py` (2026-11-04 14:02–14:49 실행, 80장 × SAM 2 프리셋, 성공 160 / 실패 0) |
 | 측정 표본 | 판정 10장(G1과 동일), 54장 참고값 병기. 둘의 판정이 엇갈리면 보고서에 명시 |
-| freedom ≥ 2 정점 비율 (A, adj) — raw / τ=0.05 × SAM default / week3 | |
-| 참고: B (all, SCC 축약) | |
-| 판정 | ☐ 통과 ☐ 미달 |
-| 커밋 | |
+| freedom ≥ 2 정점 비율 (A, adj) — raw / τ=0.05 × SAM default / week3 | default **81.3 %** (477/587) / **78.5 %** (324/413), week3 **86.4 %** (1,167/1,350) / **75.8 %** (457/603) (기준 20 %). 80장 참고: default 79.8 % / 73.5 %, week3 86.3 % / 78.0 % |
+| 참고: B (all, SCC 축약) | 10장: default 27.4 % / 27.6 %, week3 29.3 % / 24.7 %. 80장: default 35.6 % / 33.0 %, week3 34.2 % / 22.7 % (raw / τ=0.05) |
+| 판정 | ☑ 통과 ☐ 미달 |
+| 커밋 | `57c6c50` (main). 실행 당시 체크아웃은 기록되지 않았으나, 실행 시점에 있던 `4185232`(main) · `df115b0`(feat/#161)과 `57c6c50`은 배치가 쓰는 코드가 같다(차이는 `pixel/print_sheet.py` · `graph/assign_local.py`뿐이고 배치는 둘 다 쓰지 않는다). 산출물(`data/out/gate_summary.json`)은 `.gitignore` 대상이라 커밋되지 않으며, 이 커밋에서 위 명령으로 재현한다 |
 
 ### G4 — 중간 점검 (8주차)
 
@@ -219,7 +252,7 @@
 | 풀이 시간 (장당, 중앙값 / 최댓값) | 0.4 s / 3.1 s (p029, 59개). 10장 모두 최적 증명 |
 | 측정 환경 (CPU, 스레드) | Linux · Python 3.13, Intel Xeon 2.1 GHz 2 코어, CBC 1 스레드 (`exact_solve_threads`) |
 | 판정 | ☑ 통과 ☐ 미달 |
-| 커밋 | |
+| 커밋 | `df115b0` (feat/#161, main 병합 `57c6c50`). 측정에 쓴 국소 탐색 K 선택 코드(`graph/assign_local.py`)가 이 커밋에 들어 있다 |
 
 측정: `python scripts/run_assign.py` 의 정확해 (연결성 · 간격 상한 · 깊이 왜곡 · 분절 항을 모두 넣은 정수계획, scope all,
 K = 국소 탐색이 고른 시트 수). 시간은 1 · 2 단계 합 (`manifest.json` 의 `exact.seconds_stage1 + seconds_stage2`).
