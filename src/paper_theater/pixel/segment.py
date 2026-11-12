@@ -356,12 +356,19 @@ def segment_image(
     depth: np.ndarray | None = None,
     min_area: int | None = None,
     min_width: int | None = None,
+    fill_missed: bool = False,
     **sam_override: Any,
 ) -> SegmentResult:
-    """사진 한 장 → 라벨맵 + region 메타. 저장은 :func:`save_result`."""
+    """사진 한 장 → 라벨맵 + region 메타. 저장은 :func:`save_result`.
+
+    ``fill_missed=True`` 면 SAM 이 놓친 화소를 재질문하고 깊이로 채운다 (``pixel/missed.py``, #172).
+    그때는 같은 작업 해상도의 ``depth`` 가 있어야 한다. 기본은 끔 — 켜면 라벨맵이 달라진다.
+    """
     from PIL import Image
 
     image_path = Path(image_path)
+    if fill_missed and depth is None:
+        raise ValueError("fill_missed=True 에는 depth 가 필요하다 (깊이를 분할보다 먼저 계산)")
     t0 = time.perf_counter()
     orig = np.asarray(Image.open(image_path).convert("RGB"))
     img = resize_long_side(orig)
@@ -369,8 +376,19 @@ def segment_image(
     sam_out = run_sam(img, **sam_override)
     t_sam = time.perf_counter() - t_sam0
 
+    masks = [m["segmentation"] for m in sam_out]
+    missed_doc = None
+    t_missed = 0.0
+    if fill_missed:
+        from paper_theater.pixel.missed import refine_missed
+
+        t_m0 = time.perf_counter()
+        masks, mstats = refine_missed(img, masks, depth)
+        t_missed = time.perf_counter() - t_m0
+        missed_doc = mstats.to_doc()
+
     labels, filled, stats = masks_to_labels(
-        [m["segmentation"] for m in sam_out],
+        masks,
         img.shape[:2],
         min_area=min_area,
         min_width=min_width,
@@ -397,6 +415,7 @@ def segment_image(
             "min_region_area_px": min_area if min_area is not None else p.min_region_area_px,
             "min_region_width_px": min_width if min_width is not None else p.min_region_width_px,
             "device": CFG.resolve_device(),
+            "fill_missed": fill_missed,
         },
         "stats": {
             "n_sam_masks": stats.n_masks,
@@ -406,9 +425,11 @@ def segment_image(
             "absorb_rounds": stats.absorb_rounds,
             "n_regions": stats.n_regions,
             "target_vertices": [p.target_vertices_min, p.target_vertices_max],
+            "fill_missed": missed_doc,
         },
         "timing_s": {
             "sam": round(t_sam, 2),
+            "fill_missed": round(t_missed, 2),
             "total": round(time.perf_counter() - t0, 2),
         },
     }

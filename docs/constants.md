@@ -125,6 +125,10 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 | `min_region_area_px` | 400 px | 이보다 작은 성분은 이웃에 흡수 (L1-6) |
 | `min_region_width_px` | 4 px | 이보다 가는 성분도 흡수. 면적으로 못 잡는 가장자리 띠용 |
 | `region_connectivity` | 4 | 한 라벨 = 4-연결 단일 성분. 예은과 합의 |
+| `fill_missed_grid_px` / `fill_missed_min_radius_px` | 24 px / 6 px | SAM 이 놓친 화소 재질문 (#172, `segment_image(fill_missed=True)`, 기본은 끔). 미배정 화소 위 격자 간격과, 점을 찍는 안쪽 반지름 하한 (윤곽선 · 가는 틈 제외) |
+| `fill_missed_min_score` / `fill_missed_min_unassigned` | 0.85 / 0.6 | 재질문 마스크의 SAM 점수 하한, 미배정 화소 비율 하한 (이미 잡힌 물체를 다시 덮지 않게) |
+| `fill_missed_max_area_frac` / `fill_missed_nms_overlap` | 0.25 / 0.3 | 재질문 마스크 면적 상한 (사진 대비), 이미 고른 마스크와의 겹침 상한 |
+| `fill_missed_depth_tau` | 0.05 | 남은 미배정 화소를 이웃 영역 쪽으로 채울 때 깊이 중앙값 차 상한. 병합 τ 와 같은 값. 넘으면 새 영역 |
 | `split_smooth_weight` | 3.0 | `split_region` 평활항 무게 (L5-1). 판정 표본 10장 318영역 스윕(0.1~10)에서 잘리는 수가 줄기 전 가장 큰 값, 절단선 최단 |
 | `split_min_depth_gap` | 0.05 | `split_region` 이 자른 두 쪽의 중앙값 깊이 차 하한. 병합 τ 와 같은 값 |
 | `sam_points_per_side` | 32 | L1-8에서 3조합 실험 후 확정 |
