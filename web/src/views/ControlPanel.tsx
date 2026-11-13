@@ -4,6 +4,8 @@ import { useJobStore } from '../store/useJobStore'
 
 interface SliderProps {
   label: string
+  /** 라벨 아래 한 줄 설명. 기호 대신 사용자가 보는 변화로 쓴다 */
+  hint: string
   value: number
   min: number
   max: number
@@ -12,7 +14,7 @@ interface SliderProps {
   format?: (value: number) => string
 }
 
-function Slider({ label, value, min, max, step, onChange, format }: SliderProps) {
+function Slider({ label, hint, value, min, max, step, onChange, format }: SliderProps) {
   const display = format ? format(value) : value.toFixed(2)
   return (
     <label className="flex flex-col gap-2 text-[15px]">
@@ -20,6 +22,7 @@ function Slider({ label, value, min, max, step, onChange, format }: SliderProps)
         <span>{label}</span>
         <span className="font-medium text-accent">{display}</span>
       </span>
+      <span className="-mt-1 text-[13px] text-muted">{hint}</span>
       <input
         type="range"
         min={min}
@@ -33,7 +36,13 @@ function Slider({ label, value, min, max, step, onChange, format }: SliderProps)
   )
 }
 
-const LAMBDA_KEYS: (keyof LambdaWeights)[] = ['d', 's', 'c', 'w']
+// 비용 함수의 λ 가중치를 사용자 말로 옮긴 것. 값이 클수록 그 항을 더 중시한다 (docs/assign-cost.md)
+const LAMBDA_SLIDERS: { key: keyof LambdaWeights; label: string; hint: string }[] = [
+  { key: 'd', label: '깊이 살리기', hint: '높일수록 사진 속 원근을 그대로 따라요' },
+  { key: 's', label: '물체 덜 쪼개기', hint: '높일수록 한 물체를 한 장에 담아요' },
+  { key: 'c', label: '받침 줄이기', hint: '높일수록 세울 때 필요한 받침이 줄어요' },
+  { key: 'w', label: '가는 부분 줄이기', hint: '높일수록 가위로 자르기 쉬워져요' },
+]
 
 const TAG = 'rounded-full border border-line px-2.5 py-0.5 text-[13px] hover:bg-track'
 
@@ -102,9 +111,10 @@ export function ControlPanel() {
     <aside className="flex w-[300px] shrink-0 flex-col gap-6 rounded-3xl border border-line bg-surface p-6 shadow-card">
       <Downloads />
       <fieldset className="flex flex-col gap-4">
-        <legend className="mb-1 text-base font-bold">파라미터</legend>
+        <legend className="mb-1 text-base font-bold">세부 조절</legend>
         <Slider
-          label="θ (관람 반각)"
+          label="보는 각도"
+          hint="옆으로 이만큼 비켜서 봐도 자연스럽게 보여요"
           value={thetaDeg}
           min={0}
           max={90}
@@ -113,7 +123,8 @@ export function ControlPanel() {
           format={(v) => `${v.toFixed(0)}°`}
         />
         <Slider
-          label="K (시트 수)"
+          label="종이 장수"
+          hint="많을수록 입체감이 커지고 자를 종이도 늘어요"
           value={k}
           min={1}
           max={maxK}
@@ -121,10 +132,11 @@ export function ControlPanel() {
           onChange={setK}
           format={(v) => v.toFixed(0)}
         />
-        {LAMBDA_KEYS.map((key) => (
+        {LAMBDA_SLIDERS.map(({ key, label, hint }) => (
           <Slider
             key={key}
-            label={`λ_${key}`}
+            label={label}
+            hint={hint}
             value={lambda[key]}
             min={0}
             max={2}
