@@ -72,17 +72,18 @@ export async function fetchJobIndex(id: string): Promise<JobIndex> {
   return (await res.json()) as JobIndex
 }
 
-export const STAGE_DESCRIPTIONS: Record<string, string> = {
-  segment: '사진을 물체 단위 영역으로 나눕니다',
-  depth: '각 영역이 얼마나 앞 · 뒤에 있는지 추정합니다',
-  merge: '깊이가 비슷한 이웃 영역을 하나로 합칩니다',
-  graph: '영역끼리의 앞뒤 가림 관계를 그래프로 만듭니다',
-  cycles: '서로를 가리는 순환 관계를 풀어냅니다',
-  assign: '영역을 종이 몇 장에 나눠 담을지 정합니다',
-  place: '시트 사이 간격 (깊이) 을 정합니다',
-  drawings: '시트별로 자를 선을 그립니다',
-  print: '시트별로 인쇄할 그림을 만듭니다',
-  assembly: '세울 때 필요한 탭과 바닥판을 붙입니다',
-  validity: '손으로 자를 수 있는지 검사합니다',
-  export: '뷰어가 읽을 파일로 묶습니다',
+// 진행 바 위에 띄우는 문장. 단계 이름 대신 사용자가 알아들을 말로 쓴다.
+export const STAGE_MESSAGES: Record<string, string> = {
+  segment: '사진 속 물체를 찾고 있어요',
+  depth: '사진의 깊이를 살피고 있어요',
+  merge: '영역을 합치고 있어요',
+  graph: '무엇이 앞에 있는지 살피고 있어요',
+  cycles: '서로 겹친 부분을 정리하고 있어요',
+  assign: '종이 몇 장에 나눌지 정하고 있어요',
+  place: '종이 사이 간격을 정하고 있어요',
+  drawings: '자를 선을 그리고 있어요',
+  print: '인쇄할 그림을 만들고 있어요',
+  assembly: '세울 받침을 붙이고 있어요',
+  validity: '손으로 자를 수 있는지 확인하고 있어요',
+  export: '결과를 정리하고 있어요',
 }
