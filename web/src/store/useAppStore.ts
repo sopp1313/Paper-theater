@@ -20,6 +20,8 @@ interface AppState {
   lambda: LambdaWeights
   layerVisibility: Record<string, boolean>
   viewMode: ViewMode
+  /** 업로드한 사진의 파이프라인 작업 id. null 이면 더미 샘플을 보여 준다 */
+  jobId: string | null
 
   setThetaDeg: (thetaDeg: number) => void
   setK: (k: number) => void
@@ -28,6 +30,7 @@ interface AppState {
   setLayerVisibility: (layerId: string, visible: boolean) => void
   toggleLayerVisibility: (layerId: string) => void
   setViewMode: (mode: ViewMode) => void
+  setJobId: (jobId: string | null) => void
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -37,6 +40,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lambda: { d: 1, s: 1, c: 1, w: 1 },
   layerVisibility: {},
   viewMode: 'plan',
+  jobId: null,
 
   setThetaDeg: (thetaDeg) => set({ thetaDeg }),
   setK: (k) => {
@@ -57,4 +61,5 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
     })),
   setViewMode: (viewMode) => set({ viewMode }),
+  setJobId: (jobId) => set({ jobId }),
 }))

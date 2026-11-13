@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as d3 from 'd3'
 import type { GraphEdge, GraphFile, GraphVertex } from '../types/schema'
+import { jobFilesUrl } from '../lib/jobs'
 import { loadJson } from '../lib/loadJson'
+import { useAppStore } from '../store/useAppStore'
 import { isGraphFile } from '../lib/schemaGuards'
 import {
   crossCheck,
@@ -31,6 +33,33 @@ interface SimNode extends d3.SimulationNodeDatum {
   vertex: GraphVertex
 }
 
+/** 업로드한 사진과 영역 중심. 정점을 사진 속 그 영역 자리에 놓는다 (run_pipeline 의 export 단계가 쓴다) */
+interface PhotoLayout {
+  url: string
+  width: number
+  height: number
+  /** region_id → [x, y] (사진 px, 작업 해상도) */
+  centroids: Map<number, [number, number]>
+}
+
+async function loadLayout(jobId: string): Promise<PhotoLayout | null> {
+  const base = jobFilesUrl(jobId)
+  const res = await fetch(`${base}/centroids.json`)
+  if (!res.ok) return null // 내보내기 전 결과 (사진 · 중심이 없다) 는 자유 배치로 그린다
+  const doc = (await res.json()) as {
+    width?: number
+    height?: number
+    centroids?: Record<string, [number, number]>
+  }
+  if (!doc.width || !doc.height || !doc.centroids) return null
+  return {
+    url: `${base}/photo.jpg`,
+    width: doc.width,
+    height: doc.height,
+    centroids: new Map(Object.entries(doc.centroids).map(([k, v]) => [Number(k), v])),
+  }
+}
+
 interface SimLink extends d3.SimulationLinkDatum<SimNode> {
   edge: GraphEdge
 }
@@ -39,12 +68,35 @@ function useGraph() {
   const [graph, setGraph] = useState<GraphFile | null>(null)
   const [source, setSource] = useState(DUMMY_URL)
   const [error, setError] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState<{ jobId: string; layout: PhotoLayout | null } | null>(null)
+
+  const jobId = useAppStore((s) => s.jobId)
 
   useEffect(() => {
-    loadJson(DUMMY_URL, isGraphFile)
-      .then(setGraph)
+    let stale = false
+    if (jobId) {
+      loadLayout(jobId)
+        .then((layout) => {
+          if (!stale) setLoaded({ jobId, layout })
+        })
+        .catch(() => undefined)
+    }
+    return () => {
+      stale = true
+    }
+  }, [jobId])
+
+  useEffect(() => {
+    // 업로드한 작업이 있으면 파이프라인이 내보낸 graph.json, 없으면 더미 샘플
+    const url = jobId ? `${jobFilesUrl(jobId)}/graph.json` : DUMMY_URL
+    loadJson(url, isGraphFile)
+      .then((next) => {
+        setGraph(next)
+        setSource(jobId ? `업로드 ${jobId}` : DUMMY_URL)
+        setError(null)
+      })
       .catch((e: unknown) => setError(String(e)))
-  }, [])
+  }, [jobId])
 
   async function loadFile(file: File) {
     try {
@@ -58,11 +110,14 @@ function useGraph() {
     }
   }
 
-  return { graph, source, error, loadFile }
+  // 다른 작업의 사진이 남아 보이지 않게, 지금 jobId 와 같을 때만 쓴다
+  const layout = jobId && loaded?.jobId === jobId ? loaded.layout : null
+  return { graph, source, error, layout, loadFile }
 }
 
 export function GraphView() {
-  const { graph, source, error, loadFile } = useGraph()
+  const { graph, source, error, layout, loadFile } = useGraph()
+  const [onPhoto, setOnPhoto] = useState(true)
   const [scope, setScope] = useState<EdgeScope>('adj')
   const [showDeleted, setShowDeleted] = useState(true)
   const [depthLayout, setDepthLayout] = useState(false)
@@ -81,6 +136,7 @@ export function GraphView() {
         scope={scope}
         showDeleted={showDeleted}
         depthLayout={depthLayout}
+        layout={onPhoto ? layout : null}
       />
       <aside className="flex w-72 flex-col gap-3 text-sm">
         <label className="flex flex-col gap-1">
@@ -120,10 +176,21 @@ export function GraphView() {
           />
           삭제된 간선 보이기
         </label>
+        {layout && (
+          <label className="flex gap-2">
+            <input
+              type="checkbox"
+              checked={onPhoto}
+              onChange={(e) => setOnPhoto(e.target.checked)}
+            />
+            사진 위에 놓기 (정점 = 그 영역의 위치)
+          </label>
+        )}
         <label className="flex gap-2">
           <input
             type="checkbox"
             checked={depthLayout}
+            disabled={layout !== null && onPhoto}
             onChange={(e) => setDepthLayout(e.target.checked)}
           />
           깊이 순으로 가로 정렬 (왼쪽이 앞)
@@ -190,7 +257,7 @@ function Legend() {
       <svg width={260} height={118} className="text-xs">
         <line x1={4} x2={44} y1={10} y2={10} stroke={NEUTRAL} strokeWidth={2} />
         <text x={52} y={14}>
-          adj 간선 (굵기 = 신뢰도 w)
+          adj 간선 (굵기 ∝ √w, 최대 w 기준)
         </text>
         <line
           x1={4}
@@ -249,9 +316,11 @@ interface CanvasProps {
   scope: EdgeScope
   showDeleted: boolean
   depthLayout: boolean
+  /** 있으면 사진을 깔고 정점을 영역 중심에 고정한다 */
+  layout: PhotoLayout | null
 }
 
-function GraphCanvas({ graph, info, scope, showDeleted, depthLayout }: CanvasProps) {
+function GraphCanvas({ graph, info, scope, showDeleted, depthLayout, layout }: CanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null)
   // 토글을 바꿔도 배치가 흩어지지 않게 마지막 위치를 기억한다
   const positions = useRef(new Map<number, { x: number; y: number }>())
@@ -276,16 +345,36 @@ function GraphCanvas({ graph, info, scope, showDeleted, depthLayout }: CanvasPro
       return id === undefined ? NEUTRAL : color(id)
     }
 
-    const nodes: SimNode[] = graph.vertices.map((v) => ({
-      id: v.region_id,
-      vertex: v,
-      ...(positions.current.get(v.region_id) ?? {}),
-    }))
+    const nodes: SimNode[] = graph.vertices.map((v) => {
+      const c = layout?.centroids.get(v.region_id)
+      if (c) {
+        // 사진 위: 영역 중심에 못 박는다 (힘 · 드래그로 움직이지 않는다)
+        const x = offX + c[0] * fit
+        const y = offY + c[1] * fit
+        return { id: v.region_id, vertex: v, x, y, fx: x, fy: y }
+      }
+      return { id: v.region_id, vertex: v, ...(positions.current.get(v.region_id) ?? {}) }
+    })
     const links: SimLink[] = graph.edges
       .filter((e) => showDeleted || !e.deleted)
       .map((e) => ({ source: e.u, target: e.v, edge: e }))
 
     const root = svg.append('g')
+    // 사진 배경: 캔버스에 맞춰 줄이고 가운데에 둔다. 확대 · 이동은 사진과 함께 움직인다
+    const fit = layout ? Math.min(WIDTH / layout.width, HEIGHT / layout.height) : 1
+    const offX = layout ? (WIDTH - layout.width * fit) / 2 : 0
+    const offY = layout ? (HEIGHT - layout.height * fit) / 2 : 0
+    if (layout) {
+      root
+        .append('image')
+        .attr('href', layout.url)
+        .attr('x', offX)
+        .attr('y', offY)
+        .attr('width', layout.width * fit)
+        .attr('height', layout.height * fit)
+        .attr('opacity', 0.7)
+        .attr('pointer-events', 'none')
+    }
     svg.call(
       d3
         .zoom<SVGSVGElement, unknown>()
@@ -310,6 +399,14 @@ function GraphCanvas({ graph, info, scope, showDeleted, depthLayout }: CanvasPro
       .attr('d', 'M0,-5L10,0L0,5')
       .attr('fill', (c) => c)
 
+    // w 는 px 단위 기대 피해라 상한이 없다 (실제 그래프는 수백~천 단위). 최댓값으로 맞춰 1~4 px 로 그린다
+    const maxW = d3.max(graph.edges, (e) => e.w) ?? 0
+    const strokeOf = d3
+      .scaleSqrt()
+      .domain([0, maxW || 1])
+      .range([1, 4])
+      .clamp(true)
+
     const cyc = (e: GraphEdge) => edgeInCycle(e, scope, info)
     const link = root
       .append('g')
@@ -317,7 +414,7 @@ function GraphCanvas({ graph, info, scope, showDeleted, depthLayout }: CanvasPro
       .data(links)
       .join('line')
       .attr('stroke', (d) => (cyc(d.edge) ? CYCLE_EDGE : NEUTRAL))
-      .attr('stroke-width', (d) => 1 + 3 * d.edge.w)
+      .attr('stroke-width', (d) => strokeOf(d.edge.w))
       .attr('stroke-dasharray', (d) =>
         d.edge.deleted ? '1 4' : d.edge.type === 'nonadj' ? '6 4' : null,
       )
@@ -353,6 +450,10 @@ function GraphCanvas({ graph, info, scope, showDeleted, depthLayout }: CanvasPro
       .attr('dy', '0.35em')
       .attr('font-size', 10)
       .attr('pointer-events', 'none')
+      // 사진 위에서도 읽히게 흰 테두리를 두른다
+      .attr('stroke', '#fff')
+      .attr('stroke-width', 3)
+      .attr('paint-order', 'stroke')
     node.append('title').text((d) => {
       const v = d.vertex
       const scc = info.sccId.get(v.region_id)
@@ -414,29 +515,31 @@ function GraphCanvas({ graph, info, scope, showDeleted, depthLayout }: CanvasPro
       for (const n of nodes) positions.current.set(n.id, { x: n.x!, y: n.y! })
     })
 
-    node.call(
-      d3
-        .drag<SVGGElement, SimNode>()
-        .on('start', (ev, d) => {
-          if (!ev.active) sim.alphaTarget(0.3).restart()
-          d.fx = d.x
-          d.fy = d.y
-        })
-        .on('drag', (ev, d) => {
-          d.fx = ev.x
-          d.fy = ev.y
-        })
-        .on('end', (ev, d) => {
-          if (!ev.active) sim.alphaTarget(0)
-          d.fx = null
-          d.fy = null
-        }),
-    )
+    if (!layout) {
+      node.call(
+        d3
+          .drag<SVGGElement, SimNode>()
+          .on('start', (ev, d) => {
+            if (!ev.active) sim.alphaTarget(0.3).restart()
+            d.fx = d.x
+            d.fy = d.y
+          })
+          .on('drag', (ev, d) => {
+            d.fx = ev.x
+            d.fy = ev.y
+          })
+          .on('end', (ev, d) => {
+            if (!ev.active) sim.alphaTarget(0)
+            d.fx = null
+            d.fy = null
+          }),
+      )
+    }
 
     return () => {
       sim.stop()
     }
-  }, [graph, info, scope, showDeleted, depthLayout])
+  }, [graph, info, scope, showDeleted, depthLayout, layout])
 
   return (
     <figure className="border">

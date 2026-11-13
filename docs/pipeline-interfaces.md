@@ -51,6 +51,31 @@ python scripts/run_pipeline.py p054_portrait_cc0 --reuse    # 분할 · 깊이�
 | drawings → print | 인쇄 시트 = z 시트, 도면 시트 마스크 ⊆ 인쇄 마스크 (영역 ∪ 띠 ∪ 지지대 ∪ 프레임), 같은 매팅 라벨맵 | p054 맞음 (띠 47,459 px) |
 | place → drawings | z 의 키 = 도면의 시트 번호 | 맞음 |
 | drawings → assembly | 시트 · 슬롯 · z 정합 (`check_assembly`) | 10/10 통과 |
+| place → drawings (J6-6) | `build_sheet_drawings(z_mm=…)` 가 시트 마스크에 노출 띠 · 지지대를 더한다. 인쇄가 `plain` (`--print-inpainter none`) 이면 띠는 더하지 않는다 | p054 맞음 |
+| assembly → validity (J6-9) | 마스크 (`SheetDrawing.mask`, 띠 · 지지대 포함) · 탭 달린 SVG 두 단계 모두 `run_validity` 와 같은 규칙으로 잰다 → `validity.json` | p054 마스크 0.579 → SVG 0.632 (19 영역, 위반 7) |
+| 전 단계 → export (J6-7) | `index.json` 의 시트 번호 · SVG · z 가 `z.json` 과 같다 | p054 맞음 |
+
+### 웹 뷰어 입력 (J6-7)
+
+관통 폴더 (`data/out/pipeline/<id>/`) 가 그대로 뷰어 입력이다. `export` 단계가 아래를 더 쓴다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `index.json` | `{imageId, unit, sheets: [{sheet, file, print, zMm}], base, sideWall, graph, validity}` — `web/src/lib/drawing.ts` 의 `IndexFile`. 인쇄 그림이 없으면 `print: null` |
+| `assign.json` · `place.json` · `graph.json` | `AssignFile` · `PlaceFile` · `GraphFile` (`web/src/types/schema.d.ts`). 그래프는 배정과 같은 id (순환을 푼 `resolved`) |
+| `validity.json` | 두 단계 통과율 · 위반 목록 (시트 mm 좌표) |
+
+### 웹 업로드 (J6-8)
+
+```bash
+python scripts/serve.py --print-inpainter telea    # 서버 :8000 (표준 라이브러리만)
+cd web && npm run dev                              # /api 를 :8000 으로 넘긴다
+```
+
+`POST /api/jobs?name=<파일명>` (본문 = 사진) → `GET /api/jobs/<id>` 를 폴링 (`pipeline_report.json` 을
+단계마다 써서 진행 상태를 읽는다) → `GET /api/jobs/<id>/files/<파일>` · `download.zip`. 파이프라인은
+한 번에 하나만 돈다. 한 장에 3~5 분이고 SAM 이 메모리를 많이 쓴다 — 여유 메모리가 모자라면 `segment` 에서
+네이티브 크래시 (종료 코드 3221225477) 로 죽을 수 있다 (이 경우 서버는 `failed` 로 알린다).
 
 ### id 의 두 가지 뜻 — 오류는 아니지만 틀리기 쉽다
 
