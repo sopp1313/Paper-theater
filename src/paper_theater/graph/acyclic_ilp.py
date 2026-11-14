@@ -35,11 +35,17 @@
 스레드 1 · 시드 고정 (``CFG.optimization.exact_solve_*``) 이라 시간 제한에 걸리지 않으면 같은
 입력은 같은 결과다.
 
-시간 제한
---------
+시간 제한과 크기 상한
+--------------------
 ``time_limit_s`` (기본 ``CFG.optimization.exact_solve_timeout_s``) 는 호출 전체 (모든 성분 합)
 의 한도다. 성분을 차례로 풀다가 시간이 모자라면 그 성분은 찾은 해와 그리디 해 중 싼 쪽을 쓰고
 ``proven=False`` 로 둔다. 하한은 CBC 의 최선 하한 (못 풀었으면 0) 이다.
+
+한도는 CBC 풀이 (``optimize``) 에만 걸리고 **모델 구축에는 걸리지 않는다.** 제약이 정점 수의
+세제곱으로 늘어 정점 190 개 성분은 구축만으로 한도 120 s 를 크게 넘었다 (2026-11-05
+``run_cycle_gap.py``, 2234 s). 크기 상한은 아직 두지 않는다 — 80장 측정의 정점 수 대비 시간으로
+정한다 (``docs/preregistration.md`` E0). 2 단계 모델은 남은 시간이 1 단계 모델 구축 시간보다
+짧으면 만들지 않는다.
 
 분할
 ----
@@ -175,6 +181,7 @@ def _solve_delete(
 
     t0 = time.perf_counter()
     m1, o1, cost1, _ = _model(members, edges, w)
+    build_s = time.perf_counter() - t0
     m1.objective = mip.minimize(cost1)
     # 그리디 해에서 출발한다 — 시간 초과여도 그보다 나쁘지 않다
     m1.start = _start(o1, members, _kept(edges, greedy))
@@ -192,7 +199,8 @@ def _solve_delete(
         found, found_cost = greedy, greedy_cost
 
     remaining = seconds - (time.perf_counter() - t0)
-    if proven and remaining > 0 and found:
+    # 2 단계 모델 구축도 한도 밖이므로, 1 단계 구축만큼의 시간도 남지 않았으면 만들지 않는다
+    if proven and remaining > build_s and found:
         # 2 단계 — 같은 비용 안에서 지우는 간선 수를 최소화
         steps = [x for x in w.values() if x > 0]
         tol = CFG.optimization.exact_solve_stage2_tol
