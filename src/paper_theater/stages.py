@@ -13,16 +13,20 @@ id 규약 (``docs/pipeline-interfaces.md`` 「id 의 두 가지 뜻」): 돌려�
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
 from paper_theater.config import CFG
 from paper_theater.graph.acyclic import CycleResolution, contract_merge_groups, resolve_cycles
-from paper_theater.graph.assign_cost import AssignCost, assign_cost, compact_sheets, seam_pairs
-from paper_theater.graph.assign_local import LocalSearchResult
 from paper_theater.graph.cycles import EdgeScope
 from paper_theater.graph.structures import RegionGraph
+
+if TYPE_CHECKING:
+    # 배정 쪽 (assign_cost → assign_ilp) 은 mip 를 import 한다. 순환 처리만 쓰는 쪽
+    # (resolve_stage 그리디) 이 mip 없이 돌도록 함수 안에서 import 한다.
+    from paper_theater.graph.assign_cost import AssignCost
+    from paper_theater.graph.assign_local import LocalSearchResult
 
 __all__ = [
     "Placement",
@@ -33,6 +37,9 @@ __all__ = [
 ]
 
 SCOPE: EdgeScope = "all"
+
+CycleMethod = Literal["greedy", "ilp"]
+"""순환 처리 방법 (``acyclic_ilp.CycleMethod`` 와 같은 값. 그쪽은 mip 를 import 해서 따로 둔다)."""
 
 
 @dataclass(frozen=True)
@@ -62,16 +69,32 @@ def resolve_stage(
     depth: np.ndarray,
     *,
     split: bool,
+    method: CycleMethod = "greedy",
+    time_limit_s: float | None = None,
     scope: EdgeScope = SCOPE,
 ) -> StageCycles:
-    """순환 처리 (그리디) → 병합 그룹 축약. ``split`` 이면 분할 선택지를 켠다.
+    """순환 처리 → 병합 그룹 축약. ``split`` 이면 분할 선택지를 켠다.
 
-    해소되지 않은 순환이 남으면 ``RuntimeError``.
+    method
+        ``"greedy"`` 는 :func:`acyclic.resolve_cycles`, ``"ilp"`` 는 정확해
+        :func:`acyclic_ilp.resolve_cycles_ilp` (``mip`` 이 필요해 이때만 import 한다).
+    time_limit_s
+        ilp 의 시간 한도 [s] (모든 성분 합). None 이면 그 함수 기본값
+        (``CFG.optimization.exact_solve_timeout_s``). greedy 에서는 쓰지 않는다.
+
+    잘못된 ``method`` 는 ``ValueError``, 해소되지 않은 순환이 남으면 ``RuntimeError``.
     """
     from paper_theater.graph.acyclic_split import SplitInput
 
+    if method not in ("greedy", "ilp"):
+        raise ValueError(f"method must be 'greedy' or 'ilp', got {method!r}")
     split_in = SplitInput(labels, depth) if split else None
-    resolved, res = resolve_cycles(graph, scope, split=split_in)
+    if method == "greedy":
+        resolved, res = resolve_cycles(graph, scope, split=split_in)
+    else:
+        from paper_theater.graph.acyclic_ilp import resolve_cycles_ilp
+
+        resolved, res = resolve_cycles_ilp(graph, scope, time_limit_s=time_limit_s, split=split_in)
     if res.has_unresolved:
         raise RuntimeError(f"해소되지 않은 순환 {res.unresolved}")
     g = contract_merge_groups(resolved, res.merge_groups)
@@ -105,6 +128,7 @@ def solve_assignment(
         resolved: 배정할 그래프 (축약 전). 재검사 재배정에서는 간선을 뺀 그래프다.
         merge_groups: 병합 그룹. labels: 기준 라벨맵.
     """
+    from paper_theater.graph.assign_cost import assign_cost, compact_sheets, seam_pairs
     from paper_theater.graph.assign_ilp import expand_sheet
     from paper_theater.graph.assign_local import SupportLength, local_search
     from paper_theater.graph.assign_penalty import WidthPenalty

@@ -17,7 +17,11 @@
     depth     깊이 추정                 pixel.depth.estimate_depth
     merge     깊이 범위 병합 (τ)        pixel.merge.merge_regions
     graph     가림 관계 → RegionGraph   graph.from_relation.graph_from_labels
-    cycles    순환 처리 (그리디)        graph.acyclic.resolve_cycles → contract_merge_groups
+    cycles    순환 처리                 stages.resolve_stage → contract_merge_groups
+              ``--cycles greedy`` (기본, graph.acyclic.resolve_cycles) · ``--cycles ilp`` (정확해,
+              graph.acyclic_ilp.resolve_cycles_ilp — mip 필요, 시간 한도 ``--cycles-time-limit``,
+              기본 CFG.optimization.exact_solve_timeout_s). 기록: ``method`` · ``proven`` · ``lower_bound``
+              (그리디면 둘 다 null)
               ``--split`` 이면 분할 선택지를 켠다. 자르면 라벨맵 · 그래프가 바뀌고, 뒤 단계는
               자른 것을 쓴다 (labels.npy 를 자른 라벨맵으로 덮어쓰고, 분할 전은 labels_merged.npy)
     assign    시트 배정                 assign_cost → Ishikawa → 국소 탐색 (run_assign 과 같다)
@@ -69,7 +73,6 @@ import numpy as np
 from paper_theater.config import CFG
 
 OUT_DIR = CFG.data_out_dir / "pipeline"
-SCOPE = "all"
 STAGES = (
     "segment",
     "depth",
@@ -242,9 +245,19 @@ def run(photo: Path, args) -> Report:
 
     # -- cycles ------------------------------------------------------------
     def cycles(rec):
-        st = resolve_stage(S["graph"], S["labels"], S["depth"], split=args.split)
+        st = resolve_stage(
+            S["graph"],
+            S["labels"],
+            S["depth"],
+            split=args.split,
+            method=args.cycles,
+            time_limit_s=args.cycles_time_limit,
+        )
         res, g = st.resolution, st.contracted
         rec.update(
+            method=res.method,
+            proven=res.proven,
+            lower_bound=res.lower_bound,
             n_components=len(res.components),
             n_deleted=len(res.deleted),
             n_merge_groups=len(res.merge_groups),
@@ -584,6 +597,18 @@ def main() -> int:
     p.add_argument("--reuse", action="store_true", help="분할 · 깊이 결과가 있으면 다시 쓴다")
     p.add_argument("--no-matte", action="store_true", help="매팅하지 않는다")
     p.add_argument("--split", action="store_true", help="순환 처리에 분할 선택지를 켠다")
+    p.add_argument(
+        "--cycles",
+        choices=["greedy", "ilp"],
+        default="greedy",
+        help="순환 처리 방법. greedy (기본) · ilp (정확해, mip 필요)",
+    )
+    p.add_argument(
+        "--cycles-time-limit",
+        type=float,
+        default=None,
+        help="--cycles ilp 의 시간 한도 [s] (기본 config 의 exact_solve_timeout_s)",
+    )
     p.add_argument("--no-print", action="store_true", help="인쇄 그림 단계를 끈다")
     p.add_argument(
         "--print-inpainter",

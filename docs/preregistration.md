@@ -187,7 +187,8 @@ python scripts/run_cycle_gap.py --time-limit 120
 | `support_px` · `width_px` | 직선 지지 길이 · 최소 폭 위반 길이 | `LocalSearchResult` | px |
 | `place_ok` · `z_max_mm` | 배치 가능 여부(스텁 z 면 False) · z 최대 | `geometry.place` | mm |
 | `n_redundant` · `n_reviolated` | 재검사로 뺀 비인접 간선 수 · 재위반 수 | `geometry.recheck` | 개 |
-| `assign_s` · `place_s` | 배정(K 전체 합) · 배치(+재검사) 시간 | | s |
+| `reassigned` · `K_after` | 재검사로 재배정했는지 · 재배정에서 다시 고른 K (`docs/assign-cost.md` 재검사는 K 를 다시 고른다) | `stages.place_with_recheck` | |
+| `assign_s` · `place_s` · `reassign_s` | 첫 배정(K 전체 합) · 배치(+재검사 전체) · 그중 재배정 시간 | | s |
 
 **4-3. 기획서 지표와의 대응 — 빠진 것과 다른 것**
 
@@ -242,6 +243,7 @@ python scripts/run_cycle_gap.py --time-limit 120
 
 | 날짜 | 바꾼 것 | 이유 | 커밋 |
 | --- | --- | --- | --- |
+| 2026-11-14 | 4-2 에 `reassigned` · `K_after` · `reassign_s` 추가 | 재검사 재배정이 K 를 다시 고르는 것으로 정했다 (`docs/assign-cost.md`). 80장 결과를 보기 전 변경 | |
 
 ---
 

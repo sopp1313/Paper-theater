@@ -84,6 +84,32 @@ def test_placement_contract(runs):
     assert "z_mm" not in rec  # 파일 · 반올림은 부르는 쪽 몫
 
 
+def _inputs(image_id: str):
+    d = FIX / image_id
+    labels = np.load(d / "labels.npz")["labels"]
+    depth = np.load(d / "depth.npz")["depth"]
+    return graph_from_labels(labels, depth, image_id=image_id), labels, depth
+
+
+def test_resolve_stage_ilp_not_worse_than_greedy():
+    pytest.importorskip("mip")
+    graph, labels, depth = _inputs("p054_portrait_cc0")
+    greedy = resolve_stage(graph, labels, depth, split=False).resolution
+    ilp = resolve_stage(graph, labels, depth, split=False, method="ilp").resolution
+    assert not ilp.has_unresolved
+    assert ilp.method == "ilp"
+    assert ilp.proven is True
+    assert ilp.total_cost <= greedy.total_cost
+    assert greedy.method == "greedy"
+    assert greedy.proven is None and greedy.lower_bound is None
+
+
+def test_resolve_stage_rejects_unknown_method():
+    graph, labels, depth = _inputs("p054_portrait_cc0")
+    with pytest.raises(ValueError, match="method"):
+        resolve_stage(graph, labels, depth, split=False, method="exact")
+
+
 def test_deterministic(runs):
     a, b = runs
     assert a["K"] == b["K"]
