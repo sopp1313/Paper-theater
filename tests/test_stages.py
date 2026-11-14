@@ -11,25 +11,41 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from paper_theater.config import CFG
 from paper_theater.graph.from_relation import graph_from_labels
-from paper_theater.stages import place_with_recheck, resolve_stage, solve_assignment
+from paper_theater.stages import (
+    cycle_metrics,
+    place_with_recheck,
+    resolve_stage,
+    solve_assignment,
+    solve_assignment_curve,
+)
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "v1"
 IMAGES = ("p054_portrait_cc0", "p035_object_cc0")
 
 
-def _run(image_id: str) -> dict:
+def _run(image_id: str, *, curve: bool) -> dict:
+    """``curve`` 면 :func:`solve_assignment_curve`, 아니면 감싼 :func:`solve_assignment` 로."""
     d = FIX / image_id
     labels = np.load(d / "labels.npz")["labels"]
     depth = np.load(d / "depth.npz")["depth"]
     graph = graph_from_labels(labels, depth, image_id=image_id)
     st = resolve_stage(graph, labels, depth, split=False)
-    cost, found, full = solve_assignment(st.graph, st.resolved, st.merge_groups, st.labels)
+    a = None
+    if curve:
+        a = solve_assignment_curve(st.graph, st.resolved, st.merge_groups, st.labels)
+        cost, found, full = a.cost, a.found, a.sheet
+    else:
+        cost, found, full = solve_assignment(st.graph, st.resolved, st.merge_groups, st.labels)
     pl = place_with_recheck(full, st.resolved, st.merge_groups, st.graph, st.labels)
     return {
+        "before": graph,
         "labels": st.labels,
         "graph": st.graph,
         "st": st,
+        "a": a,
+        "cost": cost,
         "K": cost.K,
         "total": found.total,
         "first": full,
@@ -39,7 +55,8 @@ def _run(image_id: str) -> dict:
 
 @pytest.fixture(scope="module", params=IMAGES)
 def runs(request):
-    return _run(request.param), _run(request.param)
+    # 두 번째는 감싼 solve_assignment — test_deterministic 이 두 경로가 같은 해인지도 본다
+    return _run(request.param, curve=True), _run(request.param, curve=False)
 
 
 def _check_sheet(sheet: dict[int, int], labels: np.ndarray, graph) -> None:
@@ -57,6 +74,27 @@ def test_resolve_stage_no_split_keeps_inputs(runs):
     assert not st.resolution.has_unresolved
     assert st.merge_groups is st.resolution.merge_groups
     assert len(st.contracted) <= len(st.resolved)
+    m = cycle_metrics(r["before"], st)
+    assert m["n_deleted_adj"] + m["n_deleted_nonadj"] == len(st.resolution.deleted)
+    assert m["has_cycle_adj"] in (0, 1)
+    assert m["max_scc_adj"] >= 1
+
+
+def test_assignment_curve(runs):
+    r, _ = runs
+    a = r["a"]
+    assert [row["K"] for row in a.curve] == list(range(1, CFG.max_sheets_by_thickness + 1))
+    best = min(a.curve, key=lambda row: row["total"])  # min 은 동률이면 앞 (작은 K)
+    assert best["K"] == a.cost.K
+    assert a.chosen is best
+    assert best["total"] == a.found.total
+    for row in a.curve:
+        parts = row["pair_cost"] + row["depth_cost"] + row["seam_cost"]
+        assert parts == pytest.approx(row["cost"], rel=1e-9, abs=1e-9)
+        assert 1 <= row["n_used"] <= row["K"]
+        assert row["seconds"] >= 0
+    assert best["cost"] == pytest.approx(a.found.cost, rel=1e-9, abs=1e-9)
+    assert best["n_used"] == len(set(r["first"].values()))
 
 
 def test_assignment_contract(runs):
@@ -82,6 +120,24 @@ def test_placement_contract(runs):
     else:
         assert pl.sheet is r["first"]
     assert "z_mm" not in rec  # 파일 · 반올림은 부르는 쪽 몫
+    assert rec["reassign_s"] >= 0
+    if not pl.reassigned and "reassign_infeasible" not in rec:
+        assert rec["reassign_s"] == 0
+    assert rec["z_max_mm"] == round(max(pl.z.values()), 4)
+
+
+def test_placement_without_redundant_has_zero_reassign_s(runs, monkeypatch):
+    # 픽스처 2장은 모두 불필요 간선이 있어 재배정한다. 없는 경우는 재검사가 빈 목록을 내게 해서 본다
+    import paper_theater.geometry.recheck as recheck
+
+    r, _ = runs
+    st = r["st"]
+    monkeypatch.setattr(recheck, "redundant_nonadj", lambda *a, **k: [])
+    pl = place_with_recheck(r["first"], st.resolved, st.merge_groups, st.graph, st.labels)
+    assert not pl.stub and not pl.reassigned
+    assert pl.record["n_redundant"] == 0
+    assert pl.record["reassign_s"] == 0
+    assert pl.sheet is r["first"]
 
 
 def _inputs(image_id: str):
@@ -117,4 +173,9 @@ def test_deterministic(runs):
     assert a["first"] == b["first"]
     assert a["pl"].z == b["pl"].z
     assert a["pl"].sheet == b["pl"].sheet
-    assert a["pl"].record == b["pl"].record
+    timing = ("reassign_s",)  # 시간은 실행마다 다르다
+    ra = {k: v for k, v in a["pl"].record.items() if k not in timing}
+    rb = {k: v for k, v in b["pl"].record.items() if k not in timing}
+    assert ra == rb
+    assert list(a["pl"].record) == list(b["pl"].record)
+    assert a["a"].chosen["total"] == b["total"]  # 곡선 경로와 감싼 경로가 같은 해

@@ -167,7 +167,12 @@ def run(photo: Path, args) -> Report:
     from paper_theater.pixel.depth import estimate_depth
     from paper_theater.pixel.merge import merge_regions
     from paper_theater.pixel.segment import check_contract, segment_image
-    from paper_theater.stages import place_with_recheck, resolve_stage, solve_assignment
+    from paper_theater.stages import (
+        cycle_metrics,
+        place_with_recheck,
+        resolve_stage,
+        solve_assignment_curve,
+    )
 
     image_id = photo.stem
     out = OUT_DIR / image_id
@@ -264,6 +269,7 @@ def run(photo: Path, args) -> Report:
             n_splits=len(res.splits),
             n_vertices_after=len(g),
         )
+        rec.update(cycle_metrics(S["graph"], st))  # 순환 처리 전 (병합 후) 그래프 기준
         # 이전 실행 (다른 --split 설정) 의 찌꺼기가 남아 id 가 섞여 보이지 않게 먼저 지운다
         (out / "labels_merged.npy").unlink(missing_ok=True)
         (out / "labels_split.npy").unlink(missing_ok=True)
@@ -288,7 +294,8 @@ def run(photo: Path, args) -> Report:
         )
 
     def assign(rec):
-        cost, found, full = solve_assignment(S["graph"], S["resolved"], S["groups"], S["labels"])
+        a = solve_assignment_curve(S["graph"], S["resolved"], S["groups"], S["labels"])
+        cost, found, full = a.cost, a.found, a.sheet
         ids = {v.region_id for v in S["graph"].vertices}
         if set(full) != ids:
             rep.mismatch(
@@ -300,6 +307,10 @@ def run(photo: Path, args) -> Report:
         if nums != list(range(len(nums))):
             rep.mismatch("assign", f"시트 번호가 0..n-1 연속이 아니다: {nums}")
         rec.update(K=cost.K, n_sheets=len(nums), total_cost=found.total)
+        chosen = a.chosen
+        for k in ("pair_cost", "depth_cost", "seam_cost", "n_floating", "support_px", "width_px"):
+            rec[k] = chosen[k]
+        rec["curve"] = a.curve
         write_assignment(full)
         S["sheet"] = full
 
