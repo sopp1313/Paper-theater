@@ -22,6 +22,10 @@
               자른 것을 쓴다 (labels.npy 를 자른 라벨맵으로 덮어쓰고, 분할 전은 labels_merged.npy)
     assign    시트 배정                 assign_cost → Ishikawa → 국소 탐색 (run_assign 과 같다)
     place     시트별 z                  geometry.place.place   (실패하면 스텁 z)
+              배치 후 비인접 간선 재검사 (geometry.recheck, #171). 실제 간격으로 겹쳐 보일 수 없는
+              비인접 간선이 있으면 그 간선을 빼고 한 번 다시 배정 · 배치한다. 기록: ``n_redundant`` ·
+              ``redundant`` · ``reassigned`` · ``n_reviolated`` (뺀 간선이 새 배치에서 다시 겹치는 수, 고치지 않음).
+              다시 배치가 안 되면 첫 결과를 그대로 쓰고 ``reassign_infeasible`` 에 적는다.
     drawings  시트별 절단 SVG           geometry.drawing.build_sheet_drawings
     print     시트별 인쇄 그림          pixel.print_sheet.compose_sheet_prints (``--no-print`` 면 off)
     assembly  탭 · 바닥판 · 정합 검사   geometry.assembly.build_assembly
@@ -138,6 +142,7 @@ def run(photo: Path, args) -> Report:
     from paper_theater.geometry.assembly import build_assembly
     from paper_theater.geometry.drawing import build_sheet_drawings
     from paper_theater.geometry.place import place
+    from paper_theater.geometry.recheck import redundant_nonadj, reviolated, without_edges
     from paper_theater.graph.acyclic import contract_merge_groups, resolve_cycles
     from paper_theater.graph.acyclic_split import SplitInput
     from paper_theater.graph.assign_cost import assign_cost, compact_sheets, seam_pairs
@@ -259,12 +264,14 @@ def run(photo: Path, args) -> Report:
         rep.run("cycles", cycles)
 
     # -- assign ------------------------------------------------------------
-    def assign(rec):
-        g, groups, labels = S["contracted"], S["groups"], S["labels"]
+    def solve(resolved):
+        """순환 처리 후 그래프 → (비용표, 국소 탐색 결과, 축약 전 id 시트 맵). 재검사 재배정도 이것을 쓴다."""
+        groups, labels = S["groups"], S["labels"]
+        g = contract_merge_groups(resolved, groups)
         conn = contract_connectivity(frame_connectivity(S["graph"], labels), groups)
         support = SupportLength(labels, conn, groups)
         width = WidthPenalty(labels, groups)
-        seams = seam_pairs(S["resolved"], groups)  # 축약 전에 센다 (assign_cost 설명)
+        seams = seam_pairs(resolved, groups)  # 축약 전에 센다 (assign_cost 설명)
         best = None
         for K in range(1, CFG.max_sheets_by_thickness + 1):
             cost = assign_cost(g, K, SCOPE, seams=seams)
@@ -278,7 +285,16 @@ def run(photo: Path, args) -> Report:
             if best is None or found.total < best[1].total:
                 best = (cost, found)
         cost, found = best
-        full = expand_sheet(S["resolved"], groups, compact_sheets(found.sheet))
+        return cost, found, expand_sheet(resolved, groups, compact_sheets(found.sheet))
+
+    def write_assignment(full):
+        _write(
+            out / "assignment.json",
+            json.dumps({str(k): int(v) for k, v in sorted(full.items())}, indent=2) + "\n",
+        )
+
+    def assign(rec):
+        cost, found, full = solve(S["resolved"])
         ids = {v.region_id for v in S["graph"].vertices}
         if set(full) != ids:
             rep.mismatch(
@@ -290,10 +306,7 @@ def run(photo: Path, args) -> Report:
         if nums != list(range(len(nums))):
             rep.mismatch("assign", f"시트 번호가 0..n-1 연속이 아니다: {nums}")
         rec.update(K=cost.K, n_sheets=len(nums), total_cost=found.total)
-        _write(
-            out / "assignment.json",
-            json.dumps({str(k): int(v) for k, v in sorted(full.items())}, indent=2) + "\n",
-        )
+        write_assignment(full)
         S["sheet"] = full
 
     if "contracted" in S:
@@ -312,12 +325,43 @@ def run(photo: Path, args) -> Report:
             z = {k: k * float(CFG.output.g_min_mm) for k in range(K)}
             rec.update(stub=True, infeasible=str(e))
             rep.mismatch("place", f"배치 불가 → 스텁 z 로 이어 감: {e}")
+        if not rec["stub"]:
+            z = recheck(rec, z)
         nums = set(S["sheet"].values())
         if set(z) != set(range(max(nums) + 1)):
             rep.mismatch("place", f"z 키 {sorted(z)} ≠ 시트 0..{max(nums)}")
         rec["z_mm"] = {str(k): round(v, 4) for k, v in z.items()}
         _write(out / "z.json", json.dumps(rec["z_mm"], indent=2) + "\n")
         S["z"] = z
+
+    def recheck(rec, z):
+        """배치 후 비인접 간선 재검사 → 불필요 간선이 있으면 빼고 재배정 · 재배치 1회 (#171)."""
+        from paper_theater.geometry.place import PlacementInfeasible
+
+        drop = redundant_nonadj(S["sheet"], S["resolved"], z, S["groups"])
+        rec.update(n_redundant=len(drop), redundant=[list(e) for e in drop], reassigned=False)
+        if not drop:
+            return z
+        trimmed = without_edges(S["resolved"], drop)
+        cost, found, full = solve(trimmed)
+        try:
+            z2 = place(full, trimmed, scope=SCOPE)
+        except PlacementInfeasible as e:
+            rec["reassign_infeasible"] = str(e)
+            rep.mismatch("place", f"재검사 재배치 불가 → 첫 배치를 씀: {e}")
+            return z
+        again = reviolated(full, S["resolved"], z2, drop)
+        rec.update(
+            reassigned=True,
+            K_after=cost.K,
+            n_sheets_after=len(set(full.values())),
+            total_cost_after=found.total,
+            n_reviolated=len(again),
+            reviolated=[list(e) for e in again],
+        )
+        write_assignment(full)
+        S["sheet"] = full
+        return z2
 
     if "sheet" in S:
         rep.run("place", place_stage)

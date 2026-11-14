@@ -66,14 +66,16 @@ cost = Σ_{u→v, sheet[u] = sheet[v]} w_uv                 ① 같은 시트에
 - 병합 축약으로 합쳐진 간선은 인접 간선이 하나라도 섞였으면 인접이다 (`acyclic._merge_edges`).
 - 이전 (main `55f0a6b` 까지): scope 범위의 살아 있는 간선 전부 (인접 · 비인접) 에 간격 상한.
 
-**배치 후 재검사 (다음 커밋에서 구현).** 비인접 간선은 보수적 반경 `T_mm·tanθ/s` (126 px) 안의 쌍으로
+**배치 후 재검사** (`geometry/recheck.py`, `run_pipeline` 의 place 단계). 비인접 간선은 보수적 반경 `T_mm·tanθ/s` (126 px) 안의 쌍으로
 뽑는다 (`docs/constants.md` 「θ에서 유도되는 값」). z 가 정해지면 실제 반경으로 다시 본다.
 
 - 비인접 간선 u → v (시트 a = sheet[u] < b = sheet[v]) 는 `distance_px > (z[b] − z[a])·tanθ/s` 이면
   어느 시점에서도 겹쳐 보이지 않으므로 **불필요 간선**이다 (스키마 이름 `redundant_after_placement`).
-  같은 시트 (a = b) 의 비인접 간선은 겹칠 수 없으니 불필요다.
+  같은 시트 (a = b) 의 비인접 간선은 겹칠 수 없으니 불필요다. `distance_px` 를 모르는 간선 (예전 relation ·
+  병합 축약으로 합쳐진 간선) 은 판단하지 않고 남기며, 같은 병합 그룹 안의 간선은 보지 않는다.
 - 불필요 간선이 하나라도 있으면 그 간선을 빼고 **같은 K · 같은 방법으로 한 번** 다시 배정 · 배치한다.
-  다시 정해진 z 에서 뺀 간선이 실제 반경 안으로 들어오면 (재위반) 고치지 않고 개수를 보고한다.
+  뺀 간선이 새 배치에서 **순서가 뒤집혔고** 실제 반경 안이면 (재위반) 고치지 않고 개수를 보고한다.
+  다시 배치가 안 되면 첫 결과를 쓴다 (`reassign_infeasible`).
   반복하지 않는 이유: 빼고 넣기가 진동할 수 있고, 1 회로 충분한지 자체를 아래 비교표로 본다.
 
 **변경 전후 비교 (완료 조건, 결과 전에 정의).** 판정 10장 (`io.sources.JUDGED_SAMPLE`), scope all,
@@ -88,7 +90,7 @@ cost = Σ_{u→v, sheet[u] = sheet[v]} w_uv                 ① 같은 시트에
 | `place_ok` | 배치 가능 여부 (`PlacementInfeasible` · 순서 위반이면 False) | `run_compare_metrics` |
 | `violated_w` | 가림 위반 [px] | `interval_cost(..., "violated_w")` |
 | `n_floating` | 떠 있는 조각 수 | `SupportLength.n_floating` |
-| `n_redundant` · `n_reviolated` | 불필요 간선 수 · 재배정 후 재위반 수 (변경 후만) | 다음 커밋 |
+| `n_redundant` · `n_reviolated` | 불필요 간선 수 · 재배정 후 재위반 수 (변경 후만) | `recheck.redundant_nonadj` · `recheck.reviolated` |
 
 장마다 한 줄, 10장 합계 · 바뀐 장 수를 낸다. 판정 기준은 두지 않는다 (방침 변경의 영향 보고).
 
