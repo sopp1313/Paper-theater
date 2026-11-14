@@ -27,6 +27,23 @@ def _with_split_from(g: RegionGraph, pieces, root: int) -> RegionGraph:
     return out
 
 
+def _drop_distance_outside(g: RegionGraph, pieces) -> RegionGraph:
+    """조각과 닿지 않는 간선의 distance_px 를 지운 사본.
+
+    fixtures/v1 은 #171 (비인접 간선 distance_px) 전에 만들어 기존 간선에 distance_px 가 없다.
+    graph_after_split 은 조각과 닿지 않는 간선을 g 에서 그대로 옮기므로, 다시 만든 그래프와는
+    그 간선들의 distance_px 만 다르다. 조각의 간선은 새로 만들므로 그대로 비교한다.
+    """
+    out = RegionGraph(g.width, g.height, g.image_id)
+    for v in g.vertices:
+        out.add_vertex(v)
+    for e in g.edges:
+        out.add_edge(e if pieces & {e.u, e.v} else dataclasses.replace(e, distance_px=None))
+    for p in g.undecided:
+        out.add_undecided(p)
+    return out
+
+
 def _assert_same(a: RegionGraph, b: RegionGraph) -> None:
     assert (a.width, a.height, a.image_id) == (b.width, b.height, b.image_id)
     assert a.vertices == b.vertices
@@ -101,7 +118,10 @@ def test_fixture_matches_full_rebuild(image_id):
     got = graph_after_split(fx.graph, new, depth, rid)
     piece = int(new.max())
     want = _with_split_from(graph_from_labels(new, depth, image_id=image_id), {rid, piece}, rid)
-    _assert_same(got, want)
+    _assert_same(got, _drop_distance_outside(want, {rid, piece}))
+    # 조각의 비인접 간선은 distance_px 를 새로 잰다 (#171 배치 후 재검사가 쓴다)
+    piece_nonadj = [e for e in got.edges if e.type == "nonadj" and {rid, piece} & {e.u, e.v}]
+    assert piece_nonadj and all(e.distance_px is not None for e in piece_nonadj)
 
 
 def test_deleted_edges_elsewhere_are_kept_and_old_ones_on_the_region_are_dropped():
