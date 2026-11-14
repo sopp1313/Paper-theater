@@ -261,3 +261,39 @@ def test_floating_follows_contact_after_matting(label_c, photo_c):
 def test_print_dpi():
     assert print_dpi() == pytest.approx(25.4 / CFG.s_mm_per_px)
     assert 175 < print_dpi() < 176
+
+
+def _band_scene():
+    """가운데 네모 (앞 시트 0) 를 사이에 둔 왼쪽 · 오른쪽 (뒤 시트 1). pixel/test_print_sheet.py 와 같다."""
+    labels = np.zeros((120, 160), np.int32)
+    labels[:, 60:100] = 1
+    labels[:, 100:] = 2
+    return labels, {0: 1, 1: 0, 2: 1}, {0: 0.0, 1: 3.5}
+
+
+def test_z_mm_adds_bands_to_the_back_sheet_mask():
+    """z 를 주면 뒤 시트 마스크에 노출 띠가 더해진다 (인쇄 그림이 절단선에서 잘리지 않게)."""
+    from paper_theater.pixel.print_sheet import band_masks
+
+    labels, sheet, z = _band_scene()
+    kw = {"matte": False, "mm_per_px": S, "frame_px": FRAME_PX}
+    plain = {d.sheet: d.mask for d in build_sheet_drawings(None, labels, sheet, **kw).sheets}
+    with_z = {
+        d.sheet: d.mask
+        for d in build_sheet_drawings(None, labels, sheet, z_mm=z, support_px=0, **kw).sheets
+    }
+    bands = band_masks(labels, sheet, z)
+    assert bands[1].any()
+    assert np.array_equal(with_z[0], plain[0])  # 맨 앞 시트는 그대로
+    assert np.array_equal(with_z[1], plain[1] | bands[1])
+    assert (with_z[1] & ~plain[1]).any()
+
+
+def test_z_mm_without_bands_keeps_plain_shape():
+    """인쇄를 plain (띠 없음) 으로 만들면 도면도 띠 없이 — 지지대가 없으면 이전 모양 그대로."""
+    labels, sheet, z = _band_scene()
+    kw = {"matte": False, "mm_per_px": S, "frame_px": FRAME_PX}
+    plain = build_sheet_drawings(None, labels, sheet, **kw)
+    off = build_sheet_drawings(None, labels, sheet, z_mm=z, bands=False, support_px=0, **kw)
+    for a, b in zip(plain.sheets, off.sheets):
+        assert np.array_equal(a.mask, b.mask)

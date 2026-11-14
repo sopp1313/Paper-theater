@@ -3,6 +3,7 @@ import { Canvas, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { DoubleSide, SRGBColorSpace, TextureLoader, type Texture } from 'three'
 import { loadDrawingFromUrl, type DrawingSet } from '../lib/drawing'
+import { jobFilesUrl } from '../lib/jobs'
 import { partColor } from '../lib/drawingLayout'
 import { cameraDistance, orbitLimits, placeSheets, type SheetPlacement } from '../lib/sceneLayout'
 import { useAppStore } from '../store/useAppStore'
@@ -116,11 +117,16 @@ export function SceneView() {
   const [error, setError] = useState<string | null>(null)
   const thetaDeg = useAppStore((s) => s.thetaDeg)
 
+  const jobId = useAppStore((s) => s.jobId)
+
   useEffect(() => {
-    loadDrawingFromUrl(SAMPLE_URL)
-      .then(setDrawing)
+    loadDrawingFromUrl(jobId ? jobFilesUrl(jobId) : SAMPLE_URL)
+      .then((next) => {
+        setDrawing(next)
+        setError(null)
+      })
       .catch((e: unknown) => setError(String(e)))
-  }, [])
+  }, [jobId])
 
   return (
     <figure className="flex flex-col gap-2">

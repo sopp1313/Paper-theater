@@ -7,7 +7,9 @@
 1. 라벨맵 전체를 사진 색 경계에 맞춘다 (``matting.matte_labels``). 시트마다 따로 매팅하지
    않는다 — 시트끼리 겹치거나 빈틈이 생긴다. 다듬은 라벨맵은 라벨맵 계약을 지키므로 시트
    마스크는 서로 겹치지 않고 사진을 빈틈없이 나눈다 (프레임 띠는 모든 시트에 들어간다).
-2. 시트 k 마스크 = 시트 k 영역의 합집합 ∪ 프레임 띠.
+2. 시트 k 마스크 = 시트 k 영역의 합집합 ∪ 프레임 띠. ``z_mm`` 을 주면 여기에 노출 띠와 지지대를
+   더한다 (``pixel.print_sheet.band_masks`` · ``support_masks``) — 인쇄 그림과 같은 모양이어야 띠 · 지지대
+   그림이 절단선에서 잘리지 않는다. 같은 (매팅한) 라벨맵 · 같은 폭으로 부른다.
 3. potrace → 평탄화한 다각형 [px] (``vectorize.mask_to_geometry``).
 4. 검증: 다각형을 화소 중심에서 다시 래스터화해 2 의 마스크와 IoU 를 잰다.
 5. 커프 오프셋 → mm → SVG.
@@ -234,6 +236,9 @@ def build_sheet_drawings(
     frame_px: float | None = None,
     mm_per_px: float | None = None,
     title: str = "",
+    z_mm: Mapping[int, float] | None = None,
+    bands: bool = True,
+    support_px: float | None = None,
 ) -> SheetDrawings:
     """사진 한 장의 시트 K 장을 절단 SVG 로 만든다 (탭 · 슬롯 없음).
 
@@ -244,6 +249,10 @@ def build_sheet_drawings(
         band · turdsize · alphamax · tol · kerf_mm · frame_px: 안 주면 config 값
             (``CFG.drawing``, ``CFG.potrace_turdsize``, ``CFG.placement.kerf_offset_mm``,
             ``CFG.w_f_px``).
+        z_mm: 시트 번호 → z [mm]. 주면 시트 마스크에 노출 띠 (``bands``) 와 지지대 (``support_px``) 를
+            더한다. 안 주면 영역 ∪ 프레임만이다 (이전 동작).
+        bands: ``z_mm`` 이 있을 때 노출 띠를 더할지. 인쇄를 ``plain`` (띠 없음) 으로 만들면 False.
+        support_px: 지지대 폭 [px]. 기본 ``CFG.w_min_px``, 0 이면 지지대 없이. ``compose_sheet_prints`` 와 같게 준다.
         mm_per_px: 안 주면 ``CFG.s_mm_per_px`` 이고, 장변이 ``CFG.output.long_side_px`` 가
             아니면 ValueError (s 가 틀어진다).
 
@@ -273,6 +282,15 @@ def build_sheet_drawings(
     h, w = labels.shape
     width_mm, height_mm = w * mm_per_px, h * mm_per_px
     masks = sheet_masks(labels, sheet, frame_px=frame_px)
+    if z_mm is not None:
+        from paper_theater.pixel.print_sheet import band_masks, support_masks
+
+        extra = [support_masks(labels, sheet, support_px=support_px)]
+        if bands:
+            extra.append(band_masks(labels, sheet, z_mm))
+        for add in extra:
+            for k in masks:
+                masks[k] = masks[k] | add[k]
     conn = label_connectivity(labels, band_px=frame_px)
     floating: dict[int, list[tuple[int, ...]]] = {k: [] for k in masks}
     for comp in find_unanchored({v: sheet[v] for v in conn.vertices}, conn):

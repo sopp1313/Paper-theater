@@ -29,6 +29,8 @@
     drawings  시트별 절단 SVG           geometry.drawing.build_sheet_drawings
     print     시트별 인쇄 그림          pixel.print_sheet.compose_sheet_prints (``--no-print`` 면 off)
     assembly  탭 · 바닥판 · 정합 검사   geometry.assembly.build_assembly
+    validity  제조 유효성 (통과율)      geometry.validity.evaluate_sheet (run_validity 와 같은 규칙)
+    export    웹 뷰어 입력              index.json · assign.json · place.json · graph.json (J6-7)
 
 인쇄 단계
     도면과 같은 (매팅한) 라벨맵 · 배정 · z 로 시트마다 영역 + 노출 띠 (인페인팅) + 지지대 + 프레임을 그린다.
@@ -43,12 +45,16 @@
     labels_merged.npy      분할 전 (병합 단계) 라벨맵 — 분할했을 때만
     sheet_NN.svg · base.svg · side_wall.svg
     print_NN.png · print_NN_flat.png · print.json   시트별 인쇄 그림 (RGBA · 흰 바탕) 과 띠 기록
+    validity.json          제조 유효성 — 마스크 · SVG 두 단계 통과율과 위반 목록 (시트 mm 좌표)
+    index.json · assign.json · place.json · graph.json   웹 뷰어 입력. 이 폴더를 그대로 뷰어에 먹인다
+                           (index.json 이 시트 · z · 인쇄 그림 · SVG 목록, web/src/lib/drawing.ts 의 IndexFile)
 종료 코드: 모든 단계와 계약 검사를 통과하면 0, 아니면 1.
 """
 
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import sys
 import time
@@ -75,18 +81,26 @@ STAGES = (
     "drawings",
     "print",
     "assembly",
+    "validity",
+    "export",
 )
 
 
 class Report:
     """단계 기록과 계약 불일치를 모은다."""
 
-    def __init__(self, image_id: str):
+    def __init__(self, image_id: str, path: Path | None = None):
+        self.path = path
         self.doc = {
             "imageId": image_id,
             "stages": {s: {"status": "skipped"} for s in STAGES},
             "mismatches": [],
         }
+
+    def flush(self) -> None:
+        """지금까지의 기록을 ``pipeline_report.json`` 에 쓴다. 서버가 진행 상태를 읽는다 (J6-8)."""
+        if self.path is not None:
+            _write(self.path, json.dumps(self.doc, ensure_ascii=False, indent=2) + "\n")
 
     def mismatch(self, stage: str, msg: str) -> None:
         print(f"  ! [{stage}] {msg}", flush=True)
@@ -97,6 +111,8 @@ class Report:
         print(f"[{stage}]", flush=True)
         t0 = time.perf_counter()
         rec = self.doc["stages"][stage]
+        rec["status"] = "running"
+        self.flush()
         try:
             out = fn(rec)
         except Exception as e:  # noqa: BLE001 - 어떤 계약이 깨졌는지 적는 게 목적
@@ -110,11 +126,14 @@ class Report:
         else:
             rec["status"] = "ok"
         rec["seconds"] = round(time.perf_counter() - t0, 2)
+        gc.collect()  # SAM · 깊이 모델을 쥔 채 매팅 (numba) 으로 넘어가면 메모리가 모자란다
+        self.flush()
         return out
 
     def off(self, stage: str, why: str) -> None:
         """선택 단계를 끈 채 지나간다. 실패도 건너뜀도 아니다."""
         self.doc["stages"][stage].update(status="off", reason=why)
+        self.flush()
 
     @property
     def ok(self) -> bool:
@@ -162,7 +181,7 @@ def run(photo: Path, args) -> Report:
     image_id = photo.stem
     out = OUT_DIR / image_id
     out.mkdir(parents=True, exist_ok=True)
-    rep = Report(image_id)
+    rep = Report(image_id, out / "pipeline_report.json")
     S: dict = {}  # 단계 사이로 넘기는 값
 
     # -- segment -----------------------------------------------------------
@@ -372,8 +391,15 @@ def run(photo: Path, args) -> Report:
 
         image = None if args.no_matte else load_photo(photo.stem, S["labels"].shape, photo.parent)
         S["image"] = image
+        # 인쇄 그림과 같은 모양이 되도록 노출 띠 · 지지대를 시트 마스크에 더한다 (인쇄 plain 이면 띠 없이)
         d = build_sheet_drawings(
-            image, S["labels"], S["sheet"], matte=not args.no_matte, title=image_id
+            image,
+            S["labels"],
+            S["sheet"],
+            matte=not args.no_matte,
+            title=image_id,
+            z_mm=S["z"],
+            bands=args.print_inpainter != "none",
         )
         got = {s.sheet for s in d.sheets}
         if got != set(S["z"]):
@@ -476,6 +502,140 @@ def run(photo: Path, args) -> Report:
 
     if "drawings" in S:
         rep.run("assembly", assembly)
+
+    # -- validity ----------------------------------------------------------
+    def validity(rec):
+        from paper_theater.geometry.validity import (
+            evaluate_sheet,
+            mask_canvas,
+            rasterize_sheet,
+            read_svg,
+        )
+        from paper_theater.metrics.validity_rate import compare, summarize
+
+        labels = S["drawings"].labels
+        mask_res, svg_res = [], []
+        for d in S["drawings"].sheets:
+            mask_res.append(evaluate_sheet(mask_canvas(d.mask), labels, S["sheet"], d.sheet))
+            svg = read_svg(out / f"sheet_{d.sheet:02d}.svg")
+            svg_res.append(
+                evaluate_sheet(rasterize_sheet(svg, labels.shape), labels, S["sheet"], d.sheet)
+            )
+        mask_v, svg_v = summarize("mask", mask_res), summarize("svg", svg_res)
+
+        def stage_doc(v) -> dict:
+            return {
+                "n_pieces": v.n_pieces,
+                "n_violating": v.n_violating,
+                "rate": round(v.rate, 6),
+                "violating": sorted(v.violating),
+                "by_kind": v.by_kind,
+                "n_frame": v.n_frame,
+                "violations": [x.to_json() for x in v.violations],
+            }
+
+        _write(
+            out / "validity.json",
+            json.dumps(
+                {
+                    "imageId": image_id,
+                    "coords": "시트 SVG mm 좌표 (원점 = 사진 왼쪽 위, y 아래)",
+                    "mask": stage_doc(mask_v),
+                    "svg": stage_doc(svg_v),
+                    "compare": compare(mask_v, svg_v),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+        )
+        rec.update(
+            n_pieces=svg_v.n_pieces,
+            mask_rate=round(mask_v.rate, 4),
+            svg_rate=round(svg_v.rate, 4),
+            n_violating=svg_v.n_violating,
+            by_kind=svg_v.by_kind,
+        )
+
+    if "drawings" in S and rep.doc["stages"]["assembly"]["status"] == "ok":
+        rep.run("validity", validity)
+
+    # -- export ------------------------------------------------------------
+    def export(rec):
+        files = sorted(p.name for p in out.glob("sheet_*.svg"))
+        if len(files) != len(S["z"]):
+            rep.mismatch("export", f"시트 SVG {len(files)} 장 ≠ z 시트 {len(S['z'])} 장")
+        sheets = []
+        for k in sorted(S["z"]):
+            png = out / f"print_{k:02d}.png"
+            sheets.append(
+                {
+                    "sheet": k,
+                    "file": f"sheet_{k:02d}.svg",
+                    "print": png.name if png.is_file() else None,
+                    "zMm": round(S["z"][k], 4),
+                }
+            )
+        from paper_theater.io import schema
+
+        schema.dump(S["resolved"], out / "graph.json")  # 배정과 같은 id (순환 해소 · 병합 전 그래프)
+
+        # 그래프 뷰가 사진 위에 정점을 놓도록: 작업 해상도 사진과 영역 중심 (x = 열, y = 행 [px])
+        from PIL import Image
+
+        from paper_theater.io.photo import load_photo
+
+        image = S.get("image")
+        if image is None:
+            image = load_photo(photo.stem, S["labels"].shape, photo.parent)
+        Image.fromarray(image).save(out / "photo.jpg", quality=90)
+        labels = S["labels"]
+        h, w = labels.shape
+        n_px = np.bincount(labels.ravel())
+        rows = np.bincount(labels.ravel(), weights=np.repeat(np.arange(h), w))
+        cols = np.bincount(labels.ravel(), weights=np.tile(np.arange(w), h))
+        centroids = {
+            str(r): [round(float(cols[r] / n_px[r]), 1), round(float(rows[r] / n_px[r]), 1)]
+            for r in np.nonzero(n_px)[0]
+        }
+        gids = {v.region_id for v in S["resolved"].vertices}
+        if {int(r) for r in centroids} != gids:
+            rep.mismatch("export", "영역 중심의 id ≠ 그래프 정점 id")
+        _write(
+            out / "centroids.json",
+            json.dumps(
+                {"imageId": image_id, "width": w, "height": h, "centroids": centroids},
+                indent=2,
+            )
+            + "\n",
+        )
+        side = out / "side_wall.svg"
+        index = {
+            "imageId": image_id,
+            "unit": "mm",
+            "sheets": sheets,
+            "base": "base.svg",
+            "sideWall": side.name if side.is_file() else None,
+            "graph": "graph.json",
+            "photo": "photo.jpg",
+            "centroids": "centroids.json",
+            "validity": "validity.json" if (out / "validity.json").is_file() else None,
+        }
+        _write(out / "index.json", json.dumps(index, ensure_ascii=False, indent=2) + "\n")
+        region_to_sheet = {str(r): int(k) for r, k in sorted(S["sheet"].items())}
+        _write(
+            out / "assign.json",
+            json.dumps({"imageId": image_id, "regionToSheet": region_to_sheet}, indent=2) + "\n",
+        )
+        sheet_z = {str(k): round(v, 4) for k, v in sorted(S["z"].items())}
+        _write(
+            out / "place.json",
+            json.dumps({"imageId": image_id, "sheetZ": sheet_z}, indent=2) + "\n",
+        )
+        rec.update(n_sheets=len(sheets), n_print=sum(1 for x in sheets if x["print"]))
+
+    if "drawings" in S and rep.doc["stages"]["assembly"]["status"] == "ok":
+        rep.run("export", export)
 
     return rep
 
