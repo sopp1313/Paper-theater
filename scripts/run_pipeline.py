@@ -259,10 +259,13 @@ def run(photo: Path, args) -> Report:
             time_limit_s=args.cycles_time_limit,
         )
         res, g = st.resolution, st.contracted
+        # 정확해만. 순환 성분이 없으면 CycleResolution.proven 은 방법과 무관하게 True (빈 all),
+        # lower_bound 는 0 이라 그리디는 따로 비운다 (run_assign_batch.run_one 과 같은 규칙)
+        exact = res.method == "ilp"
         rec.update(
             method=res.method,
-            proven=res.proven,
-            lower_bound=res.lower_bound,
+            proven=res.proven if exact else None,
+            lower_bound=res.lower_bound if exact else None,
             n_components=len(res.components),
             n_deleted=len(res.deleted),
             n_merge_groups=len(res.merge_groups),
