@@ -315,7 +315,7 @@ def run(photo: Path, args) -> Report:
             rec[k] = chosen[k]
         rec["curve"] = a.curve
         write_assignment(full)
-        S["sheet"] = full
+        S["sheet"], S["K"] = full, cost.K
 
     if "contracted" in S:
         rep.run("assign", assign)
@@ -323,8 +323,11 @@ def run(photo: Path, args) -> Report:
     # -- place -------------------------------------------------------------
     def place_stage(rec):
         # 배치 → 비인접 간선 재검사 → 불필요 간선이 있으면 빼고 재배정 · 재배치 1회 (#171).
-        # 배치가 안 돼도 SVG 단계 계약은 봐야 한다 — 고른 간격 스텁 z 로 이어 간다
-        pl = place_with_recheck(S["sheet"], S["resolved"], S["groups"], S["graph"], S["labels"])
+        # 배치가 안 돼도 SVG 단계 계약은 봐야 한다 — 고른 간격 스텁 z 로 이어 간다.
+        # 재배정은 assign 단계에서 고른 K 하나로만 다시 푼다
+        pl = place_with_recheck(
+            S["sheet"], S["resolved"], S["groups"], S["graph"], S["labels"], K=S["K"]
+        )
         rec.update(pl.record)
         if pl.stub:
             rep.mismatch("place", f"배치 불가 → 스텁 z 로 이어 감: {pl.infeasible}")

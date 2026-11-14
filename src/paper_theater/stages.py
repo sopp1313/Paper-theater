@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
@@ -149,7 +150,7 @@ class Assignment:
     sheet: dict[int, int]
     """고른 배정 (축약 전 id, ``expand_sheet`` 결과)."""
     curve: list[dict]
-    """K = 1..``max_sheets_by_thickness`` 마다 한 행 (사전등록 E2 4-2 ``curve``). 키: ``K`` ·
+    """푼 K (기본 1..``max_sheets_by_thickness``) 마다 한 행 (사전등록 E2 4-2 ``curve``). 키: ``K`` ·
     ``total`` · ``cost`` · ``pair_cost`` · ``depth_cost`` · ``seam_cost`` · ``n_used`` ·
     ``n_floating`` · ``support_px`` · ``width_px`` · ``seconds`` (그 K 하나 — 비용표 · Ishikawa ·
     국소 탐색). 시트 맵은 없다."""
@@ -183,16 +184,20 @@ def solve_assignment_curve(
     labels: np.ndarray,
     *,
     scope: EdgeScope = SCOPE,
+    ks: Iterable[int] | None = None,
 ) -> Assignment:
     """순환 처리 후 그래프 → 고른 배정과 K 곡선.
 
     assign_cost → Ishikawa → 국소 탐색을 K = 1..``max_sheets_by_thickness`` 로 돌려 총비용이 가장
-    작은 K 를 고른다 (``run_assign`` 과 같다. 동률이면 작은 K).
+    작은 K 를 고른다 (``run_assign`` 과 같다. 동률이면 앞선 K — 기본 순서에서는 작은 K).
 
     입력
         graph: 연결성 (``frame_connectivity``) 을 셀 그래프 — :class:`StageCycles` 의 ``graph``.
         resolved: 배정할 그래프 (축약 전). 재검사 재배정에서는 간선을 뺀 그래프다.
         merge_groups: 병합 그룹. labels: 기준 라벨맵.
+        ks: 풀 K 목록. None 이면 1..``max_sheets_by_thickness``. 재검사 재배정은 첫 배정의 K
+            하나만 준다. 준비 단계 · K 마다의 절차는 목록과 무관하게 같고, ``curve`` 는 이 목록
+            순서의 행이다. 비면 ``ValueError``.
     """
     from paper_theater.graph.assign_cost import assign_cost, compact_sheets, seam_pairs
     from paper_theater.graph.assign_ilp import expand_sheet
@@ -204,6 +209,9 @@ def solve_assignment_curve(
     )
     from paper_theater.graph.ishikawa import solve_ishikawa
 
+    ks = list(range(1, CFG.max_sheets_by_thickness + 1) if ks is None else ks)
+    if not ks:
+        raise ValueError("ks 가 비었다")
     groups = merge_groups
     g = contract_merge_groups(resolved, groups)
     conn = contract_connectivity(frame_connectivity(graph, labels), groups)
@@ -212,7 +220,7 @@ def solve_assignment_curve(
     seams = seam_pairs(resolved, groups)  # 축약 전에 센다 (assign_cost 설명)
     best = None
     curve = []
-    for K in range(1, CFG.max_sheets_by_thickness + 1):
+    for K in ks:
         t0 = time.perf_counter()
         cost = assign_cost(g, K, scope, seams=seams)
         start = solve_ishikawa(
@@ -260,8 +268,8 @@ class Placement:
     """place 단계 기록에 넣는 키 그대로 (``stub`` · ``infeasible`` · ``n_redundant`` · ``redundant`` ·
     ``reassigned`` · ``reassign_infeasible`` · ``K_after`` · ``n_sheets_after`` · ``total_cost_after`` ·
     ``n_reviolated`` · ``reviolated`` · ``reassign_s`` · ``z_max_mm``). ``z_mm`` 은 넣지 않는다.
-    ``reassign_s`` 는 재검사 재배정 (:func:`solve_assignment` 다시 풀기) 시간 [s], 재배정이
-    없으면 0.
+    ``reassign_s`` 는 재검사 재배정 (첫 배정의 K 하나로 :func:`solve_assignment_curve` 다시 풀기)
+    시간 [s], 재배정이 없으면 0. ``K_after`` 는 재배정의 K (늘 첫 배정의 K 와 같다).
     ``z_max_mm`` 은 돌려주는 ``z`` 의 최대 (스텁이면 스텁 z 의 최대)."""
     infeasible: str | None = None
     """첫 배치가 안 된 이유 (스텁일 때)."""
@@ -276,12 +284,15 @@ def place_with_recheck(
     graph: RegionGraph,
     labels: np.ndarray,
     *,
+    K: int,
     scope: EdgeScope = SCOPE,
 ) -> Placement:
     """배치 → 비인접 간선 재검사 (#171) → 불필요 간선이 있으면 빼고 재배정 · 재배치 1회.
 
     첫 배치가 안 되면 시트 간격을 ``g_min`` 으로 고르게 둔 스텁 z 를 돌려주고 재검사는 하지 않는다.
-    재배정은 :func:`solve_assignment` 로 K 를 다시 고른다 (``graph`` · ``labels`` 는 그 입력).
+    재배정은 첫 배정에서 고른 ``K`` (``Assignment.cost.K``) 하나로만 다시 푼다 —
+    :func:`solve_assignment_curve` 에 ``ks=[K]`` (``graph`` · ``labels`` 는 그 입력).
+    ``docs/assign-cost.md`` 「비인접 간선 (#171)」.
     """
     from paper_theater.geometry.place import PlacementInfeasible, place
     from paper_theater.geometry.recheck import redundant_nonadj, reviolated, without_edges
@@ -305,7 +316,8 @@ def place_with_recheck(
         return Placement(z=z, stub=False, sheet=sheet, reassigned=False, record=rec)
     trimmed = without_edges(resolved, drop)
     t0 = time.perf_counter()
-    cost, found, full = solve_assignment(graph, trimmed, merge_groups, labels, scope=scope)
+    a = solve_assignment_curve(graph, trimmed, merge_groups, labels, scope=scope, ks=[K])
+    cost, found, full = a.cost, a.found, a.sheet
     reassign_s = round(time.perf_counter() - t0, 3)
     try:
         z2 = place(full, trimmed, scope=scope)

@@ -38,7 +38,7 @@ def _run(image_id: str, *, curve: bool) -> dict:
         cost, found, full = a.cost, a.found, a.sheet
     else:
         cost, found, full = solve_assignment(st.graph, st.resolved, st.merge_groups, st.labels)
-    pl = place_with_recheck(full, st.resolved, st.merge_groups, st.graph, st.labels)
+    pl = place_with_recheck(full, st.resolved, st.merge_groups, st.graph, st.labels, K=cost.K)
     return {
         "before": graph,
         "labels": st.labels,
@@ -97,6 +97,27 @@ def test_assignment_curve(runs):
     assert best["n_used"] == len(set(r["first"].values()))
 
 
+def test_assignment_single_k_matches_curve_row(runs):
+    # K 하나만 줘도 준비 단계 · K 마다의 절차는 같다 — 곡선의 그 K 행 · 시트 맵과 같아야 한다
+    r, _ = runs
+    st, a = r["st"], r["a"]
+    one = solve_assignment_curve(st.graph, st.resolved, st.merge_groups, st.labels, ks=[r["K"]])
+    assert [row["K"] for row in one.curve] == [r["K"]]
+    assert one.cost.K == r["K"]
+    timing = ("seconds",)
+    strip = lambda row: {k: v for k, v in row.items() if k not in timing}  # noqa: E731
+    assert strip(one.chosen) == strip(a.chosen)
+    assert one.found.total == a.found.total
+    assert one.sheet == a.sheet
+
+
+def test_assignment_rejects_empty_ks(runs):
+    r, _ = runs
+    st = r["st"]
+    with pytest.raises(ValueError, match="ks"):
+        solve_assignment_curve(st.graph, st.resolved, st.merge_groups, st.labels, ks=[])
+
+
 def test_assignment_contract(runs):
     r, _ = runs
     _check_sheet(r["first"], r["labels"], r["graph"])
@@ -115,6 +136,8 @@ def test_placement_contract(runs):
         assert rec["n_redundant"] == len(rec["redundant"])
         assert rec["reassigned"] is pl.reassigned
     if pl.reassigned:
+        assert rec["K_after"] == r["K"]  # 재배정은 첫 배정의 K 하나로만 푼다
+        assert max(pl.sheet.values()) < r["K"]
         assert rec["n_sheets_after"] == len(set(pl.sheet.values()))
         assert rec["n_reviolated"] == len(rec["reviolated"])
     else:
@@ -133,7 +156,9 @@ def test_placement_without_redundant_has_zero_reassign_s(runs, monkeypatch):
     r, _ = runs
     st = r["st"]
     monkeypatch.setattr(recheck, "redundant_nonadj", lambda *a, **k: [])
-    pl = place_with_recheck(r["first"], st.resolved, st.merge_groups, st.graph, st.labels)
+    pl = place_with_recheck(
+        r["first"], st.resolved, st.merge_groups, st.graph, st.labels, K=r["K"]
+    )
     assert not pl.stub and not pl.reassigned
     assert pl.record["n_redundant"] == 0
     assert pl.record["reassign_s"] == 0

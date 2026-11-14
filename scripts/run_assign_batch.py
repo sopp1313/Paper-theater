@@ -17,7 +17,7 @@
     graph    graph.from_relation.graph_from_labels
     cycles   stages.resolve_stage(method, split=False, time_limit_s)   이 호출만 잰 시간이 cycles_s
     assign   stages.solve_assignment_curve                              준비 단계 포함, assign_s
-    place    stages.place_with_recheck                                  재검사 포함, place_s
+    place    stages.place_with_recheck(K = 배정에서 고른 K)              재검사 포함, place_s
 
 출력 — ``data/out/assign_batch/`` (커밋하지 않는다)
 
@@ -181,7 +181,9 @@ def run_one(
         assign_s = time.perf_counter() - t
         stage = "place"
         t = time.perf_counter()
-        pl = place_with_recheck(a.sheet, st.resolved, st.merge_groups, st.graph, st.labels)
+        pl = place_with_recheck(
+            a.sheet, st.resolved, st.merge_groups, st.graph, st.labels, K=a.cost.K
+        )
         place_s = time.perf_counter() - t
     except Exception as e:
         raise StageError(stage, e) from e

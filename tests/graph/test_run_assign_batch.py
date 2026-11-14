@@ -198,6 +198,11 @@ def _check_row(row, curve, direct):
     assert row["cycles_s"] >= 0 and row["assign_s"] >= 0 and row["place_s"] >= row["reassign_s"]
     if row["place_ok"]:
         assert row["z_max_mm"] != ""
+    # 재배정은 첫 배정의 K 하나로만 푼다 — K_after 는 늘 K, 재배정이 없으면 빈 칸
+    if row["reassigned"] == 1:
+        assert row["K_after"] == row["K"]
+    else:
+        assert row["K_after"] == ""
 
 
 def test_run_one_greedy_matches_stages(direct):
