@@ -21,15 +21,29 @@
     <id>/assignment_exact.json       정수계획 (``assign_ilp``), 연결성 없음
     <id>/assignment_exact_conn.json  정수계획, 연결성 있음 (제조 제약을 넣은 제한 문제 — 참고)
 
+    간격 상한을 넣은 비교 (docs/compare.md §8 의 조건 맞추기). K 는 위 정수계획과 같다. 간격 상한은
+    ``assign_cost(g, K, "all").max_gap`` 그대로 (``assign_ilp.gap_limits`` — 인접 간선만, #171)
+    <id>/assignment_exact_gap.json       정수계획, 목적 violated_w, 간격 상한 있음, 연결성 없음
+    <id>/assignment_exact_conn_gap.json  위와 같고 연결성 있음
+    <id>/assignment_local_vw.json        국소 탐색 connected 모드, 목적 violated_w 만 (λ_d = λ_s = 0),
+                                         간격 상한 · 연결성 있음 — exact_conn_gap 과 같은 K · 목적 · 제약.
+                                         시작해는 같은 비용표의 Ishikawa 해 (``solve_local`` 과 같은 호출)
+
 파일은 v1 · run_assign 의 assignment.json 과 같은 형식이다 (``scopes.all.regionToSheet``,
 id 는 축약 전). ``scopes.all`` 에 아래 메타가 더 있다.
 
-    status        optimal (최적 증명) · feasible (해는 있으나 증명 안 됨, 근사 방법은 늘 이것) ·
-                  timeout (시간 안에 해를 못 찾음 — regionToSheet 가 비어 있다)
+    status        optimal (최적 증명) · feasible (해는 있으나 증명 안 됨, 근사 방법은 연결성을 어기지 않는 한
+                  이것) · timeout (시간 안에 해를 못 찾음 — regionToSheet 가 비어 있다) ·
+                  infeasible (local_vw 만 — 국소 탐색이 떠 있는 조각을 남겨 연결성 제약을 어긴 해.
+                  regionToSheet 는 그 해 그대로라 지표는 잴 수 있지만 exact_conn_gap 과 갭을 내지 않는다)
+    nFloating     local_vw 만. 그 해에서 프레임에 이어지지 않는 조각 수 (``local_search`` 의 n_floating).
+                  0 보다 크면 status 가 infeasible
     bound         정수계획의 최선 하한 (최적성 갭 B 의 LB). 근사 방법은 null
     timeSec       그 K 하나를 푸는 데 든 시간 [s] (순환 처리 · 비용표 준비는 빼고)
     lambdaD       깊이 왜곡 계수 λ_d. 0 이면 깊이 왜곡을 목적에 넣지 않았다
     connectivity  연결성 (시트마다 프레임까지 이어짐) 을 제약으로 넣었는지
+    maxGap        간격 상한 (인접 간선 sheet[v] − sheet[u] ≤ G) 을 제약으로 넣었는지. greedy · local ·
+                  exact · exact_conn 은 false, exact_gap · exact_conn_gap · local_vw 는 true
     objective     푼 목적. violated_w (같은 시트 가림 w 합) · full (국소 탐색의 전체 비용)
     cost          그 목적의 값 (축약 그래프 기준). 받는 쪽 계산과 맞춰 보는 용도
     K             쓸 수 있던 시트 수
@@ -70,7 +84,15 @@ IN_DIR = CFG.data_out_dir / "assign_ilp"
 OUT_DIR = CFG.data_out_dir / "compare"
 SCOPE = "all"
 CYCLES = "ilp"
-METHODS = ("greedy", "local", "exact", "exact_conn")
+METHODS = (
+    "greedy",
+    "local",
+    "exact",
+    "exact_conn",
+    "exact_gap",
+    "exact_conn_gap",
+    "local_vw",
+)
 ENV_PACKAGES = ("numpy", "scipy", "networkx", "mip", "PyMaxflow")
 
 
@@ -122,6 +144,19 @@ def solve_local(g, K, labels, groups, conn):
     return found, time.perf_counter() - t0
 
 
+def solve_local_vw(cost, conn):
+    """``cost`` (violated_w 만의 비용표) 로 Ishikawa 시작해 → 국소 탐색 (connected). ``solve_local`` 과 같은 시작해 호출."""
+    t0 = time.perf_counter()
+    start = solve_ishikawa(
+        cost.unary,
+        cost.order,
+        same_sheet_penalty=cost.same_sheet_penalty,
+        max_gap=cost.max_gap,
+    )
+    found = local_search(cost, start.sheet, mode="connected", connectivity=conn)
+    return found, time.perf_counter() - t0
+
+
 def build_image(image_id: str, out_dir: Path = OUT_DIR, in_dir: Path = IN_DIR) -> dict:
     """한 장의 방법별 배정을 ``out_dir/<id>/`` 에 쓰고 manifest 에 넣을 기록을 돌려준다."""
     pipeline = load_assign(image_id, root=in_dir)
@@ -161,6 +196,7 @@ def build_image(image_id: str, out_dir: Path = OUT_DIR, in_dir: Path = IN_DIR) -
             "timeSec": t_greedy,
             "lambdaD": 0.0,
             "connectivity": False,
+            "maxGap": False,
             "objective": "violated_w",
             "cost": gr.violated_w,
             "K": K,
@@ -183,6 +219,7 @@ def build_image(image_id: str, out_dir: Path = OUT_DIR, in_dir: Path = IN_DIR) -
             "timeSec": t_local,
             "lambdaD": lam_d,
             "connectivity": False,
+            "maxGap": False,
             "objective": "full",
             "cost": found.total,
             "K": pipeline.K,
@@ -203,6 +240,7 @@ def build_image(image_id: str, out_dir: Path = OUT_DIR, in_dir: Path = IN_DIR) -
                 "timeSec": t1 + t2,
                 "lambdaD": 0.0,
                 "connectivity": connectivity is not None,
+                "maxGap": False,
                 "objective": "violated_w",
                 "cost": ex.cost if ex.sheet is not None else None,
                 "K": K,
@@ -211,6 +249,70 @@ def build_image(image_id: str, out_dir: Path = OUT_DIR, in_dir: Path = IN_DIR) -
         if method == "exact":
             gap = optimality_gap(gr.violated_w, ex, image_id)
             rec["gap_greedy_vs_exact"] = {"main_b": gap.main_b, "ref_a": gap.ref_a}
+
+    # 간격 상한을 넣은 비교 (docs/compare.md §8). 위 네 방법과 따로 둔다 — 그 결과는 바뀌지 않는다.
+    # 비용표는 violated_w 만 (λ_d = 0, λ_s = 0). max_gap 은 비용표의 것 (gap_limits(g), 가중치와 무관)
+    vw = assign_cost(g, K, SCOPE, weight=0.0, seam_weight=0.0)
+    for method, connectivity in (("exact_gap", None), ("exact_conn_gap", conn)):
+        ex, t1, t2 = timed_solve_assign(
+            g,
+            K,
+            SCOPE,
+            max_gap=vw.max_gap,
+            connectivity=connectivity,
+            max_vertices=len(g),
+        )
+        save(
+            method,
+            ex.sheet,
+            {
+                "status": status_of(ex.proven, ex.sheet),
+                "bound": ex.lower_bound,
+                "timeSec": t1 + t2,
+                "lambdaD": 0.0,
+                "connectivity": connectivity is not None,
+                "maxGap": True,
+                "objective": "violated_w",
+                "cost": ex.cost if ex.sheet is not None else None,
+                "K": K,
+            },
+        )
+        if method == "exact_conn_gap":
+            exact_conn_gap = ex
+
+    # 국소 탐색 connected — exact_conn_gap 과 같은 K · 목적 (violated_w) · 제약 (순서 · 간격 상한 · 연결성)
+    found, t_vw = solve_local_vw(vw, conn)
+    save(
+        "local_vw",
+        found.sheet,
+        {
+            # 떠 있는 조각이 남으면 연결성 제약을 어긴 해다 (시트 맵은 그대로 싣는다)
+            "status": "infeasible" if found.n_floating > 0 else "feasible",
+            "nFloating": found.n_floating,
+            "bound": None,
+            "timeSec": t_vw,
+            "lambdaD": 0.0,
+            "connectivity": True,
+            "maxGap": True,
+            "objective": "violated_w",
+            "cost": vw.pair_cost(found.sheet),
+            "K": K,
+        },
+    )
+    # 떠 있는 조각이 남으면 그 해는 연결성 제약을 어겨 exact_conn_gap 의 실행 가능 영역 밖이다 (status infeasible)
+    rec["local_vw"]["n_floating"] = found.n_floating
+    if found.n_floating > 0:  # 실행 가능 영역 밖의 해 — 갭이 정의되지 않는다 (LB ≤ C 여도)
+        rec["gap_local_vw_vs_exact_conn_gap"] = {
+            "main_b": None,
+            "ref_a": None,
+            "error": f"local_vw infeasible: 떠 있는 조각 {found.n_floating}",
+        }
+        return rec
+    try:
+        gap = optimality_gap(rec["local_vw"]["cost"], exact_conn_gap, image_id)
+        rec["gap_local_vw_vs_exact_conn_gap"] = {"main_b": gap.main_b, "ref_a": gap.ref_a}
+    except ValueError as e:  # LB > C — 근사 해가 제약 밖 (떠 있는 조각) 일 때 날 수 있다
+        rec["gap_local_vw_vs_exact_conn_gap"] = {"main_b": None, "ref_a": None, "error": str(e)}
     return rec
 
 
@@ -239,7 +341,11 @@ def main(argv=None) -> int:
             f"{image_id}: K {r['K']} · 그리디 {r['greedy']['cost']:.1f} · "
             f"정수계획 {r['exact']['cost']:.1f} ({r['exact']['status']}, {r['exact']['timeSec']:.1f}s) · "
             f"연결성 {r['exact_conn']['cost']} ({r['exact_conn']['status']}) · "
-            f"갭 B {r['gap_greedy_vs_exact']['main_b']:.3f}",
+            f"갭 B {r['gap_greedy_vs_exact']['main_b']:.3f} | 간격 상한: "
+            f"정수계획 {r['exact_gap']['cost']} ({r['exact_gap']['status']}) · "
+            f"연결성 {r['exact_conn_gap']['cost']} ({r['exact_conn_gap']['status']}) · "
+            f"국소 vw {r['local_vw']['cost']:.1f} (조각 {r['local_vw']['n_floating']}) · "
+            f"갭 B {r['gap_local_vw_vs_exact_conn_gap']['main_b']}",
             flush=True,
         )
 

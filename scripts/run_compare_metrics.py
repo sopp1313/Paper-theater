@@ -8,14 +8,15 @@
     python scripts/run_compare_metrics.py p054_portrait_cc0
 
 입력
-    ``data/out/compare/<id>/assignment_{greedy,local,exact,exact_conn}.json``  (``run_compare.py``)
+    ``data/out/compare/<id>/assignment_{greedy,local,exact,exact_conn,exact_gap,exact_conn_gap,local_vw}.json``
+        (``run_compare.py``. 뒤 셋은 간격 상한을 넣은 비교)
     ``data/out/compare/manifest.json``  장마다 쓴 시트 수 K
     ``data/out/fixtures_v3/<id>/``  순환 처리를 마친 그래프 · 병합 그룹 (``build_fixtures_v3.py``).
         ``run_compare.py`` 와 같은 순환 처리 (정확해, scope = all) 라 같은 축약 그래프다.
         정확해를 장마다 다시 풀지 않으려고 이 결과를 읽는다 (p049 는 10 분쯤 걸린다).
 
 방법
-    greedy · local · exact · exact_conn   위 파일
+    greedy · local · exact · exact_conn · exact_gap · exact_conn_gap · local_vw   위 파일
     interval_dp                           ``baselines.interval_dp`` (cost = violated_w, K = 위 K)
 
 지표 (축약 그래프 · 같은 함수. 방법마다 지표 코드가 다르면 비교가 아니다)
@@ -63,8 +64,17 @@ from paper_theater.io.sources import JUDGED_SAMPLE
 
 COMPARE_DIR = CFG.data_out_dir / "compare"
 SCOPE = "all"
-METHODS = ("greedy", "local", "exact", "exact_conn", "interval_dp")
-FILE_METHODS = METHODS[:4]
+METHODS = (
+    "greedy",
+    "local",
+    "exact",
+    "exact_conn",
+    "exact_gap",
+    "exact_conn_gap",
+    "local_vw",
+    "interval_dp",
+)
+FILE_METHODS = METHODS[:-1]
 FIELDS = (
     "image_id",
     "method",
