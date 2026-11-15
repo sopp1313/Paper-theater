@@ -263,6 +263,30 @@ class PixelSpec:
     사진 가장자리 1~3줄짜리 띠가 400px 을 넘겨 살아남는 일을 막는다.
     """
 
+    fill_missed_grid_px: int = 24
+    """SAM 이 놓친 화소 재질문 (#172, ``segment_image(fill_missed=True)``) 의 격자 간격 [px]."""
+
+    fill_missed_min_radius_px: int = 6
+    """재질문 점은 미배정 덩어리 안쪽 반지름이 이 이상인 곳에만 찍는다 [px]. 윤곽선 · 가는 틈 제외."""
+
+    fill_missed_min_score: float = 0.85
+    """재질문 마스크의 SAM 점수 하한."""
+
+    fill_missed_min_unassigned: float = 0.6
+    """재질문 마스크의 이 비율 이상이 미배정 화소여야 보탠다. 이미 잡힌 물체를 다시 덮지 않게."""
+
+    fill_missed_max_area_frac: float = 0.25
+    """재질문 마스크 면적 상한 (사진 대비). 배경 전체를 덮는 마스크를 거른다."""
+
+    fill_missed_nms_overlap: float = 0.3
+    """이미 고른 재질문 마스크와 이 비율 넘게 겹치면 버린다."""
+
+    fill_missed_depth_tau: float = 0.05
+    """남은 미배정 화소를 깊이로 채울 때, 이웃 영역 깊이 중앙값과의 차 상한 [0,1].
+
+    병합 τ (``merge_depth_range_tau``) 와 같은 값으로 둔다 — 그보다 멀면 어차피 합치지 않을 쌍이다.
+    """
+
     region_connectivity: int = 4
     """영역 연결성. 한 라벨 = 4-연결 단일 성분 (예은과 합의한 계약).
 

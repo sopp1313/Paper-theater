@@ -14,6 +14,8 @@
 
 단계
     segment   SAM 분할                  pixel.segment.segment_image
+              ``--fill-missed`` 면 SAM 이 놓친 화소를 재질문하고 깊이로 채운다 (pixel/missed.py).
+              그때는 depth 를 segment 보다 먼저 돌린다
     depth     깊이 추정                 pixel.depth.estimate_depth
     merge     깊이 범위 병합 (τ)        pixel.merge.merge_regions
     graph     가림 관계 → RegionGraph   graph.from_relation.graph_from_labels
@@ -181,20 +183,25 @@ def run(photo: Path, args) -> Report:
 
     # -- segment -----------------------------------------------------------
     def segment(rec):
-        cached = out / "labels_raw.npy"
+        # 놓친 화소를 채운 라벨맵은 다른 파일로 둔다 — --reuse 가 섞어 읽지 않게
+        cached = out / ("labels_raw_fill.npy" if args.fill_missed else "labels_raw.npy")
         if args.reuse and cached.is_file():
             labels = np.load(cached)
             rec["reused"] = True
         else:
-            res = segment_image(photo)
+            res = segment_image(
+                photo,
+                depth=S.get("depth") if args.fill_missed else None,
+                fill_missed=args.fill_missed,
+            )
             labels = res.labels
             np.save(cached, labels.astype(np.int32))
             rec["n_sam_masks"] = res.stats.n_masks
+            if args.fill_missed:
+                rec["fill_missed"] = res.meta["stats"]["fill_missed"]
         check_contract(labels)
         rec.update(shape=list(labels.shape), n_regions=int(labels.max()) + 1)
         S["labels0"] = labels
-
-    rep.run("segment", segment)
 
     # -- depth -------------------------------------------------------------
     def depth(rec):
@@ -216,8 +223,14 @@ def run(photo: Path, args) -> Report:
         rec.update(shape=list(d.shape), range=[float(d.min()), float(d.max())])
         S["depth"] = d
 
-    if "labels0" in S:
+    if args.fill_missed:  # 놓친 화소를 깊이로 채우려면 깊이가 분할보다 먼저다 (#172)
         rep.run("depth", depth)
+        if "depth" in S:
+            rep.run("segment", segment)
+    else:
+        rep.run("segment", segment)
+        if "labels0" in S:
+            rep.run("depth", depth)
 
     # -- merge -------------------------------------------------------------
     def merge(rec):
@@ -609,6 +622,11 @@ def main() -> int:
     p.add_argument("--no-matte", action="store_true", help="매팅하지 않는다")
     p.add_argument("--split", action="store_true", help="순환 처리에 분할 선택지를 켠다")
     p.add_argument("--no-print", action="store_true", help="인쇄 그림 단계를 끈다")
+    p.add_argument(
+        "--fill-missed",
+        action="store_true",
+        help="SAM 이 놓친 화소를 재질문하고 깊이로 채운다 (깊이를 분할보다 먼저 계산, pixel/missed.py)",
+    )
     p.add_argument(
         "--print-inpainter",
         choices=["lama", "telea", "none"],
