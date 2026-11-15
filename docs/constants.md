@@ -143,7 +143,7 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 | `merge_depth_range_tau` (`τ`) | **0.05** | 인접 영역 병합 후 허용하는 내부 깊이 범위 (p90 − p10) 상한. 2026-10-28 확정 (이윤교). 근거는 아래 「τ 확정」. `is_split_needed` 의 기본 기준이기도 하다 |
 | `merge_tau_sweep` | 0.05 / 0.10 / 0.15 / 0.20 | L2-4 τ 스윕 후보. 확정 뒤에는 비교 실험용 |
 | `merge_hist_bins` | 256 | 병합 판정에서 깊이 백분위를 근사하는 히스토그램 구간 수 |
-| `merge_edge_max` | 200 | 병합 경계 조건 (`merge_regions(edge_max=…)`, `run_pipeline --merge-edge`, 기본은 끔). 두 그룹의 공유 경계 평균 기울기 (Lab Sobel 크기) 가 이 값을 넘으면 합치지 않는다. 깊이가 비슷한 서로 다른 물체가 합쳐지는 것을 막는다 |
+| `merge_edge_max` | 250 | 병합 경계 조건 (`merge_regions(edge_max=…)`, `run_pipeline --merge-edge`, 기본은 끔). 두 그룹의 공유 경계 평균 기울기 (Lab Sobel 크기) 가 이 값을 넘으면 합치지 않는다. 깊이가 비슷한 서로 다른 물체가 합쳐지는 것을 막는다 |
 | `direction_min_depth_diff` | 0.005 | 밴드 중앙값 차가 이보다 작으면 방향 미정 (L2-8) |
 | `depth_uncertainty_method` | **tta_std** | 입력 변환 추론의 화소별 표준편차 (L2-1a 확정). 근거는 아래 「깊이 불확실도 방식」 |
 | `depth_uncertainty_variants` | identity / hflip / gamma 0.85 / gamma 1.15 | tta_std 의 입력 변환 4 개. 추론 4 회 (CPU 2 코어에서 회당 약 1.4 s) |
