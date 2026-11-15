@@ -69,6 +69,8 @@ class Edge:
     w 는 순환 해소 비용 (px 단위 기대 피해, >= 0, 상한 없음 — 정의는
     graph/from_relation.py ``edge_weight``), confidence 는 관계 추출이 낸 원래
     신뢰도다 (None 은 측정하지 못함). deleted 는 순환 해소 과정에서 지운 간선이다.
+    distance_px 는 비인접 간선의 두 영역 사이 최단 거리 [px] (``pixel.relation.nonadjacent_edges``)
+    로, 배치 후 재검사 (``geometry.recheck``) 가 쓴다. 인접 간선과 모르는 경우는 None.
     """
 
     u: int
@@ -78,6 +80,7 @@ class Edge:
     boundary_len: int | None = None
     deleted: bool = False
     confidence: float | None = None
+    distance_px: float | None = None
 
     def __post_init__(self) -> None:
         if self.u == self.v:
@@ -86,6 +89,11 @@ class Edge:
             raise ValueError(f"w must be >= 0, got {self.w}")
         _check_boundary_len(self.type, self.boundary_len)
         _check_confidence(self.confidence)
+        if self.distance_px is not None:
+            if self.type != "nonadj":
+                raise ValueError(f"distance_px is for nonadj edges, got type {self.type!r}")
+            if not self.distance_px >= 0.0:  # nan 도 거부한다
+                raise ValueError(f"distance_px must be >= 0, got {self.distance_px}")
 
 
 @dataclass(frozen=True)

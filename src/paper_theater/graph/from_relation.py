@@ -193,7 +193,13 @@ def add_relation_edges(g: RegionGraph, edges: Iterable[dict]) -> None:
         w = edge_weight(edge, kind, length, depth_repr)
         if kind == "adj" and conf is None:
             n_adj_no_conf += 1
-        g.add_edge(Edge(u, v, w, kind, length, confidence=conf))
+        dist = edge.get("distance_px") if kind == "nonadj" else None
+        g.add_edge(
+            Edge(
+                u, v, w, kind, length, confidence=conf,
+                distance_px=None if dist is None else float(dist),
+            )
+        )
     if n_adj_no_conf:
         log.warning(
             "%s: confidence 가 없는 인접 간선 %d개 — w = ε·|Δd| (depth_repr) 로 계산",

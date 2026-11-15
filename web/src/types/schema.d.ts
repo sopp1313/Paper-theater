@@ -48,6 +48,7 @@ export interface GraphEdge {
   in_cycle_adj?: boolean
   in_cycle_all?: boolean
   confidence?: number | null // 관계 추출 원래 신뢰도 0..1, 측정 못 했으면 null
+  distance_px?: number | null // #171: 비인접 간선의 영역 간 최단 거리 [px]. 인접 간선에는 없다
 }
 
 // 방향을 정하지 못한 쌍 (a < b). 순서 제약이 아니라서 edges 에 넣지 않는다. 1.1 에서 추가

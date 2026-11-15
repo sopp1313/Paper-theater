@@ -96,6 +96,8 @@ def _build_v11() -> dict:
         in_cycle_adj=_BOOL,
         in_cycle_all=_BOOL,
         confidence=_CONFIDENCE,
+        # #171: 비인접 간선의 영역 간 최단 거리. 선택 — 없거나 null 이면 모름
+        distance_px={"type": ["number", "null"], "minimum": 0},
     )
     props["undecided"] = {
         "type": "array",
@@ -173,6 +175,8 @@ def to_dict(g: RegionGraph) -> dict:
                 "in_cycle_adj": _in_cycle(e, scc_adj, "adj"),
                 "in_cycle_all": _in_cycle(e, scc_all, "all"),
                 "confidence": e.confidence,
+                # 있는 간선만 쓴다 (예전 파일 · 인접 간선과 출력이 같게)
+                **({} if e.distance_px is None else {"distance_px": e.distance_px}),
             }
             for e in g.edges
         ],

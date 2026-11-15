@@ -18,8 +18,9 @@
 - 삭제된 간선과 방향 미정 쌍은 제약에도 목적에도 넣지 않는다 (``scope_graph`` 가 거른다).
 - 단항 비용 (선택, ``unary``): 목적에 ``Σ_v unary[v][sheet[v]]`` 를 더한다. 영역별 · 시트별 비용표이고
   값의 정의 (깊이 왜곡 등) 는 부르는 쪽이 정한다. 0 이상이어야 한다.
-- 간격 상한 (선택, ``max_gap``): 살아 있는 간선 u → v 에 ``sheet[v] − sheet[u] ≤ G``.
-  ``geometry.place`` 의 ``(b − a)·g_min ≤ g*`` 에 맞춘 값은 :func:`gap_limits` 가 만든다.
+- 간격 상한 (선택, ``max_gap``): 주어진 간선 u → v 에 ``sheet[v] − sheet[u] ≤ G``.
+  ``geometry.place`` 의 ``(b − a)·g_min ≤ g*`` 에 맞춘 값은 :func:`gap_limits` 가 만든다 — **인접 간선만**
+  (비인접 쌍은 경계가 없어 노출 띠가 없으므로 순서만 지킨다. ``docs/assign-cost.md`` 「제약」).
 - 분절 비용 (선택, ``seam``): ``{(a, b): p}`` 쌍이 **다른** 시트에 놓이면 p 를 더한다
   (``assign_cost.seam_pairs`` 에 λ_s 를 곱한 ``AssignCost.seam_penalty``). 순서 제약은 없다. 쌍마다
   이진 ``d_ab`` 를 두고 모든 k 에 ``d_ab ≥ x[a,k] − x[b,k]`` 를 건다 — 시트가 다르면 a 의 시트 k 에서
@@ -212,16 +213,17 @@ def _check_connectivity(ids: list[int], conn: Connectivity) -> Connectivity:
 
 def gap_limits(
     graph: RegionGraph,
-    scope: EdgeScope = "all",
     *,
     gstar_mm: float | None = None,
     g_min_mm: float | None = None,
 ) -> dict[tuple[int, int], int]:
     """``geometry.place`` 가 받아들이는 시트 차 상한을 ``max_gap`` 형식으로 만든다.
 
-    ``place`` 는 scope 범위의 살아 있는 간선 **전부** (인접 · 비인접) 에 ``(b − a)·g_min ≤ g*`` 를
-    요구한다. 그래서 그 간선마다 ``G = (G·g_min ≤ g* 인 가장 큰 정수)`` 를 준다 (지금 값으로
-    7 mm · 3 mm 라 2). ``solve_assign`` 과 ``solve_ishikawa`` 에 같은 사전을 넣는다.
+    ``place`` 는 살아 있는 **인접** 간선에만 ``(b − a)·g_min ≤ g*`` 를 요구한다 (비인접 간선은
+    순서만). 그래서 인접 간선마다 ``G = (G·g_min ≤ g* 인 가장 큰 정수)`` 를 준다 (지금 값으로
+    7 mm · 3 mm 라 2). 배정 scope 와 상관없이 같다 — scope 는 순서 제약의 범위만 정한다.
+    ``solve_assign`` 과 ``solve_ishikawa`` 에 같은 사전을 넣는다. 병합 축약으로 합쳐진 간선은
+    인접 간선이 하나라도 섞였으면 인접이다 (``acyclic._merge_edges``).
 
     ``graph`` 는 풀이에 넘기는 그래프 (축약했으면 축약 후) 여야 키가 맞는다. 기본값은
     ``CFG.placement.gstar_mm`` 과 ``CFG.output.g_min_mm`` 이다. ``g_min = 0`` 이면 상한이 없어
@@ -240,7 +242,7 @@ def gap_limits(
         g += 1
     while g > 0 and g * g_min > gstar:
         g -= 1
-    return {(u, v): g for u, v in sorted(scope_graph(graph, scope).edges)}
+    return {(u, v): g for u, v in sorted(scope_graph(graph, "adj").edges)}
 
 
 def _model(
