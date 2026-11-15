@@ -192,6 +192,10 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 
 `z_b − z_a ≤ g*` — 가림 관계가 있는 두 시트 a < b 사이 간격의 상한 (`geometry/place.py`).
 
+그런 쌍이 하나도 걸치지 않는 이웃 간격 k → k+1 (빈 간격) 에도 같은 g* 를 건다 (`place.cap_free_gaps`).
+노출 상한으로서의 근거는 없고, 빈 간격이 남은 상자 두께를 다 가져가지 않게 하는 상한이다.
+p035 (v3 배정) 의 시트 2→3 이 50 mm 까지 갔다 (`docs/pipeline-interfaces.md` 3-8). 2026-11-15 확정 (정아람 · 예은 동의).
+
 | 상수 | 값 | 비고 |
 | --- | --- | --- |
 | `placement.gstar_mm` | 7 mm | 4주차 손 절단 표본 2호 실측 (정아람). 3주차 1호 실측값 5 mm 를 대체했다. **전역 상수**다. 원래 설계인 허용 노출 E 기반 쌍별 g*_ij 이분 탐색(J4-1)이 오면 대체한다. E(`allowed_exposure_mm2`)는 여전히 미정 |

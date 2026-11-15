@@ -586,7 +586,8 @@ class PlacementSpec:
     4주차 손 절단 표본 2호 실측 (정아람, 3주차 1호의 5 mm 를 대체). E 기반 쌍별 g*_ij 이분 탐색이 오기
     전까지 모든 쌍에 같은 값을 쓰는 전역 상수다. g_min = 3 mm 라서 시트를 하나
     건너뛰는 가림 간선(2·g_min = 6 mm)까지는 되고, 둘 이상 건너뛰면
-    (b−a)·g_min ≥ 9 mm > g* 로 배치가 불가능하다.
+    (b−a)·g_min ≥ 9 mm > g* 로 배치가 불가능하다. 가림 쌍이 걸치지 않는 빈 간격에도
+    같은 값을 상한으로 쓴다 (``place.cap_free_gaps``).
     """
 
     fill_confidence_tau_c_mm: float = 1.44

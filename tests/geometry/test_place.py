@@ -9,6 +9,7 @@ pytest.importorskip("cvxpy")
 from paper_theater.config import CFG, Config, OutputSpec, PlacementSpec
 from paper_theater.geometry.place import (
     PlacementInfeasible,
+    cap_free_gaps,
     place,
     place_sheets,
     sheet_pairs,
@@ -190,22 +191,50 @@ def test_place_returns_dict_keyed_by_every_sheet():
     assert z[0] == 0.0
 
 
-def test_place_without_edges_is_equal_spacing():
+def test_place_without_edges_caps_every_gap_at_gstar():
+    # 간선이 없으면 모든 간격이 빈 간격이다. 상자 끝까지 벌어지지 않고 g* 에서 멈춘다
     z = place({0: 0, 1: 1, 2: 2, 3: 3}, make_graph(4), consts())
-    assert list(z.values()) == pytest.approx([0.0, 50 / 3, 100 / 3, 50.0], abs=TOL)
+    assert list(z.values()) == pytest.approx([0.0, 5.0, 10.0, 15.0], abs=TOL)
+
+
+def test_place_edgeless_back_sheet_does_not_take_the_box():
+    # p035 (v3) 모양: 시트 0~2 는 가림 간선으로 묶이고, 시트 3 의 영역은 방향 미정 쌍만 있다.
+    # 전에는 2→3 간격이 남은 상자 두께를 다 가져가 z[3] = 50 이었다
+    g = make_graph(4, [(0, 1), (1, 2), (0, 2)], undecided=[(2, 3)])
+    z = place({0: 0, 1: 1, 2: 2, 3: 3}, g, consts(gstar=7.0))
+    assert z[2] - z[0] <= 7.0 + TOL
+    assert z[3] - z[2] == pytest.approx(7.0, abs=TOL)
+
+
+def test_cap_free_gaps_adds_only_uncovered_gaps():
+    # (0, 2) 가 간격 0 · 1 을 걸친다. 간격 2 · 3 만 빈 간격
+    assert cap_free_gaps(5, {(0, 2): 6.0}, 7.0) == {
+        (0, 2): 6.0,
+        (2, 3): 7.0,
+        (3, 4): 7.0,
+    }
+
+
+def test_cap_free_gaps_keeps_input_and_handles_single_sheet():
+    pairs = {(0, 1): 5.0}
+    assert cap_free_gaps(2, pairs, 7.0) == pairs
+    assert cap_free_gaps(1, {}, 7.0) == {}
+    out = cap_free_gaps(3, pairs, 7.0)
+    assert pairs == {(0, 1): 5.0} and out == {(0, 1): 5.0, (1, 2): 7.0}
 
 
 def test_place_occluding_pair_is_capped_by_gstar():
-    # 0→1 만 가림 관계. 0-1 간격은 g* = 5 로 묶이고 남은 45 를 1-2 가 가져간다
+    # 0→1 만 가림 관계. 0-1 간격은 g* = 5 로 묶이고, 빈 간격 1-2 도 g* 로 묶인다
     z = place({0: 0, 1: 1, 2: 2}, make_graph(3, [(0, 1)]), consts())
     assert z[1] - z[0] == pytest.approx(5.0, abs=TOL)
-    assert z[2] == pytest.approx(50.0, abs=TOL)
+    assert z[2] == pytest.approx(10.0, abs=TOL)
 
 
 def test_place_ignores_deleted_and_undecided():
-    g = make_graph(3, [(0, 1, True)], undecided=[(1, 2)])
+    # 삭제 간선 0 → 2 를 쓰면 2·g_min = 6 > g* = 5 로 불가능하다. 안 쓰므로 빈 간격 둘이다
+    g = make_graph(3, [(0, 2, True)], undecided=[(1, 2)])
     z = place({0: 0, 1: 1, 2: 2}, g, consts())
-    assert list(z.values()) == pytest.approx([0.0, 25.0, 50.0], abs=TOL)
+    assert list(z.values()) == pytest.approx([0.0, 5.0, 10.0], abs=TOL)
 
 
 def test_place_adj_scope_ignores_nonadj_edges():
@@ -213,17 +242,18 @@ def test_place_adj_scope_ignores_nonadj_edges():
     g = make_graph(2)
     g.add_edge(Edge(0, 1, 1.0, "nonadj"))
     z = place({0: 1, 1: 0}, g, consts(), scope="adj")
-    assert list(z.values()) == pytest.approx([0.0, 50.0], abs=TOL)
+    assert list(z.values()) == pytest.approx([0.0, 5.0], abs=TOL)
     with pytest.raises(ValueError, match="violates order"):
         place({0: 1, 1: 0}, g, consts(), scope="all")
 
 
 def test_place_nonadj_edge_has_order_but_no_gstar_cap():
-    # 비인접 0 → 3 은 시트 3 장을 건너뛰어도 g* 에 묶이지 않는다. 순서는 그대로 검사한다
+    # 비인접 0 → 3 은 g* 에 묶이지 않는다 (0→3 이 21 > 7). 간격은 각각 빈 간격 상한으로만
+    # 묶인다. 순서는 그대로 검사한다
     g = make_graph(4)
     g.add_edge(Edge(0, 3, 1.0, "nonadj"))
     z = place({0: 0, 1: 1, 2: 2, 3: 3}, g, consts(gstar=7.0))
-    assert list(z.values()) == pytest.approx([0.0, 50 / 3, 100 / 3, 50.0], abs=TOL)
+    assert list(z.values()) == pytest.approx([0.0, 7.0, 14.0, 21.0], abs=TOL)
     with pytest.raises(ValueError, match="violates order"):
         place({0: 3, 1: 1, 2: 2, 3: 0}, g, consts(gstar=7.0))
 

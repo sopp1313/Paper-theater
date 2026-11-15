@@ -9,9 +9,14 @@
     maximize    Σ_k log g_k
     subject to  g_k ≥ g_min                       (탭·슬롯 두께)
                 z_b − z_a ≤ g*_ab   (a < b)       (쌍별 노출 상한 — 인접 가림 간선이 있는 쌍만)
+                g_k ≤ g*            (빈 간격)     (위 쌍이 하나도 걸치지 않는 간격)
                 Σ_k g_k ≤ T_mm                    (상자 두께)
 
 ``z_0 = 0`` 으로 평행이동 자유도를 없앤다. ``z_b − z_a`` 는 a..b-1 간격의 합이다.
+
+빈 간격 상한은 ``place`` 가 ``cap_free_gaps`` 로 건다. 없으면 ``Σ log g`` 가 남은 상자
+두께를 그 간격에 전부 몰아준다 — p035 (v3 배정) 의 시트 2→3 이 50 mm 까지 갔다
+(docs/pipeline-interfaces.md 3-8). ``place_sheets`` 는 받은 쌍만 지킨다.
 
 log 목적은 간격이 0 으로 붕괴하지 않게 하는 장벽이기도 하다. ``g_min = 0`` 을
 줘도 해는 양수 간격이다.
@@ -116,6 +121,21 @@ def sheet_pairs(
     return out
 
 
+def cap_free_gaps(
+    K: int, pairs: Mapping[tuple[int, int], float], gstar: float
+) -> dict[tuple[int, int], float]:
+    """어느 쌍 (a, b) 도 걸치지 않는 간격 k → k+1 에 ``(k, k+1): gstar`` 를 더한다.
+
+    쌍 (a, b) 는 a ≤ k < b 인 간격 k 를 걸친다. 걸친 간격은 이미 그 쌍의 g* 로
+    묶여 있으므로 건드리지 않는다. 입력은 바뀌지 않는다.
+    """
+    out = dict(pairs)
+    for k in range(K - 1):
+        if not any(a <= k < b for a, b in pairs):
+            out[(k, k + 1)] = gstar
+    return out
+
+
 def _check_feasible(
     K: int, pairs: Mapping[tuple[int, int], float], g_min: float, T_mm: float
 ) -> None:
@@ -207,6 +227,7 @@ def place(
 
     비인접 간선은 공유 경계가 없어 노출 띠가 생기지 않으므로 g* 를 걸지 않고 순서만 검사한다
     (``docs/assign-cost.md`` 「제약」, 배정 쪽 ``assign_ilp.gap_limits`` 와 같은 규칙).
+    그런 쌍이 하나도 걸치지 않는 간격에도 같은 g* 를 건다 (``cap_free_gaps``).
 
     입력
         assignment: region_id → 시트 번호. 0 이 맨 앞. ``assign`` 의 출력 그대로.
@@ -225,6 +246,7 @@ def place(
     보장
         - 이웃 시트 간격 ≥ ``g_min_mm``, ``z[K-1] ≤ T_mm``.
         - 인접 간선 u → v 가 있는 시트 쌍 a < b 마다 ``z[b] − z[a] ≤ gstar_mm``. 비인접 간선 쌍에는 상한이 없다.
+        - 그런 쌍이 하나도 걸치지 않는 간격 k 는 ``z[k+1] − z[k] ≤ gstar_mm``.
         - 입력은 바뀌지 않는다.
 
     오류
@@ -246,7 +268,7 @@ def place(
     live = list(scope_graph(graph, scope).edges)
     sheet_pairs(assignment, live, gstar)  # 순서 검사 — 비인접 간선 포함 scope 전부
     adj = [(u, v) for u, v in live if graph.nx.edges[u, v]["edge"].type == "adj"]
-    pairs = sheet_pairs(assignment, adj, gstar)
     K = max(assignment.values()) + 1
+    pairs = cap_free_gaps(K, sheet_pairs(assignment, adj, gstar), gstar)
     p = place_sheets(K, pairs, g_min=consts.output.g_min_mm, T_mm=consts.output.T_mm)
     return {k: float(z) for k, z in enumerate(p.z_mm)}
