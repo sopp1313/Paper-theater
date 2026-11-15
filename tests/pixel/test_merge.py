@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from paper_theater.pixel.merge import merge_regions, sweep_tau
+from paper_theater.pixel.merge import boundary_gradient, merge_regions, sweep_tau
 from paper_theater.pixel.segment import check_contract
 
 
@@ -65,3 +65,84 @@ def test_toy_fixture_small_tau_keeps_cycle_regions():
     # 손바닥(3)은 내부 깊이 범위가 커서 누구와도 합쳐지지 않는다 — 순환의 원인이 남는다
     groups = [set(v) for v in r.merged_from.values()]
     assert {3} in groups
+
+
+# --------------------------------------------------------------------------
+# 경계 조건 (edge_max, #185)
+# --------------------------------------------------------------------------
+
+
+def _two_objects(color_b=(200, 40, 40)):
+    """깊이가 같은 두 영역 0 · 1 (가운데에서 나뉜다). 1 의 색만 ``color_b``."""
+    lab = np.zeros((20, 30), np.int32)
+    lab[:, 15:] = 1
+    d = np.full(lab.shape, 0.4, np.float32)
+    img = np.full((*lab.shape, 3), 120, np.uint8)
+    img[:, 15:] = color_b
+    return lab, d, img
+
+
+def test_edge_condition_off_is_unchanged():
+    """edge_max 를 안 주면 사진을 줘도 깊이 범위만 본다."""
+    lab, d = _three_strips()
+    img = np.zeros((*lab.shape, 3), np.uint8)
+    a = merge_regions(lab, d, tau=0.05)
+    b = merge_regions(lab, d, tau=0.05, image=img)
+    assert np.array_equal(a.labels, b.labels)
+    assert a.n_blocked == b.n_blocked == 0 and a.edge_max is b.edge_max is None
+
+
+def test_strong_edge_blocks_merge_of_same_depth_objects():
+    lab, d, img = _two_objects()
+    assert merge_regions(lab, d, tau=0.05).n_after == 1  # 깊이만 보면 합친다
+    r = merge_regions(lab, d, tau=0.05, image=img, edge_max=50.0)
+    check_contract(r.labels)
+    assert r.n_after == 2 and r.n_blocked == 1 and r.edge_max == 50.0
+
+
+def test_weak_edge_still_merges():
+    lab, d, img = _two_objects(color_b=(122, 120, 120))  # 거의 같은 색
+    r = merge_regions(lab, d, tau=0.05, image=img, edge_max=50.0)
+    assert r.n_after == 1 and r.n_blocked == 0
+
+
+def test_boundary_gradient_counts_shared_boundary():
+    lab, _d, img = _two_objects()
+    got = boundary_gradient(lab, img)
+    assert set(got) == {(0, 1)}
+    count, total = got[(0, 1)]
+    assert count == 20  # 세로 경계 20 화소 쌍
+    assert total / count > 50.0
+    flat = np.full_like(img, 90)
+    assert boundary_gradient(lab, flat)[(0, 1)][1] == 0.0
+
+
+def test_blocked_pair_is_rechecked_after_its_boundary_changes():
+    """0 | 1 | 2 세 띠. 0-1 경계는 강하고 1-2 는 약하다. 1-2 를 합친 뒤에도 0 과의 경계는 강해 막힌다.
+
+    2 를 1 에 합치면 (1+2) 와 0 의 경계는 그대로라 계속 막히고, 결과는 두 그룹이다.
+    """
+    lab = np.zeros((20, 30), np.int32)
+    lab[:, 10:20] = 1
+    lab[:, 20:] = 2
+    d = np.full(lab.shape, 0.4, np.float32)
+    d[:, 20:] = 0.41  # 1-2 보다 0-1 이 먼저 차례가 오게 (범위가 더 작다)
+    img = np.full((*lab.shape, 3), 60, np.uint8)
+    img[:, 10:] = 220
+    r = merge_regions(lab, d, tau=0.05, image=img, edge_max=50.0)
+    check_contract(r.labels)
+    assert r.n_after == 2
+    assert sorted(map(sorted, r.merged_from.values())) == [[0], [1, 2]]
+    assert r.n_blocked >= 1
+
+
+def test_edge_condition_input_errors():
+    lab, d, img = _two_objects()
+    with pytest.raises(ValueError, match="image"):
+        merge_regions(lab, d, tau=0.05, edge_max=50.0)
+    with pytest.raises(ValueError):
+        merge_regions(lab, d, tau=0.05, image=img, edge_max=-1.0)
+    with pytest.raises(ValueError):
+        merge_regions(lab, d, tau=0.05, image=img[:, :-1], edge_max=50.0)
+    with pytest.raises(ValueError):
+        merge_regions(lab, d, tau=0.05, image=img.astype(np.float32), edge_max=50.0)

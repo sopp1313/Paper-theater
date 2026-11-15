@@ -18,6 +18,7 @@
               그때는 depth 를 segment 보다 먼저 돌린다
     depth     깊이 추정                 pixel.depth.estimate_depth
     merge     깊이 범위 병합 (τ)        pixel.merge.merge_regions
+              ``--merge-edge`` 면 공유 경계 기울기가 ``merge_edge_max`` 를 넘는 쌍은 합치지 않는다 (#185)
     graph     가림 관계 → RegionGraph   graph.from_relation.graph_from_labels
     cycles    순환 처리 (그리디)        graph.acyclic.resolve_cycles → contract_merge_groups
               ``--split`` 이면 분할 선택지를 켠다. 자르면 라벨맵 · 그래프가 바뀌고, 뒤 단계는
@@ -234,7 +235,16 @@ def run(photo: Path, args) -> Report:
 
     # -- merge -------------------------------------------------------------
     def merge(rec):
-        m = merge_regions(S["labels0"], S["depth"], args.tau)
+        if args.merge_edge:  # 경계 조건 (#185) — 공유 경계 기울기가 크면 합치지 않는다
+            from paper_theater.io.photo import load_photo
+
+            image = load_photo(photo.stem, S["labels0"].shape, photo.parent)
+            m = merge_regions(
+                S["labels0"], S["depth"], args.tau, image=image, edge_max=CFG.pixel.merge_edge_max
+            )
+            rec.update(edge_max=m.edge_max, n_blocked=m.n_blocked)
+        else:
+            m = merge_regions(S["labels0"], S["depth"], args.tau)
         check_contract(m.labels)
         rec.update(tau=args.tau, n_before=m.n_before, n_after=m.n_after, n_merges=m.n_merges)
         np.save(out / "labels.npy", m.labels.astype(np.int32))
@@ -626,6 +636,11 @@ def main() -> int:
         "--fill-missed",
         action="store_true",
         help="SAM 이 놓친 화소를 재질문하고 깊이로 채운다 (깊이를 분할보다 먼저 계산, pixel/missed.py)",
+    )
+    p.add_argument(
+        "--merge-edge",
+        action="store_true",
+        help="병합 경계 조건: 공유 경계 기울기가 merge_edge_max 를 넘는 쌍은 합치지 않는다 (pixel/merge.py)",
     )
     p.add_argument(
         "--print-inpainter",
