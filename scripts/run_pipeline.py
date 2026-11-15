@@ -19,7 +19,11 @@
     depth     깊이 추정                 pixel.depth.estimate_depth
     merge     깊이 범위 병합 (τ)        pixel.merge.merge_regions
     graph     가림 관계 → RegionGraph   graph.from_relation.graph_from_labels
-    cycles    순환 처리 (그리디)        graph.acyclic.resolve_cycles → contract_merge_groups
+    cycles    순환 처리                 stages.resolve_stage → contract_merge_groups
+              ``--cycles greedy`` (기본, graph.acyclic.resolve_cycles) · ``--cycles ilp`` (정확해,
+              graph.acyclic_ilp.resolve_cycles_ilp — mip 필요, 시간 한도 ``--cycles-time-limit``,
+              기본 CFG.optimization.exact_solve_timeout_s). 기록: ``method`` · ``proven`` · ``lower_bound``
+              (그리디면 둘 다 null)
               ``--split`` 이면 분할 선택지를 켠다. 자르면 라벨맵 · 그래프가 바뀌고, 뒤 단계는
               자른 것을 쓴다 (labels.npy 를 자른 라벨맵으로 덮어쓰고, 분할 전은 labels_merged.npy)
     assign    시트 배정                 assign_cost → Ishikawa → 국소 탐색 (run_assign 과 같다)
@@ -71,7 +75,6 @@ import numpy as np
 from paper_theater.config import CFG
 
 OUT_DIR = CFG.data_out_dir / "pipeline"
-SCOPE = "all"
 STAGES = (
     "segment",
     "depth",
@@ -162,23 +165,16 @@ def _write(path: Path, text: str) -> None:
 def run(photo: Path, args) -> Report:
     from paper_theater.geometry.assembly import build_assembly
     from paper_theater.geometry.drawing import build_sheet_drawings
-    from paper_theater.geometry.place import place
-    from paper_theater.geometry.recheck import redundant_nonadj, reviolated, without_edges
-    from paper_theater.graph.acyclic import contract_merge_groups, resolve_cycles
-    from paper_theater.graph.acyclic_split import SplitInput
-    from paper_theater.graph.assign_cost import assign_cost, compact_sheets, seam_pairs
-    from paper_theater.graph.assign_ilp import expand_sheet
-    from paper_theater.graph.assign_local import SupportLength, local_search
-    from paper_theater.graph.assign_penalty import WidthPenalty
-    from paper_theater.graph.connectivity import (
-        contract_connectivity,
-        frame_connectivity,
-    )
     from paper_theater.graph.from_relation import graph_from_labels
-    from paper_theater.graph.ishikawa import solve_ishikawa
     from paper_theater.pixel.depth import estimate_depth
     from paper_theater.pixel.merge import merge_regions
     from paper_theater.pixel.segment import check_contract, segment_image
+    from paper_theater.stages import (
+        cycle_metrics,
+        place_with_recheck,
+        resolve_stage,
+        solve_assignment_curve,
+    )
 
     image_id = photo.stem
     out = OUT_DIR / image_id
@@ -267,18 +263,29 @@ def run(photo: Path, args) -> Report:
 
     # -- cycles ------------------------------------------------------------
     def cycles(rec):
-        split = SplitInput(S["labels"], S["depth"]) if args.split else None
-        resolved, res = resolve_cycles(S["graph"], SCOPE, split=split)
-        if res.has_unresolved:
-            raise RuntimeError(f"해소되지 않은 순환 {res.unresolved}")
-        g = contract_merge_groups(resolved, res.merge_groups)
+        st = resolve_stage(
+            S["graph"],
+            S["labels"],
+            S["depth"],
+            split=args.split,
+            method=args.cycles,
+            time_limit_s=args.cycles_time_limit,
+        )
+        res, g = st.resolution, st.contracted
+        # 정확해만. 순환 성분이 없으면 CycleResolution.proven 은 방법과 무관하게 True (빈 all),
+        # lower_bound 는 0 이라 그리디는 따로 비운다 (run_assign_batch.run_one 과 같은 규칙)
+        exact = res.method == "ilp"
         rec.update(
+            method=res.method,
+            proven=res.proven if exact else None,
+            lower_bound=res.lower_bound if exact else None,
             n_components=len(res.components),
             n_deleted=len(res.deleted),
             n_merge_groups=len(res.merge_groups),
             n_splits=len(res.splits),
             n_vertices_after=len(g),
         )
+        rec.update(cycle_metrics(S["graph"], st))  # 순환 처리 전 (병합 후) 그래프 기준
         # 이전 실행 (다른 --split 설정) 의 찌꺼기가 남아 id 가 섞여 보이지 않게 먼저 지운다
         (out / "labels_merged.npy").unlink(missing_ok=True)
         (out / "labels_split.npy").unlink(missing_ok=True)
@@ -286,39 +293,16 @@ def run(photo: Path, args) -> Report:
             # 자른 뒤로는 자른 라벨맵 · 그래프가 기준이다 (id 검사 · 연결성 · 도면 모두).
             # assignment.json · SVG 가 조각 id 라서 labels.npy 도 자른 것이어야 폴더 안 id 가 같다.
             np.save(out / "labels_merged.npy", S["labels"].astype(np.int32))
-            np.save(out / "labels.npy", res.labels.astype(np.int32))
-            S["labels"], S["graph"] = res.labels, resolved
+            np.save(out / "labels.npy", st.labels.astype(np.int32))
+            S["labels"], S["graph"] = st.labels, st.graph
             rec["splits"] = [[r, list(p)] for r, p in res.splits]
             rec["labels_merged"] = "labels_merged.npy"
-        S.update(resolved=resolved, groups=res.merge_groups, contracted=g)
+        S.update(resolved=st.resolved, groups=st.merge_groups, contracted=g)
 
     if "graph" in S:
         rep.run("cycles", cycles)
 
     # -- assign ------------------------------------------------------------
-    def solve(resolved):
-        """순환 처리 후 그래프 → (비용표, 국소 탐색 결과, 축약 전 id 시트 맵). 재검사 재배정도 이것을 쓴다."""
-        groups, labels = S["groups"], S["labels"]
-        g = contract_merge_groups(resolved, groups)
-        conn = contract_connectivity(frame_connectivity(S["graph"], labels), groups)
-        support = SupportLength(labels, conn, groups)
-        width = WidthPenalty(labels, groups)
-        seams = seam_pairs(resolved, groups)  # 축약 전에 센다 (assign_cost 설명)
-        best = None
-        for K in range(1, CFG.max_sheets_by_thickness + 1):
-            cost = assign_cost(g, K, SCOPE, seams=seams)
-            start = solve_ishikawa(
-                cost.unary,
-                cost.order,
-                same_sheet_penalty=cost.same_sheet_penalty,
-                max_gap=cost.max_gap,
-            )
-            found = local_search(cost, start.sheet, mode="full", support=support, width=width)
-            if best is None or found.total < best[1].total:
-                best = (cost, found)
-        cost, found = best
-        return cost, found, expand_sheet(resolved, groups, compact_sheets(found.sheet))
-
     def write_assignment(full):
         _write(
             out / "assignment.json",
@@ -326,7 +310,8 @@ def run(photo: Path, args) -> Report:
         )
 
     def assign(rec):
-        cost, found, full = solve(S["resolved"])
+        a = solve_assignment_curve(S["graph"], S["resolved"], S["groups"], S["labels"])
+        cost, found, full = a.cost, a.found, a.sheet
         ids = {v.region_id for v in S["graph"].vertices}
         if set(full) != ids:
             rep.mismatch(
@@ -338,62 +323,39 @@ def run(photo: Path, args) -> Report:
         if nums != list(range(len(nums))):
             rep.mismatch("assign", f"시트 번호가 0..n-1 연속이 아니다: {nums}")
         rec.update(K=cost.K, n_sheets=len(nums), total_cost=found.total)
+        chosen = a.chosen
+        for k in ("pair_cost", "depth_cost", "seam_cost", "n_floating", "support_px", "width_px"):
+            rec[k] = chosen[k]
+        rec["curve"] = a.curve
         write_assignment(full)
-        S["sheet"] = full
+        S["sheet"], S["K"] = full, cost.K
 
     if "contracted" in S:
         rep.run("assign", assign)
 
     # -- place -------------------------------------------------------------
     def place_stage(rec):
-        from paper_theater.geometry.place import PlacementInfeasible
-
-        try:
-            z = place(S["sheet"], S["resolved"], scope=SCOPE)
-            rec["stub"] = False
-        except PlacementInfeasible as e:
-            # 배치가 안 돼도 SVG 단계 계약은 봐야 한다 — 고른 간격 스텁 z 로 이어 간다
-            K = max(S["sheet"].values()) + 1
-            z = {k: k * float(CFG.output.g_min_mm) for k in range(K)}
-            rec.update(stub=True, infeasible=str(e))
-            rep.mismatch("place", f"배치 불가 → 스텁 z 로 이어 감: {e}")
-        if not rec["stub"]:
-            z = recheck(rec, z)
+        # 배치 → 비인접 간선 재검사 → 불필요 간선이 있으면 빼고 재배정 · 재배치 1회 (#171).
+        # 배치가 안 돼도 SVG 단계 계약은 봐야 한다 — 고른 간격 스텁 z 로 이어 간다.
+        # 재배정은 assign 단계에서 고른 K 하나로만 다시 푼다
+        pl = place_with_recheck(
+            S["sheet"], S["resolved"], S["groups"], S["graph"], S["labels"], K=S["K"]
+        )
+        rec.update(pl.record)
+        if pl.stub:
+            rep.mismatch("place", f"배치 불가 → 스텁 z 로 이어 감: {pl.infeasible}")
+        if pl.reassign_infeasible is not None:
+            rep.mismatch("place", f"재검사 재배치 불가 → 첫 배치를 씀: {pl.reassign_infeasible}")
+        if pl.reassigned:
+            write_assignment(pl.sheet)
+            S["sheet"] = pl.sheet
+        z = pl.z
         nums = set(S["sheet"].values())
         if set(z) != set(range(max(nums) + 1)):
             rep.mismatch("place", f"z 키 {sorted(z)} ≠ 시트 0..{max(nums)}")
         rec["z_mm"] = {str(k): round(v, 4) for k, v in z.items()}
         _write(out / "z.json", json.dumps(rec["z_mm"], indent=2) + "\n")
         S["z"] = z
-
-    def recheck(rec, z):
-        """배치 후 비인접 간선 재검사 → 불필요 간선이 있으면 빼고 재배정 · 재배치 1회 (#171)."""
-        from paper_theater.geometry.place import PlacementInfeasible
-
-        drop = redundant_nonadj(S["sheet"], S["resolved"], z, S["groups"])
-        rec.update(n_redundant=len(drop), redundant=[list(e) for e in drop], reassigned=False)
-        if not drop:
-            return z
-        trimmed = without_edges(S["resolved"], drop)
-        cost, found, full = solve(trimmed)
-        try:
-            z2 = place(full, trimmed, scope=SCOPE)
-        except PlacementInfeasible as e:
-            rec["reassign_infeasible"] = str(e)
-            rep.mismatch("place", f"재검사 재배치 불가 → 첫 배치를 씀: {e}")
-            return z
-        again = reviolated(full, S["resolved"], z2, drop)
-        rec.update(
-            reassigned=True,
-            K_after=cost.K,
-            n_sheets_after=len(set(full.values())),
-            total_cost_after=found.total,
-            n_reviolated=len(again),
-            reviolated=[list(e) for e in again],
-        )
-        write_assignment(full)
-        S["sheet"] = full
-        return z2
 
     if "sheet" in S:
         rep.run("place", place_stage)
@@ -665,6 +627,18 @@ def main() -> int:
     p.add_argument("--reuse", action="store_true", help="분할 · 깊이 결과가 있으면 다시 쓴다")
     p.add_argument("--no-matte", action="store_true", help="매팅하지 않는다")
     p.add_argument("--split", action="store_true", help="순환 처리에 분할 선택지를 켠다")
+    p.add_argument(
+        "--cycles",
+        choices=["greedy", "ilp"],
+        default="greedy",
+        help="순환 처리 방법. greedy (기본) · ilp (정확해, mip 필요)",
+    )
+    p.add_argument(
+        "--cycles-time-limit",
+        type=float,
+        default=None,
+        help="--cycles ilp 의 시간 한도 [s] (기본 config 의 exact_solve_timeout_s)",
+    )
     p.add_argument("--no-print", action="store_true", help="인쇄 그림 단계를 끈다")
     p.add_argument(
         "--fill-missed",
