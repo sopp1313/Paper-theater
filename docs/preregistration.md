@@ -269,7 +269,7 @@ python scripts/run_cycle_gap.py --time-limit 120
 | --- | --- |
 | 판정 표본 | 시험편 1쌍 (앞: 직선 창, 뒤: 고대비 체커 + 「미복원」 빗금) × g ∈ {2, 4, 6, 8, 10, 12} mm × θ ∈ {0, 10, 20, 30}° × 3회 = **72장** |
 | 장치 | 폼보드 상자, 슬롯 2 mm 간격. 카메라는 고정 거리 원호 위 θ 위치에 고정. 조명 고정, 노출 · 화이트밸런스 · 초점 수동 |
-| 촬영 순서 | 무작위. θ 블록 안에서 (g, 회차) 무작위 (카메라 이동 횟수를 줄이려고). 계획표: `data/out/r4/geom_plan.csv` (생성 스크립트 이슈 #3, 시드 20261115) |
+| 촬영 순서 | 무작위. θ 블록 안에서 (g, 회차) 무작위 (카메라 이동 횟수를 줄이려고). 계획표: `data/out/r4/geom_plan.csv` (생성 `scripts/r4/geom_plan.py`, 이슈 #191, 시드 20261115) |
 | 원자료 | `data/raw/r4_geom/geom_g<g>_t<θ>_r<회차>.jpg` (커밋 안 함, 드라이브 공유) |
 | 표본을 늘리거나 바꾸는 조건 | 제외(6)로 빠진 사진은 같은 조건으로 다시 찍어 72장을 채운다. 그 밖에는 없음 |
 
@@ -287,10 +287,10 @@ g = 2 mm 는 `g_min_mm` (3 mm) 보다 작아 실제 배치에는 안 나오지�
 
 | 지표 | 정의 (식) | 계산 위치 | 단위 |
 | --- | --- | --- | --- |
-| `measured_mm` | 앞 창 가장자리에서 뒤 시트 빗금이 보이는 폭 | `scripts/r4/` 아래 측정 스크립트 (이슈 #4, 이름 미정 — 정해지면 변경 기록에 적는다) | mm |
-| `predicted_mm` | `g_mm · tan(θ)` | 같음 | mm |
-| `slope` · `intercept` | `measured_mm ~ predicted_mm` 최소제곱 회귀 계수와 95 % 신뢰구간. 72점을 그대로 쓴다 (회차 평균 안 함) | 같음 | — · mm |
-| `offset0_mm` | θ = 0 사진 18장의 `measured_mm` 평균 · 표준편차 (종이 두께 · 슬롯 유격) | 같음 | mm |
+| `measured_mm` | 앞 창 가장자리에서 뒤 시트 빗금이 보이는 폭 | `scripts/r4/measure_geom.py` (`measure.band_edge.measure_band`) | mm |
+| `predicted_mm` | `g_mm · tan(θ)` | `scripts/r4/geom_plan.py` (`measure.geom_specimen.geom_plan`) | mm |
+| `slope` · `intercept` | `measured_mm ~ predicted_mm` 최소제곱 회귀 계수와 95 % 신뢰구간. 72점을 그대로 쓴다 (회차 평균 안 함) | `scripts/r4/analyze_geom.py` (`measure.geom_fit.fit_geom`) | — · mm |
+| `offset0_mm` | θ = 0 사진 18장의 `measured_mm` 평균 · 표준편차 (종이 두께 · 슬롯 유격) | 같음 (`offset0_mean_mm` · `offset0_sd_mm`) | mm |
 
 #### 5. 판정 규칙
 
@@ -320,8 +320,13 @@ g = 2 mm 는 `g_min_mm` (3 mm) 보다 작아 실제 배치에는 안 나오지�
 #### 8. 재현
 
 ```
-(이슈 #4 에서 정한다 — 측정 · 회귀 스크립트)
+python scripts/r4/make_geom_specimen.py   # 시험편 인쇄 파일 (한 번)
+python scripts/r4/geom_plan.py            # 촬영 계획표 (한 번)
+python scripts/r4/measure_geom.py         # 사진 → geom_measure.csv
+python scripts/r4/analyze_geom.py         # 회귀 · 판정 → geom_result.json
 ```
+
+장치 · 촬영 절차: `docs/r4-rig.md`. 손으로 잰 값 (6 의 둘째 줄) 은 `data/out/r4/geom_manual.csv` (`filename,measured_mm`) 에 적으면 `analyze_geom.py` 가 쓰고 개수를 센다.
 
 산출물 위치: `data/out/r4/` (`geom_measure.csv`, `geom_result.json`, 확인 이미지 `geom_check/`). `.gitignore` 대상이라 결과 기록에 커밋 해시와 요약 수치를 옮긴다.
 
@@ -339,6 +344,7 @@ g = 2 mm 는 `g_min_mm` (3 mm) 보다 작아 실제 배치에는 안 나오지�
 
 | 날짜 | 바꾼 것 | 이유 | 커밋 |
 | --- | --- | --- | --- |
+| 2026-11-16 | 「4. 지표 정의」 계산 위치와 「8. 재현」 명령을 채움 (이슈 #191). θ 블록 순서도 시드로 무작위. 판정 · 표본 · 제외 기준은 그대로 | 기준 고정 때 「이름 미정 — 정해지면 변경 기록에 적는다」 로 남겨 둔 칸. 측정 전 | |
 
 ---
 
