@@ -1,6 +1,6 @@
 """scripts/fit_confidence.py — 정답 규칙 · AUC · 사진 단위 분할은 늘, 실제 실행은 입력이 있는 컴퓨터에서만.
 
-정답 규칙은 metrics/direction.py 의 것을 다시 적은 것이라, 두 곳이 같은 수를 내는지 맞춰 본다.
+정답 규칙은 metrics/direction.py 의 것을 다시 적은 것이라, 쌍마다 두 곳의 정답이 같은지 맞춰 본다.
 """
 
 from __future__ import annotations
@@ -82,21 +82,88 @@ def test_ground_truth_follows_the_direction_priority():
     }  # (0, 3) 모름 · (0, 5) 판정 불가 · (0, 9) 판정 대기는 없다
 
 
-def test_ground_truth_counts_match_direction_accuracy():
-    pred = {(0, 1): 1, (0, 2): 1, (0, 4): -1, (6, 7): 0, (0, 8): 1, (0, 9): 1}
-    truth = MOD.ground_truth(ANNOTATIONS, VERDICTS)
-    r = direction_accuracy(ANNOTATIONS, VERDICTS, pred, "p021_indoor_cc0")
-    n_gt = (
-        r.n_gt_verdict
-        - r.n_undecidable
-        + r.n_gt_unanimous
-        + r.n_gt_unanimous_partial
-        + r.n_gt_single
+def truth_by_direction_accuracy(annotations, verdicts) -> dict:
+    """``direction_accuracy`` 가 쌍마다 쓰는 정답. 그 쌍만 +1 로 예측해 보고 어느 칸이 오르는지로 읽는다.
+
+    맞음 → +1 · 틀림 → −1 · 가림 없음 → 0 · 아무 칸도 안 오름 → 정답 없음.
+    """
+    pairs = {MOD.normalize_pair(a, b, 0)[0] for a, b in verdicts}
+    for responses in annotations.values():
+        pairs |= {MOD.normalize_pair(a, b, 0)[0] for a, b in responses}
+    truth = {}
+    for pair in pairs:
+        r = direction_accuracy(annotations, verdicts, {pair: 1}, "p021_indoor_cc0")
+        if r.hit:
+            truth[pair] = 1
+        elif r.miss:
+            truth[pair] = -1
+        elif r.n_no_occlusion:
+            truth[pair] = 0
+    return truth
+
+
+def test_ground_truth_matches_direction_accuracy_pair_by_pair():
+    assert MOD.ground_truth(ANNOTATIONS, VERDICTS) == truth_by_direction_accuracy(
+        ANNOTATIONS, VERDICTS
     )
-    assert len(truth) == n_gt
-    scored = {p: gt for p, gt in truth.items() if gt != 0 and p in pred}
-    assert sum(pred[p] == gt for p, gt in scored.items()) == r.hit
-    assert sum(pred[p] != gt for p, gt in scored.items()) == r.miss
+
+
+def test_ground_truth_matches_direction_accuracy_on_random_inputs():
+    """주석자 수 · 응답 · 판정을 무작위로 바꿔도 쌍마다 같은 정답이어야 한다."""
+    rng = np.random.default_rng(0)
+    values = [1, -1, 0, None]
+    for _ in range(200):
+        pairs = [(a, b) for a in range(5) for b in range(a + 1, 5)]
+        annotations = {}
+        for who in "abc"[: rng.integers(1, 4)]:
+            annotations[who] = {}
+            for a, b in pairs:
+                if rng.random() < 0.8:
+                    d = values[rng.integers(0, 4)]
+                    if rng.random() < 0.3:  # a > b 로 적힌 응답
+                        a2, b2, d = b, a, (-d if d else d)
+                    else:
+                        a2, b2 = a, b
+                    annotations[who][(a2, b2)] = d
+        verdicts = {
+            p: Verdict(values[rng.integers(0, 4)]) for p in pairs if rng.random() < 0.3
+        }
+        assert MOD.ground_truth(annotations, verdicts) == truth_by_direction_accuracy(
+            annotations, verdicts
+        )
+
+
+def test_ground_truth_rejects_what_direction_rejects():
+    with pytest.raises(ValueError, match="direction"):
+        MOD.ground_truth({"a": {(0, 1): 2}}, {})
+    with pytest.raises(ValueError, match="서로 다른 응답"):
+        MOD.ground_truth({"a": {(7, 6): 1, (6, 7): 1}}, {})  # 같은 쌍에 +1 과 −1
+    MOD.ground_truth({"a": {(7, 6): 1, (6, 7): -1}}, {})  # 같은 답이면 받는다
+    with pytest.raises(ValueError, match="두 번"):
+        MOD.ground_truth({"a": {(0, 1): 1}}, {(0, 1): Verdict(1), (1, 0): Verdict(-1)})
+
+
+def test_rows_keep_false_occlusions_as_wrong_edges():
+    def edge(a, b, direction):
+        f = {"depth_diff": 0.1, "boundary_len_px": 10, "depth_uncertainty": 0.01}
+        return {
+            "a": a,
+            "b": b,
+            "direction": direction,
+            "confidence": 0.5,
+            "features": f,
+        }
+
+    edges = [edge(0, 1, 1), edge(0, 2, 1), edge(0, 3, -1), edge(0, 4, 0), edge(0, 5, 1)]
+    truth = {(0, 1): 1, (0, 2): -1, (0, 3): 0, (0, 4): 1}  # (0, 5) 는 정답이 없다
+    rows = MOD.rows_from_edges("x", edges, truth)
+    assert [(r["b"], r["kind"], r["correct"]) for r in rows] == [
+        (1, "hit", 1),
+        (2, "flipped", 0),
+        (3, "false_occlusion", 0),  # 정답 0 인데 방향을 냈다 — 틀린 간선
+    ]  # (0, 4) 예측 미정 · (0, 5) 정답 없음은 뺀다
+    rows = MOD.rows_from_edges("x", edges, truth, false_occlusion=False)
+    assert [r["kind"] for r in rows] == ["hit", "flipped"]
 
 
 def test_load_verdicts_groups_by_image_and_rejects_duplicates(tmp_path):
@@ -129,12 +196,93 @@ def test_auc_is_the_rank_statistic():
     assert np.isnan(MOD.auc(np.ones(4), np.arange(4.0)))  # 틀린 간선이 없다
 
 
-def test_wrong_edges_in_the_low_end():
+def test_auc_within_counts_only_pairs_inside_an_image():
+    # 사진 p 의 점수는 모두 높고 q 는 모두 낮다. 사진 안에서는 둘 다 완벽하게 가른다.
+    images = np.array(["p"] * 4 + ["q"] * 4 + ["r"] * 2)
+    y = np.array([1, 1, 1, 0, 1, 0, 0, 0, 1, 1])
+    score = np.array([0.9, 0.8, 0.7, 0.6, 0.4, 0.3, 0.2, 0.1, 0.5, 0.5])
+    assert (
+        MOD.auc(y, score) < 1.0
+    )  # 한데 모으면 p 의 틀린 간선이 q 의 맞힌 간선보다 높다
+    got = MOD.auc_within(y, score, images)
+    assert got == {"auc": 1.0, "image_mean": 1.0, "n_images_scored": 2, "n_pairs": 6}
+
+    # 쌍 수가 다른 사진 — 모은 비율은 쌍 수로, 사진별 평균은 사진 수로 무게를 준다
+    score = np.array([0.9, 0.8, 0.7, 0.6, 0.1, 0.3, 0.2, 0.4, 0.5, 0.5])
+    got = MOD.auc_within(y, score, images)
+    assert got["auc"] == pytest.approx(3 / 6)  # p 3 / 3, q 0 / 3
+    assert got["image_mean"] == pytest.approx(0.5)
+
+    none = MOD.auc_within(np.ones(4), np.arange(4.0), np.array(["p"] * 4))
+    assert np.isnan(none["auc"]) and np.isnan(none["image_mean"])
+    assert none["n_images_scored"] == 0 and none["n_pairs"] == 0
+
+
+def test_wrong_edges_in_the_low_end_are_counted_per_image():
     y = np.array([1, 0, 1, 0, 1, 1, 1, 1, 1, 1])
     score = np.array([0.5, 0.1, 0.9, 0.3, 0.2, 0.8, 0.7, 0.6, 0.95, 0.4])
-    assert MOD.n_wrong_in_low(y, score, 0.2) == 1  # 하위 둘 = 0.1 (틀림), 0.2 (맞음)
-    assert MOD.n_wrong_in_low(y, score, 0.3) == 2
-    assert MOD.n_wrong_in_low(y, score, 0.05) == 0  # 한 개도 안 든다
+    one = np.array(["p"] * 10)
+    assert (
+        MOD.n_wrong_in_low(y, score, one, 0.2) == 1
+    )  # 하위 둘 = 0.1 (틀림), 0.2 (맞음)
+    assert MOD.n_wrong_in_low(y, score, one, 0.3) == 2
+    assert MOD.n_wrong_in_low(y, score, one, 0.05) == 1  # 올림 — 한 개는 본다
+    two = np.array(["p"] * 5 + ["q"] * 5)
+    # p 의 하위 하나는 0.1 (틀림), q 의 하위 하나는 0.4 (맞음). 한데 모으면 0.1 · 0.2 였다
+    assert MOD.n_wrong_in_low(y, score, two, 0.2) == 1
+    assert MOD.n_wrong_in_low(y, score, two, 0.4) == 1  # p: 0.1 · 0.2, q: 0.4 · 0.6
+
+
+def test_bootstrap_reports_the_actual_difference_and_dropped_rounds():
+    rng = np.random.default_rng(1)
+    images = np.repeat(np.array(["p", "q", "r", "s"]), 30)
+    y = (rng.random(120) < 0.8).astype(int)
+    a = y + rng.normal(0, 0.8, 120)
+    b = rng.normal(0, 1.0, 120)
+    got = MOD.bootstrap_auc_diff(y, a, b, images, n_boot=300)
+    actual = MOD.auc_within(y, a, images)["auc"] - MOD.auc_within(y, b, images)["auc"]
+    assert got["diff"] == pytest.approx(actual)  # 부트스트랩 평균이 아니라 실제 차
+    assert got["ci95"][0] <= got["ci95"][1]
+    assert got["n_boot"] + got["n_dropped"] == 300 and got["n_dropped"] == 0
+
+    # 틀린 간선이 사진 하나에만 있으면 그 사진이 안 뽑힌 회차는 버린다
+    y2 = np.ones(120, int)
+    y2[:3] = 0
+    got = MOD.bootstrap_auc_diff(y2, a, b, images, n_boot=300)
+    assert 0 < got["n_dropped"] < 300 and got["n_boot"] == 300 - got["n_dropped"]
+
+    # 틀린 간선이 없으면 모두 버려지고 nan 이다 (예외를 내지 않는다)
+    got = MOD.bootstrap_auc_diff(np.ones(120, int), a, b, images, n_boot=50)
+    assert got["n_boot"] == 0 and got["n_dropped"] == 50
+    assert np.isnan(got["diff"]) and all(np.isnan(v) for v in got["ci95"])
+
+
+def test_evaluate_scores_uncertainty_with_its_sign_flipped():
+    """틀린 간선의 불확실도가 더 크면 「−u 만」 의 AUC 가 0.5 보다 커야 한다."""
+    rng = np.random.default_rng(2)
+    rows = []
+    for image in ("p", "q", "r", "s", "t"):
+        for k in range(30):
+            wrong = k < 6
+            rows.append(
+                {
+                    "image": image,
+                    "kind": "flipped" if wrong else "hit",
+                    "correct": int(not wrong),
+                    "conf": float(rng.random()),
+                    "dd": float(rng.uniform(0.01, 0.2)),
+                    "L": float(rng.integers(5, 200)),
+                    "u": float(
+                        rng.uniform(0.02, 0.03) if wrong else rng.uniform(0.0, 0.01)
+                    ),
+                }
+            )
+    result = MOD.evaluate(rows, n_folds=5, n_repeats=2, n_boot=20)
+    assert result["auc"][MOD.UNC]["auc"] == 1.0
+    assert result["n_wrong"] == result["n_flipped"] == 30
+    assert result["n_images_scored"] == 5 and result["n_pairs"] == 5 * 6 * 24
+    learned = result["auc"]["학습 log|Δd| + log L + u"]
+    assert learned["auc"] > 0.9  # 학습식도 사진 안에서만 센다
 
 
 def test_logistic_learns_the_direction_under_imbalance():
@@ -198,14 +346,15 @@ def test_main_writes_the_comparison(tmp_path):
     assert doc["images"] == list(DIRECTION_EVAL_SAMPLE)
     assert doc["n_verdicts"] == 0
     assert 0 < doc["n_wrong"] < doc["n_edges"]
-    assert set(doc["auc"]) == {
-        "임시식 |Δd|·L",
-        "|Δd| 만",
-        "L 만",
-        "u 만",
-        *MOD.FEATURE_SETS,
-    }
+    assert doc["n_wrong"] == doc["n_flipped"] + doc["n_false_occlusion"]
+    assert doc["n_images_scored"] + doc["n_images_without_pairs"] == doc["n_images"]
+    assert set(doc["auc"]) == {MOD.TEMP, MOD.DD, MOD.LEN, MOD.UNC, *MOD.FEATURE_SETS}
     assert all(0.0 <= v["auc"] <= 1.0 for v in doc["auc"].values())
+    d = doc["dd_minus_temp"]
+    assert d["diff"] == pytest.approx(
+        doc["auc"][MOD.DD]["auc"] - doc["auc"][MOD.TEMP]["auc"]
+    )
+    assert d["n_boot"] + d["n_dropped"] == 20
 
 
 @needs_inputs
