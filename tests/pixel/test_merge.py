@@ -117,23 +117,53 @@ def test_boundary_gradient_counts_shared_boundary():
     assert boundary_gradient(lab, flat)[(0, 1)][1] == 0.0
 
 
-def test_blocked_pair_is_rechecked_after_its_boundary_changes():
-    """0 | 1 | 2 세 띠. 0-1 경계는 강하고 1-2 는 약하다. 1-2 를 합친 뒤에도 0 과의 경계는 강해 막힌다.
+def _blocked_then_neighbour(strong_side: bool):
+    """0 (위 왼쪽) · 1 (아래 왼쪽) · 2 (오른쪽 전체). 세 영역이 서로 맞닿는다.
 
-    2 를 1 에 합치면 (1+2) 와 0 의 경계는 그대로라 계속 막히고, 결과는 두 그룹이다.
+    깊이는 0-2 가 가장 가깝고 (먼저 차례가 온다) 그다음이 0-1 이다. 사진은 회색 바탕에 0-2 경계에만
+    붉은 조각이 붙어 있어 0-2 경계가 강하다. ``strong_side`` 면 1-2 경계에도 붉은 조각을 붙인다.
     """
-    lab = np.zeros((20, 30), np.int32)
-    lab[:, 10:20] = 1
-    lab[:, 20:] = 2
-    d = np.full(lab.shape, 0.4, np.float32)
-    d[:, 20:] = 0.41  # 1-2 보다 0-1 이 먼저 차례가 오게 (범위가 더 작다)
-    img = np.full((*lab.shape, 3), 60, np.uint8)
-    img[:, 10:] = 220
-    r = merge_regions(lab, d, tau=0.05, image=img, edge_max=50.0)
+    lab = np.zeros((20, 60), np.int32)
+    lab[6:, :30] = 1
+    lab[:, 30:] = 2
+    d = np.full(lab.shape, 0.500, np.float32)
+    d[lab == 1] = 0.488
+    d[lab == 2] = 0.508
+    img = np.full((*lab.shape, 3), 120, np.uint8)
+    img[0:4, 26:30] = (220, 30, 30)  # 0 안쪽, 0-2 경계에 붙은 조각
+    if strong_side:
+        img[8:20, 26:30] = (220, 30, 30)  # 1 안쪽, 1-2 경계에 붙은 조각
+    return lab, d, img
+
+
+def test_blocked_pair_merges_once_its_boundary_gets_weaker():
+    """막힌 쌍 0-2 는 1 이 0 에 합쳐져 경계가 길고 약해지면 다시 보고 합친다."""
+    lab, d, img = _blocked_then_neighbour(strong_side=False)
+    g = boundary_gradient(lab, img)
+    edge_max = 100.0
+    mean = {k: t / c for k, (c, t) in g.items()}
+    assert mean[(0, 2)] > edge_max  # 처음에는 막힌다
+    assert mean[(0, 1)] <= edge_max  # 0-1 은 합쳐진다
+    joined = (g[(0, 2)][1] + g[(1, 2)][1]) / (g[(0, 2)][0] + g[(1, 2)][0])
+    assert joined <= edge_max  # 0+1 과 2 의 경계는 기준 아래
+    r = merge_regions(lab, d, tau=0.05, image=img, edge_max=edge_max)
     check_contract(r.labels)
-    assert r.n_after == 2
-    assert sorted(map(sorted, r.merged_from.values())) == [[0], [1, 2]]
-    assert r.n_blocked >= 1
+    assert r.n_blocked == 1 and r.n_merges == 2  # 0-2 막힘 → 0-1 합침 → 0-2 다시 보고 합침
+    assert r.n_after == 1
+
+
+def test_blocked_pair_stays_blocked_if_new_boundary_is_still_strong():
+    """다시 봐도 합친 경계가 기준을 넘으면 또 막는다 (막힌 횟수 2)."""
+    lab, d, img = _blocked_then_neighbour(strong_side=True)
+    g = boundary_gradient(lab, img)
+    edge_max = 100.0
+    assert g[(0, 1)][1] / g[(0, 1)][0] <= edge_max
+    joined = (g[(0, 2)][1] + g[(1, 2)][1]) / (g[(0, 2)][0] + g[(1, 2)][0])
+    assert joined > edge_max
+    r = merge_regions(lab, d, tau=0.05, image=img, edge_max=edge_max)
+    check_contract(r.labels)
+    assert sorted(map(sorted, r.merged_from.values())) == [[0, 1], [2]]
+    assert r.n_blocked == 2 and r.n_merges == 1
 
 
 def test_edge_condition_input_errors():
