@@ -1,0 +1,31 @@
+# paper-theater 업로드 서버 (scripts/serve.py) — systemd 유닛
+#
+# @REPO@ · @USER@ 는 deploy/setup.sh 가 채워서 /etc/systemd/system/paper-theater.service 로 설치한다.
+# 손으로 설치할 때는 두 자리를 저장소 절대 경로 (예: /home/ubuntu/paper-theater) 와
+# 저장소 주인 (예: ubuntu) 으로 바꾼다.
+#
+# 다시 시작하면 대기 · 처리 중이던 작업은 사라진다 (serve.py 머리말). 진행 중인 run_pipeline 도 함께 끝난다.
+
+[Unit]
+Description=paper-theater upload server (scripts/serve.py)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=@REPO@
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONIOENCODING=utf-8
+# LaMa (big-lama.pt) 캐시 — setup.sh 가 같은 곳에 미리 받아 둔다
+Environment=TORCH_HOME=@REPO@/models/torch_hub
+ExecStart=@REPO@/.venv/bin/python scripts/serve.py --host 127.0.0.1 --port 8000 --max-queue 3 --keep-hours 24
+Restart=on-failure
+RestartSec=5
+# 끌 때 run_pipeline 자식 프로세스까지 끝낸다
+KillMode=control-group
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
