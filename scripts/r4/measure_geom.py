@@ -35,6 +35,7 @@ FIELDS = [
     "g_mm",
     "theta_deg",
     "rep",
+    "placement",
     "predicted_mm",
     "measured_mm",
     "x_occ_mm",
@@ -74,6 +75,7 @@ def main() -> int:
             g_mm=row["g_mm"],
             theta_deg=row["theta_deg"],
             rep=row["rep"],
+            placement=row.get("placement", ""),
             predicted_mm=row["predicted_band_mm"],
         )
         path = args.photos / row["filename"]

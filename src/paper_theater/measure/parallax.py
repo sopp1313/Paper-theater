@@ -20,8 +20,11 @@ z 는 뒤쪽이 +. 깊이 z 의 점 (x_b, y_b) 가 맨 앞 평면에 보이는 �
 거꾸로 되짚어 (``x_b = (x_f − t·C_x)/(1 − t)``) 처음 종이가 있는 시트가 보인다. D → ∞ 면
 ``x_b = x_f − z·tanθ`` 로 노출 띠 폭 ``g·tanθ`` (``pixel.band``) 와 같아진다.
 
-종이 모양 (재료) 은 시트마다 영역 ∪ 노출 띠 (``print_sheet.band_masks``) ∪ 프레임 ∪ 여백이다. 지지대는
-넣지 않는다 (측정에는 영향이 작고, 배정 단계 산출물이 더 필요하다).
+종이 모양 (재료) 은 시트마다 영역 ∪ 노출 띠 (``print_sheet.band_masks``) ∪ 지지대
+(``print_sheet.support_masks``) ∪ 프레임 ∪ 여백이다 — 도면 · 인쇄 단계와 같은 모양이라 떠 있는 조각도
+잘랐을 때 붙어 있다. 지지대는 측정용 인쇄에서 옅은 색이라 띠 검출 (:func:`detect_band`) 에 걸리지 않지만,
+종이라서 뒤 시트를 가린다 (:func:`predict_view`). 라벨맵은 도면과 같은 (매팅한) 것을 넘긴다
+(``run_pipeline.py`` 의 ``labels_drawing.npy``) — 매팅 전 라벨맵은 경계가 달라 좁은 띠가 어긋난다.
 """
 
 from __future__ import annotations
@@ -119,6 +122,8 @@ class Materials:
     """시트 → 캔버스 크기 bool. 그 시트에 배정된 영역."""
     band: dict[int, np.ndarray]
     """시트 → 노출 띠 (영역과 겹치지 않는 부분)."""
+    support: dict[int, np.ndarray]
+    """시트 → 지지대 (영역 · 띠와 겹치지 않는 부분)."""
     frame: np.ndarray
     """모든 시트 공통 — 그림 테두리 띠 ∪ 여백."""
     pair_band: dict[tuple[int, int], np.ndarray]
@@ -133,7 +138,7 @@ class Materials:
         return sorted(self.region)
 
     def material(self, k: int) -> np.ndarray:
-        return self.region[k] | self.band[k] | self.frame
+        return self.region[k] | self.band[k] | self.support[k] | self.frame
 
 
 def _pad(mask: np.ndarray, m: int, value: bool = False) -> np.ndarray:
@@ -145,12 +150,17 @@ def sheet_materials(
     sheet: Mapping[int, int],
     z_mm: Mapping[int, float],
     canvas: Canvas,
+    *,
+    support_px: float | None = None,
 ) -> Materials:
-    """시트별 종이 모양. 띠 폭은 z 간격과 ``CFG.viewing`` θ 로 정한다 (``print_sheet.band_widths_from_z``)."""
+    """시트별 종이 모양. 띠 폭은 z 간격과 ``CFG.viewing`` θ 로 정한다 (``print_sheet.band_widths_from_z``).
+
+    ``support_px``: 지지대 폭 [px]. 기본 ``CFG.w_min_px`` (인쇄 · 도면과 같다), 0 이면 지지대 없이.
+    """
     from paper_theater.geometry.drawing import frame_band
     from paper_theater.graph.adjacency import build_adjacency
     from paper_theater.pixel.band import compute_exposure_band
-    from paper_theater.pixel.print_sheet import band_widths_from_z
+    from paper_theater.pixel.print_sheet import band_widths_from_z, support_masks
 
     labels = np.asarray(labels)
     m = canvas.margin_px
@@ -171,11 +181,18 @@ def sheet_materials(
         n = adj.get((front, back), adj.get((back, front), 0))
         pair_len[(front, back)] = float(n) * canvas.mm_per_px
         band[int(bs)] |= b
+    band = {k: band[k] & ~region[k] for k in sheets}
+    sup = support_masks(labels, sheet, support_px=support_px)
+    support = {
+        k: sup.get(k, np.zeros(labels.shape, bool)) & ~region[k] & ~band[k]
+        for k in sheets
+    }
     frame = _pad(frame_band(labels.shape), m, True)
     return Materials(
         canvas,
         {k: _pad(v, m) for k, v in region.items()},
-        {k: _pad(band[k] & ~region[k], m) for k in sheets},
+        {k: _pad(v, m) for k, v in band.items()},
+        {k: _pad(v, m) for k, v in support.items()},
         frame,
         pair_band,
         pair_sheet,
@@ -194,7 +211,7 @@ def measure_prints(
 
     - 영역: 시트마다 다른 옅은 단색 (앞일수록 밝다). 검정 띠와 헷갈리지 않게 어둡게 하지 않는다.
     - 노출 띠: 검정 단색.
-    - 프레임 · 여백: 아주 옅은 회색. 맨 앞 시트 여백에만 마커.
+    - 지지대 · 프레임 · 여백: 아주 옅은 회색 (띠 검출에 안 걸린다). 맨 앞 시트 여백에만 마커.
     - 종이 밖 (잘라낼 곳): 흰색, ``outline`` 이면 재료 경계에 회색 선 (자를 자리).
     """
     import cv2
@@ -206,7 +223,7 @@ def measure_prints(
     for k in mat.sheets:
         reg = _upsample(mat.region[k], up)
         bnd = _upsample(mat.band[k], up)
-        frm = _upsample(mat.frame, up)
+        frm = _upsample(mat.frame | mat.support[k], up)
         img = np.full(reg.shape, 255, np.uint8)
         img[frm] = 240
         img[reg] = int(230 - 45 * k / max(n - 1, 1))

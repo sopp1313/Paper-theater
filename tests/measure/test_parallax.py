@@ -80,6 +80,22 @@ def test_materials_and_prints():
     assert prints[0].shape == (canvas.size_px[0] * UP, canvas.size_px[1] * UP)
 
 
+def test_supports_hold_floating_piece():
+    """떠 있는 조각 (시트 1 의 작은 네모가 다른 시트 영역에 둘러싸임) 에 지지대가 붙고, 옅게 인쇄된다."""
+    labels, sheet, z = toy()
+    canvas = Canvas.for_labels(labels.shape, S)
+    mat = sheet_materials(labels, sheet, z, canvas)
+    assert mat.support[0].any()  # 맨 앞 시트 (작은 네모) 는 프레임에 닿지 않는다
+    for k in mat.sheets:
+        assert not (mat.support[k] & (mat.region[k] | mat.band[k])).any()
+        assert (mat.material(k) >= mat.support[k]).all()
+    prints = measure_prints(mat, up=UP)
+    sup = np.repeat(np.repeat(mat.support[0], UP, 0), UP, 1)
+    assert (prints[0][sup] >= 240).all()  # 띠 검출 문턱보다 훨씬 밝다
+    none = sheet_materials(labels, sheet, z, canvas, support_px=0)
+    assert not any(v.any() for v in none.support.values())
+
+
 def test_predict_view_shifts_back_sheets():
     labels, sheet, z = toy()
     mat = sheet_materials(labels, sheet, z, Canvas.for_labels(labels.shape, S))

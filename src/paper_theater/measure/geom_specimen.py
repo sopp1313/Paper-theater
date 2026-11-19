@@ -271,6 +271,9 @@ class PlanRow:
     rep: int
     filename: str
     predicted_band_mm: float
+    placement: int
+    """카메라 배치 번호 (1부터). 바뀌면 카메라를 치웠다가 θ 표시에 다시 놓는다 — 같은 θ 가 이어져도.
+    E4 회귀의 독립 단위 (군집) 다 (``measure.geom_fit.fit_geom``)."""
     done: str = field(default="")
 
 
@@ -282,30 +285,45 @@ def geom_plan(
     reps=REPS,
     block_theta: bool = True,
 ) -> list[PlanRow]:
-    """E4 촬영 순서. 기본은 θ 블록 순서와 블록 안 (g, 회차) 순서를 모두 무작위로 (사전등록 E4 「표본」).
+    """E4 촬영 순서 (사전등록 E4 「표본」, 변경 기록 2026-11-19).
 
-    ``block_theta=False`` 면 72 조합 전체를 섞는다. 같은 시드면 같은 순서다.
+    기본은 (회차, θ) 블록: 회차마다 θ 블록 순서를 따로 섞고, 블록 안에서 g 순서를 섞는다. 블록마다
+    카메라를 다시 놓으므로 (4 × 3 = 12번) 회차가 카메라 배치까지 포함한 진짜 반복이 된다. θ 블록만 두고
+    회차를 그 안에 섞으면 카메라를 4번만 놓아, 배치 각도 오차를 같은 θ 의 18점이 모두 나눠 갖는다.
+
+    ``block_theta=False`` 면 72 조합 전체를 섞는다 (θ 가 바뀔 때마다 배치). 같은 시드면 같은 순서다.
     """
     rng = random.Random(seed)
     if block_theta:
-        thetas = list(thetas_deg)
-        rng.shuffle(thetas)
         combos = []
-        for t in thetas:
-            block = [(g, t, r) for g in gaps_mm for r in reps]
-            rng.shuffle(block)
-            combos += block
+        for r in reps:
+            thetas = list(thetas_deg)
+            rng.shuffle(thetas)
+            for t in thetas:
+                block = [(g, t, r) for g in gaps_mm]
+                rng.shuffle(block)
+                combos += block
     else:
         combos = [(g, t, r) for t in thetas_deg for g in gaps_mm for r in reps]
         rng.shuffle(combos)
-    return [
-        PlanRow(
-            order=k + 1,
-            g_mm=float(g),
-            theta_deg=float(t),
-            rep=int(r),
-            filename=plan_filename(g, t, r),
-            predicted_band_mm=round(g * math.tan(math.radians(t)), 4),
+    rows = []
+    placement = 0
+    for k, (g, t, r) in enumerate(combos):
+        prev = combos[k - 1] if k else None
+        if block_theta:
+            new = prev is None or (prev[1], prev[2]) != (t, r)
+        else:
+            new = prev is None or prev[1] != t
+        placement += new
+        rows.append(
+            PlanRow(
+                order=k + 1,
+                g_mm=float(g),
+                theta_deg=float(t),
+                rep=int(r),
+                filename=plan_filename(g, t, r),
+                predicted_band_mm=round(g * math.tan(math.radians(t)), 4),
+                placement=placement,
+            )
         )
-        for k, (g, t, r) in enumerate(combos)
-    ]
+    return rows

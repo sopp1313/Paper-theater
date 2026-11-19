@@ -4,14 +4,17 @@
     python scripts/r4/pvr_prepare.py p035_object_cc0
     python scripts/r4/pvr_prepare.py p035_object_cc0 --z-json data/out/r4/pair_z/p035_object_cc0.json --theta 20
 
-입력: ``data/out/pipeline/<id>/`` 의 labels.npy · assignment.json · z.json (``run_pipeline.py``).
+입력: ``data/out/pipeline/<id>/`` 의 labels_drawing.npy · assignment.json · z.json (``run_pipeline.py``).
+labels_drawing.npy 는 도면 · 인쇄 단계가 쓴 (매팅한) 라벨맵이다. 매팅 전 labels.npy 는 경계가 조금 달라
+띠가 0.2 mm 정도인 쌍은 어긋나므로 쓰지 않는다 (이 파일이 없던 때의 관통 결과는 다시 돌릴 것).
 ``--z-json`` 을 주면 그 z 를 쓴다 — 쌍별 배치 (이슈 C) 결과를 넣는 자리다.
 
 할 일
     1. z 를 상자 슬롯 (기본 2 mm 간격) 으로 반올림한다 (``measure.parallax.slot_z``). 띠 폭과 예측은
        **반올림된 z** 로 다시 계산한다 — 실물이 놓이는 자리가 그것이라서다.
-    2. 시트마다 측정용 인쇄 그림: 영역은 옅은 단색, 노출 띠는 검정, 맨 앞 시트 여백에 마커
-       (``measure.parallax.measure_prints``). 회색 선이 자를 자리다.
+    2. 시트마다 측정용 인쇄 그림: 영역은 옅은 단색, 노출 띠는 검정, 지지대 · 프레임은 아주 옅은 회색,
+       맨 앞 시트 여백에 마커 (``measure.parallax.measure_prints``). 회색 선이 자를 자리다. 지지대는
+       인쇄 · 도면과 같은 폭 (``--support-px``, 기본 ``CFG.w_min_px``) 이라 떠 있는 조각도 붙어 있다.
     3. θ · 카메라 거리에서 맨 앞 평면에 보일 노출 띠를 예측한다 (``measure.parallax.predict_view``).
 
 산출 (``data/out/r4/pvr/<id>/``): sheet_NN.{png,pdf} (실제 크기), predicted_band.npy, predicted_view.png,
@@ -76,6 +79,12 @@ def main() -> int:
     ap.add_argument("--pitch", type=float, default=2.0, help="상자 슬롯 간격 [mm]")
     ap.add_argument("--margin", type=float, default=20.0, help="마커 여백 [mm]")
     ap.add_argument(
+        "--support-px",
+        type=float,
+        default=None,
+        help="지지대 폭 [px]. 기본 CFG.w_min_px (인쇄 · 도면과 같게), 0 이면 없음",
+    )
+    ap.add_argument(
         "--up", type=int, default=3, help="인쇄 해상도 배수 (작업 해상도 × up)"
     )
     ap.add_argument("--out", type=Path, default=None)
@@ -84,12 +93,13 @@ def main() -> int:
     from PIL import Image
 
     src = args.pipeline_dir / args.image_id
-    for name in ("labels.npy", "assignment.json", "z.json"):
+    for name in ("labels_drawing.npy", "assignment.json", "z.json"):
         if not (src / name).exists():
             raise SystemExit(
-                f"입력이 없다: {src / name} — run_pipeline.py 를 먼저 돌릴 것"
+                f"입력이 없다: {src / name} — run_pipeline.py 를 (다시) 돌릴 것"
+                " (labels_drawing.npy 는 drawings 단계가 쓴다, --reuse 로 분할 · 깊이는 다시 쓴다)"
             )
-    labels = np.load(src / "labels.npy")
+    labels = np.load(src / "labels_drawing.npy")
     sheet = {
         int(k): int(v)
         for k, v in json.loads(
@@ -105,7 +115,8 @@ def main() -> int:
     slots = slot_z(z_mm, args.pitch)
     z_slot = {k: zs for k, (_n, zs) in slots.items()}
     canvas = Canvas.for_labels(labels.shape, CFG.s_mm_per_px, args.margin)
-    mat = sheet_materials(labels, sheet, z_slot, canvas)
+    support_px = CFG.w_min_px if args.support_px is None else args.support_px
+    mat = sheet_materials(labels, sheet, z_slot, canvas, support_px=support_px)
     out = args.out or CFG.data_out_dir / "r4" / "pvr" / args.image_id
     out.mkdir(parents=True, exist_ok=True)
 
@@ -120,11 +131,13 @@ def main() -> int:
 
     doc = {
         "imageId": args.image_id,
+        "labelsSource": str(src / "labels_drawing.npy"),
         "zSource": str(z_path),
         "theta_deg": args.theta,
         "distance_mm": args.distance,
         "pitch_mm": args.pitch,
         "up": args.up,
+        "support_px": support_px,
         "canvas": {
             "shape": list(canvas.shape),
             "mm_per_px": canvas.mm_per_px,

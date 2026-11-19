@@ -29,7 +29,7 @@ E4 는 이 식이 실물 종이에서 맞는지 잰다.
 
 ```
 python scripts/r4/make_geom_specimen.py        # → data/out/r4/specimen/ (geom_front · geom_back · layout.json)
-python scripts/r4/geom_plan.py                 # → data/out/r4/geom_plan.csv (72장 순서, 시드 20261115)
+python scripts/r4/geom_plan.py                 # → data/out/r4/geom_plan.csv (72장 순서 · 카메라 배치 12번, 시드 20261115)
 ```
 
 - PDF 를 **「실제 크기 (100 %)」** 로 인쇄한다. 「용지에 맞춤」 을 끈다.
@@ -70,7 +70,9 @@ python scripts/r4/geom_plan.py                 # → data/out/r4/geom_plan.csv (
 
 ## 6. E4 촬영 순서
 
-1. `geom_plan.csv` 를 인쇄해 옆에 둔다. θ 블록 순서대로 카메라를 옮긴다 (블록은 4번만 옮긴다).
+1. `geom_plan.csv` 를 인쇄해 옆에 둔다. **`placement` 가 바뀔 때마다 삼각대를 원호에서 들어냈다가 그 θ 표시에
+   다시 놓고**, 높이 · 방향을 다시 맞춘다 (12번). 이어지는 두 블록의 θ 가 같아도 다시 놓는다 — 회차마다
+   카메라 배치 오차가 새로 생겨야 회차가 독립 반복이 된다 (사전등록 E4 「표본」 · 「4」).
 2. 줄마다 뒤 시트를 그 g 슬롯 (슬롯 번호 = g / 2) 에 꽂고, 정렬 눈금을 확인하고, 찍는다.
 3. 사진을 `filename` 이름으로 바꿔 `data/raw/r4_geom/` 에 둔다 (커밋 안 함, 드라이브 공유). `done` 칸에 표시한다.
 4. 72장을 다 찍으면:
@@ -84,6 +86,8 @@ python scripts/r4/analyze_geom.py      # → data/out/r4/geom_result.json, 판�
 - `missing` · `no_markers` 는 같은 조건으로 다시 찍는다 (사전등록 E4 6).
 - `low_contrast` · `no_edge` (마커는 찾았는데 띠 측정 실패) 는 빼지 않는다. 확인 이미지를 보고 손으로 잰 값을
   `data/out/r4/geom_manual.csv` (열 `filename,measured_mm`) 에 적고 `analyze_geom.py` 를 다시 돌린다.
+- `analyze_geom.py` 는 실용 범위 ε (`measure/geom_fit.py` `SLOPE_EPS` · `INTERCEPT_EPS`, 사전등록 E4 「5」) 가
+  비어 있으면 판정하지 않는다. 측정 전에 팀이 정해 둔다.
 - 판정 결과를 `preregistration.md` E4 「결과」 칸에 옮긴다 (기준 커밋과 다른 커밋).
 
 측정 방법: 뒤 시트 마커로 사진을 뒤 시트 평면 mm 좌표 (10 px/mm) 로 펴고, 잉크 양을 가로 2 mm (체커 주기)
@@ -93,15 +97,16 @@ python scripts/r4/analyze_geom.py      # → data/out/r4/geom_result.json, 판�
 ## 7. 예측 대 실물 1쌍
 
 ```
+python scripts/run_pipeline.py <사진 id> --reuse   # labels_drawing.npy (도면 · 인쇄와 같은 매팅한 라벨맵) 가 없으면
 python scripts/r4/pvr_prepare.py <사진 id> [--z-json <쌍별 배치 z>] [--theta 20]
 #   → data/out/r4/pvr/<id>/ sheet_NN.{png,pdf}, predicted_view.png, prepare.json, 조립표 (화면)
 python scripts/r4/pvr_compare.py <사진 id> --photo data/raw/r4_pvr/<사진>.jpg
 #   → compare_<사진>.json (IoU, 정밀도 · 재현율, 쌍별 띠 폭), overlay_<사진>.png
 ```
 
-1. `sheet_NN.pdf` 를 실제 크기로 인쇄한다. 영역은 옅은 단색, **노출 띠는 검정**, 회색 선이 자를 자리다.
-   맨 앞 시트 (`sheet_00`) 의 여백 (마커 4개, id 10~13) 은 자르지 않는다.
-2. 회색 선을 따라 시트마다 오려낸다. 프레임 (테두리 5 mm) 과 여백은 남긴다.
+1. `sheet_NN.pdf` 를 실제 크기로 인쇄한다. 영역은 옅은 단색, **노출 띠는 검정**, 지지대 · 프레임은 아주 옅은
+   회색, 회색 선이 자를 자리다. 맨 앞 시트 (`sheet_00`) 의 여백 (마커 4개, id 10~13) 은 자르지 않는다.
+2. 회색 선을 따라 시트마다 오려낸다. 프레임 (테두리 5 mm) 과 여백, 지지대는 남긴다 (떠 있는 조각이 지지대로 붙어 있다).
 3. 조립표의 슬롯에 꽂는다. z 는 2 mm 슬롯으로 반올림되고, 예측도 반올림된 z 로 계산한다.
 4. 카메라를 그림 가운데에서 400 mm, 오른쪽 θ (기본 20°) 에 두고 마커 4개가 다 보이게 찍는다. 상자 안쪽
    (구멍으로 보이는 곳) 은 흰색 · 옅은 색이어야 한다 — 검정이면 띠로 잘못 센다.
@@ -111,5 +116,6 @@ python scripts/r4/pvr_compare.py <사진 id> --photo data/raw/r4_pvr/<사진>.jp
 가 나오면 그 z 를 `--z-json` 으로 넣는다. 그 전에는 사진 id 를 직접 준다.
 
 측정 방법 · 한계: 사진을 맨 앞 시트 마커로 펴고, 종이 흰색의 45 % 보다 어두운 곳을 띠로 본다
-(`measure.parallax.detect_band`). 쌍별 띠 폭은 행마다 가로 폭의 중앙값이다 (시차가 가로라서). 지지대는
-측정용 인쇄에 넣지 않는다.
+(`measure.parallax.detect_band`). 쌍별 띠 폭은 행마다 가로 폭의 중앙값이다 (시차가 가로라서). 라벨맵 · 띠 ·
+지지대는 인쇄 · 도면 단계와 같다 (`labels_drawing.npy`, `print_sheet.band_masks` · `support_masks`). 지지대는
+옅게 인쇄되어 띠로 잡히지 않고, 예측에서는 뒤 시트를 가리는 종이로 센다.

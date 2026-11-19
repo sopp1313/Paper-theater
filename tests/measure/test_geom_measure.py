@@ -104,9 +104,14 @@ def test_plan_complete_and_reproducible():
     assert len(combos) == 72
     assert [r.filename for r in rows] == [r.filename for r in geom_plan()]
     assert [r.filename for r in rows] != [r.filename for r in geom_plan(seed=1)]
-    # θ 블록: θ 가 바뀌는 횟수 = 3
-    thetas = [r.theta_deg for r in rows]
-    assert sum(a != b for a, b in pairwise(thetas)) == 3
+    # (회차, θ) 블록 12개 = 카메라 배치 12번, 블록 안은 같은 θ · 회차에 g 6개
+    assert [r.placement for r in rows] == sorted(r.placement for r in rows)
+    assert {r.placement for r in rows} == set(range(1, 13))
+    for p in range(1, 13):
+        block = [r for r in rows if r.placement == p]
+        assert len({(r.theta_deg, r.rep) for r in block}) == 1
+        assert sorted(r.g_mm for r in block) == [2, 4, 6, 8, 10, 12]
+    assert sum(a.rep != b.rep for a, b in pairwise(rows)) == 2
     assert plan_filename(6, 20, 2) == "geom_g06_t20_r2.jpg"
     r = next(r for r in rows if r.g_mm == 12 and r.theta_deg == 30)
     assert r.predicted_band_mm == pytest.approx(

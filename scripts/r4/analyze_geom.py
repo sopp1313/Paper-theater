@@ -13,8 +13,10 @@
       (``geom_check/``) 를 보고 손으로 잰 값을 ``geom_manual.csv`` (열: ``filename,measured_mm``) 에 적으면
       그 값을 쓰고 ``manual`` 로 센다. 값이 없으면 판정하지 않는다.
 
-판정 규칙은 ``measure.geom_fit.geom_verdict`` = 사전등록 E4 「5. 판정 규칙」. 결과 칸은 이 파일 숫자를 보고
-사람이 채운다 (기준 커밋과 다른 커밋).
+판정 규칙은 ``measure.geom_fit`` = 사전등록 E4 「5. 판정 규칙」. 주 구간은 카메라 배치 (``placement`` 열,
+없으면 (θ, 회차)) 군집 강건 구간이다. 실용 범위 ε 는 ``geom_fit.SLOPE_EPS`` · ``INTERCEPT_EPS`` (사전등록에
+측정 전에 정한 값) 이고, 정해지지 않았으면 판정하지 않는다. 결과 칸은 이 파일 숫자를 보고 사람이 채운다
+(기준 커밋과 다른 커밋).
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from paper_theater.config import CFG
+from paper_theater.measure import geom_fit
 from paper_theater.measure.geom_fit import fit_geom
 
 R4 = CFG.data_out_dir / "r4"
@@ -42,6 +45,13 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=R4 / "geom_result.json")
     ap.add_argument("--allow-incomplete", action="store_true")
     args = ap.parse_args()
+
+    if geom_fit.SLOPE_EPS is None or geom_fit.INTERCEPT_EPS is None:
+        print(
+            "실용 범위 ε 가 정해지지 않았다. 사전등록 E4 「5. 판정 규칙」 에 ε_b · ε_a 를 측정 전에 정하고"
+            " src/paper_theater/measure/geom_fit.py 의 SLOPE_EPS · INTERCEPT_EPS 에 같은 값을 적을 것"
+        )
+        return 1
 
     with args.measure.open(encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
@@ -83,6 +93,9 @@ def main() -> int:
         [float(r["predicted_mm"]) for r in ok],
         [float(r["measured_mm"]) for r in ok],
         [float(r["theta_deg"]) for r in ok],
+        cluster=[r.get("placement") or f"t{r['theta_deg']}_r{r['rep']}" for r in ok],
+        slope_eps=geom_fit.SLOPE_EPS,
+        intercept_eps=geom_fit.INTERCEPT_EPS,
     )
     doc = {
         "experiment": "E4",
@@ -98,6 +111,8 @@ def main() -> int:
                 "filename": r["filename"],
                 "g_mm": float(r["g_mm"]),
                 "theta_deg": float(r["theta_deg"]),
+                "rep": int(r["rep"]),
+                "placement": r.get("placement") or None,
                 "predicted_mm": float(r["predicted_mm"]),
                 "measured_mm": float(r["measured_mm"]),
                 "manual": r["status"] == "manual",
@@ -112,13 +127,21 @@ def main() -> int:
         newline="\n",
     )
 
-    lo, hi = fit.slope_ci
-    a0, a1 = fit.intercept_ci
+    def iv(c):
+        return f"[{c[0]:.4f}, {c[1]:.4f}]"
+
     print(
-        f"n = {fit.n} (손으로 잰 사진 {n_manual}){'' if complete else ' — 사후 분석 (72장 미만)'}"
+        f"n = {fit.n}, 카메라 배치 {fit.n_clusters} (손으로 잰 사진 {n_manual})"
+        f"{'' if complete else ' — 사후 분석 (72장 미만)'}"
     )
     print(
-        f"기울기 {fit.slope:.4f} [{lo:.4f}, {hi:.4f}] · 절편 {fit.intercept:.4f} mm [{a0:.4f}, {a1:.4f}] · R² {fit.r2:.4f}"
+        f"기울기 {fit.slope:.4f} {iv(fit.slope_ci)} ({fit.slope_status}, ε_b {fit.slope_eps:g}) · "
+        f"절편 {fit.intercept:.4f} mm {iv(fit.intercept_ci)} ({fit.intercept_status}, ε_a {fit.intercept_eps:g}) "
+        f"· 구간 {fit.ci_method} · R² {fit.r2:.4f}"
+    )
+    print(
+        f"  보조 OLS: 기울기 {iv(fit.slope_ci_ols)} · 절편 {iv(fit.intercept_ci_ols)}  "
+        f"HC3: 기울기 {iv(fit.slope_ci_hc3)} · 절편 {iv(fit.intercept_ci_hc3)}"
     )
     print(f"θ = 0 평균 {fit.offset0_mean_mm:.4f} mm (SD {fit.offset0_sd_mm:.4f})")
     print(

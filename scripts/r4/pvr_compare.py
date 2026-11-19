@@ -67,8 +67,10 @@ def main() -> int:
     theta = prep["theta_deg"] if args.theta is None else args.theta
     dist = prep["distance_mm"] if args.distance is None else args.distance
     up = int(prep["up"])
+    # prepare.json 에 없으면 (지지대를 넣기 전 산출) 지지대 없이 인쇄된 것이다
+    support_px = float(prep.get("support_px", 0.0))
 
-    mat = sheet_materials(labels, sheet, z_slot, canvas)
+    mat = sheet_materials(labels, sheet, z_slot, canvas, support_px=support_px)
     ppm = up / canvas.mm_per_px
     try:
         rect = rectify(read_gray(args.photo), canvas.markers(), canvas.size_mm, ppm)
