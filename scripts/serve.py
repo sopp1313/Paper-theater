@@ -3,8 +3,22 @@
 
     python scripts/serve.py                     # http://127.0.0.1:8000
     python scripts/serve.py --port 8001 --print-inpainter telea
+    python scripts/serve.py --max-queue 3 --keep-hours 24     # 공개 서버 (deploy/paper-theater.service)
 
 의존성 없이 표준 라이브러리만 쓴다. 파이프라인은 한 번에 하나씩 돈다 (모델 메모리 때문에, 나머지는 줄을 선다).
+기본 주소는 127.0.0.1 이다. 공개 배포에서는 Caddy 가 HTTPS 로 받아 ``/api/*`` 만 여기로 넘긴다 (docs/deploy.md).
+
+공개용 제한
+    대기열 상한 ``--max-queue`` (기본 3): 기다리는 작업 (queued) 이 상한만큼 있으면 POST 가 503 + 한국어 error.
+                                           처리 중인 1개는 세지 않는다.
+    결과 정리 ``--keep-hours`` (기본 0 = 지우지 않는다. 공개 서버 유닛은 24): 0 보다 크면 서버를 시작할 때와
+                                           작업이 끝날 때마다
+                                           ``data/out/uploads`` · ``data/out/pipeline`` 에서 이름이 업로드 작업 id
+                                           (``u`` + 16진 12자리) 인 폴더 중 마지막 수정이 그보다 오래된 것을 지운다.
+                                           대기 · 처리 중인 작업과 다른 이름의 폴더 (data/raw 사진의 결과 등) 는 건드리지 않는다.
+
+작업 목록은 메모리에만 있다. 서버를 다시 시작하면 대기 · 처리 중이던 작업은 사라진다 (돌던 run_pipeline 도
+함께 끝난다). 이미 끝난 작업은 결과 폴더가 남아 있는 동안 ``pipeline_report.json`` 으로 다시 읽힌다.
 
 API
     POST /api/jobs?name=<파일명>       요청 본문 = 사진 바이트 (jpg · png). → {"id": ...}
@@ -13,6 +27,8 @@ API
     GET  /api/jobs/<id>/files/<파일>    index.json · graph.json · centroids.json · photo.jpg · assign.json · place.json · validity.json ·
                                        sheet_NN.svg · base.svg · side_wall.svg · print_NN.png
     GET  /api/jobs/<id>/download.zip   절단 SVG + 인쇄 PNG 묶음
+    GET  /api/status                   {running, queued, maxQueue, keepHours} — 지금 처리 · 대기 중인 작업 수
+                                       (deploy/update.sh 가 재시작 전에 확인한다)
 
 작업 폴더: 사진 ``data/out/uploads/<id>/<id>.<ext>``, 결과 ``data/out/pipeline/<id>/`` (커밋하지 않는다).
 웹 개발 서버 (``npm run dev`` in web/) 는 ``/api`` 를 이 서버로 넘긴다 (web/vite.config.ts).
@@ -26,12 +42,15 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
+import time
 import zipfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -56,7 +75,10 @@ TYPES = {
     ".jpg": "image/jpeg",
 }
 
+QUEUE_FULL = "지금은 기다리는 사진이 많아요. 몇 분 뒤에 다시 올려 주세요."
+
 _run_lock = threading.Lock()  # 파이프라인은 한 번에 하나
+_jobs_lock = threading.Lock()  # _jobs 를 읽고 쓰는 쪽 (대기열 상한 검사와 등록을 한 번에)
 _jobs: dict[str, dict] = {}  # id → {"state": queued|running|done|failed, "error": str|None}
 
 
@@ -64,9 +86,79 @@ def _env() -> dict:
     return {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PYTHONIOENCODING": "utf-8"}
 
 
-def _run_job(job_id: str, photo: Path, extra: list[str]) -> None:
+def counts() -> dict[str, int]:
+    """대기 · 처리 중인 작업 수."""
+    with _jobs_lock:
+        states = [j["state"] for j in _jobs.values()]
+    return {"running": states.count("running"), "queued": states.count("queued")}
+
+
+def admit(max_queue: int) -> str | None:
+    """대기열에 자리가 있으면 새 작업 id 를 ``queued`` 로 등록해 돌려준다. 꽉 찼으면 None.
+
+    상한은 기다리는 작업 (queued) 수다. 처리 중인 하나는 세지 않는다.
+    """
+    with _jobs_lock:
+        waiting = sum(j["state"] == "queued" for j in _jobs.values())
+        if waiting >= max_queue:
+            return None
+        job_id = "u" + secrets.token_hex(6)
+        _jobs[job_id] = {"state": "queued", "error": None}
+        return job_id
+
+
+def stale_job_dirs(
+    roots: Iterable[Path], keep_seconds: float, now: float, active: Iterable[str] = ()
+) -> list[Path]:
+    """지울 업로드 작업 폴더. 이름이 ``JOB_RE`` (u + 16진 12자리) 인 폴더만 본다.
+
+    마지막 수정이 ``keep_seconds`` 보다 오래됐고 ``active`` (대기 · 처리 중 id) 가 아닌 것.
+    심볼릭 링크 · 파일 · 다른 이름은 고르지 않는다.
+    """
+    active = set(active)
+    out = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for d in sorted(root.iterdir()):
+            if not JOB_RE.match(d.name) or d.name in active:
+                continue
+            if d.is_symlink() or not d.is_dir():
+                continue
+            if now - d.stat().st_mtime > keep_seconds:
+                out.append(d)
+    return out
+
+
+def cleanup(keep_hours: float) -> list[Path]:
+    """오래된 업로드 작업 폴더를 지우고, 지운 작업은 메모리 목록에서도 뺀다. ``keep_hours <= 0`` 이면 끈다."""
+    if keep_hours <= 0:
+        return []
+    with _jobs_lock:
+        active = {i for i, j in _jobs.items() if j["state"] in ("queued", "running")}
+    gone = stale_job_dirs((UPLOAD_DIR, PIPELINE_DIR), keep_hours * 3600, time.time(), active)
+    for d in gone:
+        shutil.rmtree(d, ignore_errors=True)
+    with _jobs_lock:
+        for d in gone:
+            if _jobs.get(d.name, {}).get("state") in ("done", "failed"):
+                del _jobs[d.name]
+    if gone:
+        print(f"정리: {keep_hours:g} 시간 지난 작업 폴더 {len(gone)}개를 지웠다", flush=True)
+    return gone
+
+
+def _run_job(job_id: str, photo: Path, extra: list[str], keep_hours: float = 0) -> None:
+    try:
+        _run_one(job_id, photo, extra)
+    finally:
+        cleanup(keep_hours)
+
+
+def _run_one(job_id: str, photo: Path, extra: list[str]) -> None:
     with _run_lock:
-        _jobs[job_id]["state"] = "running"
+        with _jobs_lock:
+            _jobs[job_id]["state"] = "running"
         cmd = [sys.executable, str(ROOT / "scripts" / "run_pipeline.py"), str(photo), *extra]
         out = PIPELINE_DIR / job_id
         out.mkdir(parents=True, exist_ok=True)
@@ -76,8 +168,17 @@ def _run_job(job_id: str, photo: Path, extra: list[str]) -> None:
             ).returncode
         # 종료 코드 1 은 계약 불일치가 있다는 뜻이다. 결과 파일이 있으면 보여 준다.
         done = (out / "index.json").is_file()
-        _jobs[job_id]["state"] = "done" if done else "failed"
-        _jobs[job_id]["error"] = None if done else f"파이프라인이 중간에 멈췄다 (종료 코드 {code})"
+        with _jobs_lock:
+            _jobs[job_id]["state"] = "done" if done else "failed"
+            _jobs[job_id]["error"] = (
+                None if done else f"파이프라인이 중간에 멈췄다 (종료 코드 {code})"
+            )
+
+
+def _start(job_id: str, photo: Path, extra: list[str], keep_hours: float) -> None:
+    threading.Thread(
+        target=_run_job, args=(job_id, photo, extra, keep_hours), daemon=True
+    ).start()
 
 
 def _status(job_id: str) -> dict | None:
@@ -112,7 +213,7 @@ def _status(job_id: str) -> dict | None:
     }
 
 
-def make_handler(extra: list[str]):
+def make_handler(extra: list[str], max_queue: int = 3, keep_hours: float = 0):
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code, body: bytes, ctype="application/json", headers=None) -> None:
             self.send_response(code)
@@ -142,17 +243,27 @@ def make_handler(extra: list[str]):
             if ext not in PHOTO_EXTS:
                 return self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "jpg · png 만 받는다"})
             data = self.rfile.read(n)
-            job_id = "u" + secrets.token_hex(6)
-            d = UPLOAD_DIR / job_id
-            d.mkdir(parents=True)
-            photo = d / f"{job_id}{ext}"
-            photo.write_bytes(data)
-            _jobs[job_id] = {"state": "queued", "error": None}
-            threading.Thread(target=_run_job, args=(job_id, photo, extra), daemon=True).start()
+            job_id = admit(max_queue)
+            if job_id is None:
+                return self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": QUEUE_FULL})
+            try:
+                d = UPLOAD_DIR / job_id
+                d.mkdir(parents=True)
+                photo = d / f"{job_id}{ext}"
+                photo.write_bytes(data)
+            except OSError:
+                with _jobs_lock:
+                    _jobs.pop(job_id, None)
+                raise
+            _start(job_id, photo, extra, keep_hours)
             self._json(HTTPStatus.ACCEPTED, {"id": job_id})
 
         def do_GET(self) -> None:  # noqa: N802
             parts = urlparse(self.path).path.strip("/").split("/")
+            if parts == ["api", "status"]:
+                return self._json(
+                    HTTPStatus.OK, {**counts(), "maxQueue": max_queue, "keepHours": keep_hours}
+                )
             if len(parts) < 3 or parts[:2] != ["api", "jobs"] or not JOB_RE.match(parts[2]):
                 return self._json(HTTPStatus.NOT_FOUND, {"error": "없는 경로"})
             job_id = parts[2]
@@ -197,11 +308,32 @@ def main() -> int:
         default="lama",
         help="run_pipeline.py 의 인쇄 띠 인페인터 (기본 lama, 가중치 없는 상자는 telea)",
     )
+    ap.add_argument(
+        "--max-queue",
+        type=int,
+        default=3,
+        help="기다릴 수 있는 작업 수 (처리 중 1개 제외). 꽉 차면 POST 가 503 (기본 %(default)s)",
+    )
+    ap.add_argument(
+        "--keep-hours",
+        type=float,
+        default=0.0,
+        help="업로드 작업 폴더를 이 시간 뒤에 지운다. 0 이면 지우지 않는다"
+        " (기본 %(default)g = 지우지 않음, 공개 서버 유닛은 24)",
+    )
     args = ap.parse_args()
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    handler = make_handler(["--print-inpainter", args.print_inpainter])
+    cleanup(args.keep_hours)
+    handler = make_handler(
+        ["--print-inpainter", args.print_inpainter], args.max_queue, args.keep_hours
+    )
     srv = ThreadingHTTPServer((args.host, args.port), handler)
-    print(f"http://{args.host}:{args.port}  (업로드 → run_pipeline.py)", flush=True)
+    keep = f"{args.keep_hours:g} 시간" if args.keep_hours > 0 else "지우지 않음"
+    print(
+        f"http://{args.host}:{args.port}  (업로드 → run_pipeline.py, 대기 상한 {args.max_queue},"
+        f" 결과 보관 {keep})",
+        flush=True,
+    )
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
