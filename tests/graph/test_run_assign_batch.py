@@ -15,7 +15,12 @@ import pytest
 from paper_theater.config import CFG
 from paper_theater.graph.from_relation import graph_from_labels
 from paper_theater.pixel.merge import merge_regions
-from paper_theater.stages import resolve_stage, solve_assignment_curve
+from paper_theater.stages import (
+    REASSIGN_METRICS,
+    place_with_recheck,
+    resolve_stage,
+    solve_assignment_curve,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 FIX = ROOT / "tests" / "fixtures" / "v1"
@@ -181,17 +186,36 @@ def direct():
     g = graph_from_labels(m.labels, depth, image_id=SMALL)
     st = resolve_stage(g, m.labels, depth, split=False)
     a = solve_assignment_curve(st.graph, st.resolved, st.merge_groups, st.labels)
-    return g, a
+    pl = place_with_recheck(
+        a.sheet, st.resolved, st.merge_groups, st.graph, st.labels, K=a.cost.K
+    )
+    return g, a, pl
+
+
+def _final(a, pl) -> dict:
+    """최종 시트 맵 기준 배정 지표 (재배정했으면 재배정 배정, 아니면 첫 배정)."""
+    if pl.reassigned:
+        out = {k: pl.record[f"{k}_after"] for k in REASSIGN_METRICS}
+        out.update(total=pl.record["total_cost_after"], n_used=pl.record["n_sheets_after"])
+    else:
+        out = {k: a.chosen[k] for k in REASSIGN_METRICS}
+        out.update(total=a.found.total, n_used=len(set(a.sheet.values())))
+    return out
 
 
 def _check_row(row, curve, direct):
-    g, a = direct
+    g, a, pl = direct
     tags = {"category", "sample", "status", "failed_stage", "error", "time_limit_s"}
     missing = set(B.COLUMNS) - set(B.KEY) - tags - set(row)
     assert not missing
     assert row["K"] == a.cost.K
-    assert row["total"] == a.found.total
-    assert row["n_used"] == len(set(a.sheet.values()))
+    assert row["reassigned"] == int(pl.reassigned)
+    final = _final(a, pl)
+    for k in ("total", "n_used", "pair_cost", "depth_cost", "seam_cost"):
+        assert row[k] == final[k], k
+    for k in ("n_floating", "support_px", "width_px"):
+        assert row[k] == ("" if final[k] is None else final[k]), k
+    assert row["n_used"] == len(set(pl.sheet.values()))  # 최종 시트 맵
     assert row["n_vertices"] == len(g)
     assert len(curve) == CFG.max_sheets_by_thickness
     assert [c["total"] for c in curve] == [c["total"] for c in a.curve]
@@ -210,6 +234,24 @@ def test_run_one_greedy_matches_stages(direct):
     row, curve = B.run_one(labels, depth, SMALL, "greedy", 120.0)
     _check_row(row, curve, direct)
     assert row["cycle_proven"] == "" and row["cycle_lower_bound"] == ""
+
+
+def test_run_one_reassigned_rows_use_final_sheet_map(direct):
+    # 사전등록 E2 4-2 「기록 시점」: 재배정한 장의 배정 지표는 재배정 배정 (첫 배정이 아니다).
+    # curve.csv 는 첫 배정의 곡선 그대로
+    _, a, pl = direct
+    if not pl.reassigned:
+        pytest.skip(f"{SMALL}: 재배정이 일어나지 않았다")
+    labels, depth = _inputs()
+    row, curve = B.run_one(labels, depth, SMALL, "greedy", 120.0)
+    assert row["reassigned"] == 1 and row["place_ok"] == 1
+    assert row["total"] == pl.record["total_cost_after"]
+    assert row["n_used"] == pl.record["n_sheets_after"] == len(set(pl.sheet.values()))
+    for k in REASSIGN_METRICS:
+        v = pl.record[f"{k}_after"]
+        assert row[k] == ("" if v is None else v), k
+    assert row["z_max_mm"] == pl.record["z_max_mm"]  # 배치 지표와 같은 시트 맵
+    assert curve == [{**c, "seconds": curve[i]["seconds"]} for i, c in enumerate(a.curve)]
 
 
 def test_run_one_ilp(direct):

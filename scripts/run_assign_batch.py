@@ -19,6 +19,11 @@
     assign   stages.solve_assignment_curve                              준비 단계 포함, assign_s
     place    stages.place_with_recheck(K = 배정에서 고른 K)              재검사 포함, place_s
 
+배정 지표 (total · pair_cost · depth_cost · seam_cost · n_used · n_floating · support_px · width_px) 는
+**최종 시트 맵** 기준이다 (사전등록 E2 4-2 「기록 시점」) — 재검사로 재배정했으면 재배정 배정
+(``place_with_recheck`` 기록의 ``*_after``), 아니면 첫 배정. 배치 지표 (place_ok · z_max_mm ·
+K_after) 와 같은 시트 맵이다. curve.csv 는 첫 배정의 K 곡선 그대로.
+
 출력 — ``data/out/assign_batch/`` (커밋하지 않는다)
 
     rows.csv      한 줄 = (프리셋, 사진, 방법). 열은 ``COLUMNS`` (사전등록 E2 4-1 · 4-2 이름 그대로)
@@ -29,6 +34,10 @@
 이어 돌리기 — rows.csv 에 ``status = ok`` 인 줄은 건너뛰고, ``failed`` 인 줄은 다시 돈다 (새 결과로
 바꾼다). rows.csv · curve.csv 는 줄마다 통째로 다시 써서 실패한 줄을 지우고 ok 인 줄의 곡선만 남긴다.
 기존 파일의 열이 지금 스크립트와 다르면 섞지 않고 멈춘다.
+
+시간 재측정 — ``--out-name assign_batch_retime --ids …`` 처럼 산출 폴더 이름을 바꾸면 입력은 그대로
+``data/out`` 에서 읽고, 결과는 그 폴더에 새로 쓴다 (원래 ``assign_batch/rows.csv`` 는 건드리지 않는다).
+사전등록 E2 변경 기록 「시간 재측정」 규칙으로 고른 줄만 다시 잴 때 쓴다.
 
 병렬로 돌리지 않는다 — 시간 지표 (``cycles_s`` · ``assign_s`` · ``place_s``) 가 오염된다.
 """
@@ -152,6 +161,7 @@ def run_one(
     from paper_theater.pixel.merge import merge_regions
     from paper_theater.stages import (
         cycle_metrics,
+        REASSIGN_METRICS,
         place_with_recheck,
         resolve_stage,
         solve_assignment_curve,
@@ -188,8 +198,15 @@ def run_one(
     except Exception as e:
         raise StageError(stage, e) from e
 
-    chosen, rec = a.chosen, pl.record
+    rec = pl.record
     place_ok = not pl.stub
+    # 배정 지표는 최종 시트 맵 기준 (E2 4-2 「기록 시점」): 재배정했으면 재배정 배정, 아니면 첫 배정
+    if pl.reassigned:
+        final = {k: rec[f"{k}_after"] for k in REASSIGN_METRICS}
+        final.update(total=rec["total_cost_after"], n_used=rec["n_sheets_after"])
+    else:
+        final = {k: a.chosen[k] for k in REASSIGN_METRICS}
+        final.update(total=a.found.total, n_used=len(set(a.sheet.values())))
     row = {
         "n_vertices": g.nx.number_of_nodes(),
         "n_edges": g.nx.number_of_edges(),
@@ -205,14 +222,14 @@ def run_one(
         "cycle_lower_bound": "" if method != "ilp" else _blank(res.lower_bound),
         "cycles_s": round(cycles_s, 3),
         "K": a.cost.K,
-        "n_used": len(set(a.sheet.values())),
-        "total": a.found.total,
-        "pair_cost": chosen["pair_cost"],
-        "depth_cost": chosen["depth_cost"],
-        "seam_cost": chosen["seam_cost"],
-        "n_floating": _blank(chosen["n_floating"]),
-        "support_px": _blank(chosen["support_px"]),
-        "width_px": _blank(chosen["width_px"]),
+        "n_used": final["n_used"],
+        "total": final["total"],
+        "pair_cost": final["pair_cost"],
+        "depth_cost": final["depth_cost"],
+        "seam_cost": final["seam_cost"],
+        "n_floating": _blank(final["n_floating"]),
+        "support_px": _blank(final["support_px"]),
+        "width_px": _blank(final["width_px"]),
         # 배치 불가 (스텁 z) 면 배치 지표는 비운다 (E2 「6. 제외 기준」)
         "place_ok": int(place_ok),
         "z_max_mm": rec["z_max_mm"] if place_ok else "",
@@ -427,6 +444,11 @@ def main() -> int:
     )
     ap.add_argument("--out-root", default=None, help="입력 · 산출 루트 (기본 data/out)")
     ap.add_argument(
+        "--out-name",
+        default=None,
+        help=f"산출 폴더 이름 (기본 {OUT_NAME}). 시간 재측정은 다른 이름으로 — 원래 결과를 덮지 않는다",
+    )
+    ap.add_argument(
         "--summary-only", action="store_true", help="rows.csv 로 summary.json 만 다시 만든다"
     )
     args = ap.parse_args()
@@ -435,7 +457,7 @@ def main() -> int:
     from paper_theater.io.sources import load_categories
 
     out_root = Path(args.out_root) if args.out_root else CFG.data_out_dir
-    dst = out_root / OUT_NAME
+    dst = out_root / (args.out_name or OUT_NAME)
     dst.mkdir(parents=True, exist_ok=True)
     rows_path, curve_path = dst / "rows.csv", dst / "curve.csv"
     rows = read_csv(rows_path, COLUMNS)

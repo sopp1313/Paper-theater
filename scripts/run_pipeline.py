@@ -32,6 +32,8 @@
               비인접 간선이 있으면 그 간선을 빼고 한 번 다시 배정 · 배치한다. 기록: ``n_redundant`` ·
               ``redundant`` · ``reassigned`` · ``n_reviolated`` (뺀 간선이 새 배치에서 다시 겹치는 수, 고치지 않음).
               다시 배치가 안 되면 첫 결과를 그대로 쓰고 ``reassign_infeasible`` 에 적는다.
+              ``final`` 은 최종 시트 맵 기준 배정 지표 (사전등록 E2 4-2 「기록 시점」, assign 단계와 같은
+              키) — 재배정했으면 재배정 배정, 아니면 assign 단계 값. assign 단계 기록은 첫 배정이다.
     drawings  시트별 절단 SVG           geometry.drawing.build_sheet_drawings
     print     시트별 인쇄 그림          pixel.print_sheet.compose_sheet_prints (``--no-print`` 면 off)
     assembly  탭 · 바닥판 · 정합 검사   geometry.assembly.build_assembly
@@ -170,6 +172,7 @@ def run(photo: Path, args) -> Report:
     from paper_theater.pixel.merge import merge_regions
     from paper_theater.pixel.segment import check_contract, segment_image
     from paper_theater.stages import (
+        REASSIGN_METRICS,
         cycle_metrics,
         place_with_recheck,
         resolve_stage,
@@ -322,13 +325,17 @@ def run(photo: Path, args) -> Report:
         nums = sorted(set(full.values()))
         if nums != list(range(len(nums))):
             rep.mismatch("assign", f"시트 번호가 0..n-1 연속이 아니다: {nums}")
+        # 첫 배정 기준이다 — 재검사로 재배정하면 최종 시트 맵 기준 지표는 place 단계의 ``final``
         rec.update(K=cost.K, n_sheets=len(nums), total_cost=found.total)
         chosen = a.chosen
-        for k in ("pair_cost", "depth_cost", "seam_cost", "n_floating", "support_px", "width_px"):
+        for k in REASSIGN_METRICS:
             rec[k] = chosen[k]
         rec["curve"] = a.curve
         write_assignment(full)
         S["sheet"], S["K"] = full, cost.K
+        S["assign_metrics"] = {
+            k: rec[k] for k in ("n_sheets", "total_cost", *REASSIGN_METRICS)
+        }
 
     if "contracted" in S:
         rep.run("assign", assign)
@@ -342,6 +349,17 @@ def run(photo: Path, args) -> Report:
             S["sheet"], S["resolved"], S["groups"], S["graph"], S["labels"], K=S["K"]
         )
         rec.update(pl.record)
+        # 최종 시트 맵 기준 배정 지표 (E2 4-2 「기록 시점」). 키는 assign 단계와 같다
+        if pl.reassigned:
+            final = {k: pl.record[f"{k}_after"] for k in REASSIGN_METRICS}
+            final.update(
+                n_sheets=pl.record["n_sheets_after"], total_cost=pl.record["total_cost_after"]
+            )
+        else:
+            final = dict(S["assign_metrics"])
+        rec["final"] = {
+            k: final[k] for k in ("n_sheets", "total_cost", *REASSIGN_METRICS)
+        }
         if pl.stub:
             rep.mismatch("place", f"배치 불가 → 스텁 z 로 이어 감: {pl.infeasible}")
         if pl.reassign_infeasible is not None:
