@@ -69,3 +69,46 @@ def test_parallax_reveals_edges():
     )  # 비껴보면 같거나 더 보인다
     doc = side.to_doc()
     assert set(doc) >= {"visible0_frac", "visible_frac", "sheets", "band_mm2"}
+
+
+def detour_scene():
+    """배경 0 (맨 뒤) · 위 테두리에 닿은 세로 기둥 1 (맨 앞) · 기둥 오른쪽 옆의 작은 조각 2 (가운데 시트).
+
+    조각 2 는 위 · 오른쪽 테두리 어느 쪽으로 곧장 가도 배경 위 (가려 줄 것 없음) 를 지난다. 기둥 1 뒤로
+    돌아 올라가면 거의 다 숨는다.
+    """
+    labels = np.zeros((420, 560), np.int32)
+    labels[:300, 160:300] = 1
+    labels[230:260, 310:340] = 2
+    sheet = {0: 2, 1: 0, 2: 1}
+    z = {0: 0.0, 1: 7.0, 2: 14.0}
+    return labels, sheet, z
+
+
+def test_occluded_route_hides_support_and_keeps_piece_attached():
+    from scipy import ndimage
+
+    from paper_theater.geometry.drawing import frame_band
+    from paper_theater.pixel.print_sheet import band_masks, support_masks
+
+    labels, sheet, z = detour_scene()
+    straight = support_visibility(labels, sheet, z, route="straight")
+    routed = support_visibility(labels, sheet, z, route="occluded")
+    assert straight.visible_mm2 > 0
+    assert routed.visible_mm2 < 0.3 * straight.visible_mm2
+
+    # 조각 2 (시트 1) 가 지지대로 프레임에 이어진다
+    sup = support_masks(labels, sheet, z_mm=z, route="occluded")[1]
+    paper = (labels == 2) | band_masks(labels, sheet, z)[1] | frame_band(labels.shape)
+    comp, _ = ndimage.label(paper | sup)
+    assert comp[245, 325] == comp[0, 0] != 0
+
+
+def test_occluded_route_needs_z_and_known_route():
+    from paper_theater.pixel.print_sheet import support_paths
+
+    labels, sheet, z = detour_scene()
+    with pytest.raises(ValueError):
+        support_paths(labels, sheet, route="occluded")
+    with pytest.raises(ValueError):
+        support_paths(labels, sheet, z, route="zigzag")

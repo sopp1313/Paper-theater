@@ -11,8 +11,9 @@
   b 가 ``g·tanθ`` 만큼 드러난다 (``pixel.band``). 그 자리는 사진에서 a 가 덮고 있어 b 의 그림이 없으므로
   인페인팅으로 지어낸다 (``pixel.inpaint``). 띠 폭은 **두 시트의 실제 간격** z_b − z_a 로 쌍마다 정한다
   (``band.compute_band_width_px``) — 배치가 끝난 뒤라야 만들 수 있는 이유다.
-- **지지대**: 떠 있는 조각을 프레임 쪽에 잇는 직선 지지 (``graph.assign_local.SupportLength.segments``) 에
-  폭을 준 자리. 시트 k 의 빈 곳을 가로지르므로 **그 자리의 사진 그림** 을 칠한다 — 정면에서는 지지대 뒤
+- **지지대**: 떠 있는 조각을 프레임 쪽에 잇는 지지 경로 (:func:`support_paths`) 에 폭을 준 자리. 기본은
+  최소 신장 트리 직선 (``graph.assign_local.SupportLength.segments``), ``route="occluded"`` 면 앞 시트에
+  가려지는 쪽으로 돌아가는 최단 경로 (#197, 아래 「가림 경로」). 시트 k 의 빈 곳을 가로지르므로 **그 자리의 사진 그림** 을 칠한다 — 정면에서는 지지대 뒤
   (또는 앞) 에 실제로 보이는 그림과 같아서 눈에 덜 띈다. 앞 시트 영역 밑을 지나는 부분도 사진 그대로라,
   비껴보면 앞 물체 색의 가는 줄이 보일 수 있다 (띠처럼 지어내지 않는다 — 지지대는 영역이 아니라서).
 - **프레임**: 테두리 띠 (``geometry.drawing.frame_band``, w_f). 모든 시트에 들어가므로 사진 그대로 인쇄한다.
@@ -43,9 +44,25 @@ x ∈ [c·s, (c+1)·s] mm 를 덮으므로 (``geometry.drawing`` 「좌표와 �
 합집합한다. ``mode="plain"`` 은 띠 없이 영역 ∪ 프레임만 그린 것이라 (보정 전) 지금 절단 모양과 같고,
 사용자 평가의 보정 전 · 후 비교쌍이 ``plain`` · ``inpaint`` 다.
 
-지지대도 같다. 도면은 :func:`support_masks` (시트별 지지대 모양) 를 같은 라벨맵 · 같은 폭으로 불러 합집합하면
-절단 모양과 인쇄 그림이 맞는다. 지지대는 ``plain`` 에도 들어간다 — 띠와 달리 보정이 아니라 조각이
-떨어지지 않게 하는 구조라서다.
+지지대도 같다. 도면은 :func:`support_masks` (시트별 지지대 모양) 를 같은 라벨맵 · 같은 폭 · 같은 경로 방식으로
+불러 합집합하면 절단 모양과 인쇄 그림이 맞는다. 지지대는 ``plain`` 에도 들어간다 — 띠와 달리 보정이 아니라
+조각이 떨어지지 않게 하는 구조라서다.
+
+가림 경로 (``route="occluded"``, #197 · 사전등록 E7)
+-----------------------------------------------------
+시트를 앞에서부터 차례로 본다. 시트 k 의 종이 = 영역 ∪ 노출 띠 ∪ 프레임이고, 그 4-연결 덩어리 중 프레임에
+닿지 않은 것이 떠 있는 조각이다. 화소 비용은 **앞 시트에 가려진 화소 α** (``CFG.drawing.support_hidden_cost``),
+**보이는 화소 β = 1** 이다. 「가려졌다」 는 어느 앞 시트 j 의 재료 (영역 ∪ 띠 ∪ 이미 정한 지지대 ∪ 프레임)
+안쪽으로 ``(z_k − z_j)·tanθ + 지지 폭/2`` 보다 깊이 있다는 뜻이다 — θ 로 비껴봐도, 띠 가장자리까지 숨는다
+(``metrics.support_visibility`` 와 같은 규칙). 시트 k 자신의 종이 위도 α 다 (새 종이가 아니라서).
+
+프레임에 붙은 종이에서 출발하는 다중 출발 Dijkstra (``skimage.graph.MCP_Geometric``) 로 각 조각까지의
+최소 비용을 구하고, 가장 싸게 닿는 조각을 그 경로로 붙인다. 붙은 조각 · 경로도 출발점이 되어 다시 푼다
+(그리디 프림). 조각 테두리 어디로든 닿을 수 있어 끝점이 정해져 있지 않다. 경로는 0.5 px 오차로 꺾은선으로
+줄여 선분 목록으로 낸다 — 직선과 같은 래스터화를 쓴다.
+
+직선과 다른 점: 떠 있는 조각을 종이 연결 (띠 포함) 로 다시 찾는다. 직선은 배정 단계 연결성
+(``label_connectivity``) 을 쓴다. 배정 비용의 지지 항 (``SupportLength``) 은 그대로 직선 길이다.
 """
 
 from __future__ import annotations
@@ -69,11 +86,13 @@ __all__ = [
     "compose_sheet_prints",
     "save_sheet_prints",
     "support_masks",
+    "support_paths",
     "support_segments",
     "telea_inpainter",
 ]
 
 Mode = Literal["inpaint", "plain"]
+SupportRoute = Literal["straight", "occluded"]
 
 
 @dataclass(frozen=True)
@@ -103,7 +122,7 @@ class SheetPrint:
     n_support_px: int = 0
     """실제로 시트 그림에 새로 들어간 지지대 화소 수 (영역 · 띠 · 프레임과 겹치지 않는 부분)."""
     supports: tuple[tuple[tuple[float, float], tuple[float, float]], ...] = ()
-    """지지 선분 ``((r0, c0), (r1, c1))`` 화소 좌표 — ``SupportLength.segments`` 그대로."""
+    """지지 선분 ``((r0, c0), (r1, c1))`` 화소 좌표 — :func:`support_paths` 그대로 (가림 경로면 꺾은선 조각)."""
 
 
 @dataclass(frozen=True)
@@ -261,6 +280,116 @@ def support_segments(
     return SupportLength(labels, label_connectivity(labels)).segments_by_sheet(own)
 
 
+Segment = tuple[tuple[float, float], tuple[float, float]]
+
+
+def support_paths(
+    labels: np.ndarray,
+    sheet: Mapping[int, int],
+    z_mm: Mapping[int, float] | None = None,
+    *,
+    route: SupportRoute | None = None,
+    support_px: float | None = None,
+    theta_deg: float | None = None,
+    hidden_cost: float | None = None,
+) -> dict[int, list[Segment]]:
+    """시트 → 지지 선분 목록. ``route`` 기본 ``CFG.drawing.support_route``.
+
+    ``straight`` 는 :func:`support_segments` 그대로. ``occluded`` 는 머리말 「가림 경로」 — ``z_mm`` 이 필요하고,
+    θ 기본 ``CFG.viewing.theta_deg``, α 기본 ``CFG.drawing.support_hidden_cost``. 꺾은선은 이어진 선분들로 낸다.
+    """
+    route = CFG.drawing.support_route if route is None else route
+    if route == "straight":
+        return support_segments(labels, sheet)
+    if route != "occluded":
+        raise ValueError(f"route 는 straight 또는 occluded: {route!r}")
+    if z_mm is None:
+        raise ValueError("route='occluded' 에는 z_mm 이 필요하다")
+    return _occluded_paths(
+        np.asarray(labels),
+        sheet,
+        z_mm,
+        width=CFG.w_min_px if support_px is None else float(support_px),
+        theta_deg=CFG.viewing.theta_deg if theta_deg is None else float(theta_deg),
+        hidden_cost=(
+            CFG.drawing.support_hidden_cost if hidden_cost is None else hidden_cost
+        ),
+    )
+
+
+def _occluded_paths(
+    labels: np.ndarray,
+    sheet: Mapping[int, int],
+    z_mm: Mapping[int, float],
+    *,
+    width: float,
+    theta_deg: float,
+    hidden_cost: float,
+) -> dict[int, list[Segment]]:
+    import math
+    from itertools import pairwise
+
+    import cv2
+    from scipy import ndimage
+    from skimage.graph import MCP_Geometric
+
+    from paper_theater.geometry.drawing import frame_band
+
+    s = CFG.s_mm_per_px
+    tan = math.tan(math.radians(theta_deg))
+    ids = [int(i) for i in np.unique(labels)]
+    sheets = sorted({int(sheet[i]) for i in ids}, key=lambda k: (z_mm[k], k))
+    region = {k: np.zeros(labels.shape, bool) for k in sheets}
+    for rid in ids:
+        region[int(sheet[rid])] |= labels == rid
+    band = band_masks(labels, sheet, z_mm)
+    frame = frame_band(labels.shape)
+    four = ndimage.generate_binary_structure(2, 1)
+
+    inside: dict[int, np.ndarray] = {}  # 앞 시트 재료 안쪽 깊이 [px]
+    out: dict[int, list[Segment]] = {}
+    for i, k in enumerate(sheets):
+        paper = region[k] | band[k] | frame
+        margin = np.full(labels.shape, -np.inf)
+        for j in sheets[:i]:
+            r = (float(z_mm[k]) - float(z_mm[j])) * tan / s
+            margin = np.maximum(margin, inside[j] - r)
+        cost = np.where((margin > width / 2) | paper, hidden_cost, 1.0)
+        comp, n = ndimage.label(paper, structure=four)
+        anchored = set(np.unique(comp[frame]).tolist()) - {0}
+        todo = set(range(1, n + 1)) - anchored
+        attached = np.isin(comp, list(anchored))
+        segs: list[Segment] = []
+        while todo:
+            # 붙은 종이의 테두리에서 출발 — 가장 싸게 닿는 조각을 그 경로로 붙인다
+            ring = attached & ~ndimage.binary_erosion(attached, structure=four)
+            mcp = MCP_Geometric(cost, fully_connected=True)
+            cum, _ = mcp.find_costs(np.argwhere(ring))
+            order = sorted(todo)
+            pos = ndimage.minimum_position(cum, comp, order)
+            best = int(np.argmin([cum[q] for q in pos]))
+            path = np.asarray(mcp.traceback(pos[best]))
+            on_path = set(np.unique(comp[path[:, 0], path[:, 1]]).tolist())
+            touched = (on_path & todo) | {order[best]}
+            for t in touched:
+                attached |= comp == t
+            attached[path[:, 0], path[:, 1]] = True
+            todo -= touched
+            poly = cv2.approxPolyDP(
+                path[:, ::-1].astype(np.int32).reshape(-1, 1, 2), 0.5, False
+            ).reshape(-1, 2)
+            if len(poly) == 1:
+                poly = np.vstack([poly, poly])
+            segs += [
+                ((float(a[1]), float(a[0])), (float(b[1]), float(b[0])))
+                for a, b in pairwise(poly)
+            ]
+        out[k] = segs
+        material = paper | _rasterize_supports(labels.shape, segs, width)
+        inside[k] = ndimage.distance_transform_edt(material)
+    return out
+
+
 def _rasterize_supports(
     shape: tuple[int, int],
     segments,
@@ -288,8 +417,12 @@ def support_masks(
     sheet: Mapping[int, int],
     *,
     support_px: float | None = None,
+    z_mm: Mapping[int, float] | None = None,
+    route: SupportRoute | None = None,
 ) -> dict[int, np.ndarray]:
     """시트 → 지지대 모양 (H×W bool). 그림 없이 모양만 — 도면 시트 마스크에 합집합할 때 쓴다.
+
+    경로는 :func:`support_paths` (``route`` · ``z_mm``). 인쇄 그림과 같은 ``route`` 로 불러야 한다.
 
     인쇄 그림 (:func:`compose_sheet_prints`) 과 같은 선분 · 같은 래스터화라서, 도면이 같은 ``support_px`` 로
     부르면 절단 모양의 지지대가 인쇄 그림 안에 들어간다. 폭 기본은 ``CFG.w_min_px`` (오릴 수 있는 최소 폭),
@@ -303,7 +436,9 @@ def support_masks(
     }
     if width <= 0:
         return out
-    for k, segs in support_segments(labels, sheet).items():
+    for k, segs in support_paths(
+        labels, sheet, z_mm, route=route, support_px=width
+    ).items():
         out[int(k)] = _rasterize_supports(labels.shape, segs, width)
     return out
 
@@ -320,6 +455,7 @@ def compose_sheet_prints(
     context_px: float | None = None,
     mm_per_px: float | None = None,
     support_px: float | None = None,
+    support_route: SupportRoute | None = None,
 ) -> SheetPrints:
     """시트마다 인쇄 그림 (RGBA) 을 만든다.
 
@@ -334,6 +470,7 @@ def compose_sheet_prints(
         context_px: 인페인팅에 넘길 둘레 폭. ``fill_region_band`` 와 같다.
         mm_per_px: 기본 ``CFG.s_mm_per_px``.
         support_px: 지지대 폭 [px]. 기본 ``CFG.w_min_px``. 0 이면 지지대 없이 (#167 이전과 같다).
+        support_route: 지지 경로 방식 (:func:`support_paths`). 기본 ``CFG.drawing.support_route``.
 
     오류
         ValueError: 사진 · 라벨맵 크기가 다를 때, 배정 · z 가 라벨맵과 안 맞을 때, ``mode="inpaint"`` 인데
@@ -382,7 +519,13 @@ def compose_sheet_prints(
         by_sheet[int(sheet[rid])].append(rid)
 
     support_width = CFG.w_min_px if support_px is None else float(support_px)
-    segs_by_sheet = support_segments(labels, sheet) if support_width > 0 else {}
+    segs_by_sheet = (
+        support_paths(
+            labels, sheet, z_mm, route=support_route, support_px=support_width
+        )
+        if support_width > 0
+        else {}
+    )
 
     prints: list[SheetPrint] = []
     for k in sheets_sorted:

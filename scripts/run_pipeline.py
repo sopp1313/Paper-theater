@@ -40,7 +40,7 @@
 
 인쇄 단계
     도면과 같은 (매팅한) 라벨맵 · 배정 · z 로 시트마다 영역 + 노출 띠 (인페인팅) + 지지대 + 프레임을 그린다.
-    띠 폭은 두 시트의 z 차에서 나온다. 지지대는 떠 있는 조각의 직선 지지 선분에 w_min 폭을 준 자리다. 인페인터는 ``--print-inpainter`` (기본 lama — simple-lama-inpainting
+    띠 폭은 두 시트의 z 차에서 나온다. 지지대는 떠 있는 조각의 지지 경로 (기본 직선, ``--support-route occluded`` 면 앞 시트에 가려지는 쪽 최단 경로) 에 w_min 폭을 준 자리다. 인페인터는 ``--print-inpainter`` (기본 lama — simple-lama-inpainting
     과 가중치가 필요하다. ``telea`` 는 OpenCV 대체, 모양만 볼 때. ``none`` 은 띠 없이 plain).
     PNG 는 ``geometry.drawing.print_dpi`` 로 저장되어 왼쪽 위를 맞추면 절단 SVG 와 겹친다.
 
@@ -375,6 +375,7 @@ def run(photo: Path, args) -> Report:
             title=image_id,
             z_mm=S["z"],
             bands=args.print_inpainter != "none",
+            support_route=args.support_route,
         )
         got = {s.sheet for s in d.sheets}
         if got != set(S["z"]):
@@ -413,7 +414,13 @@ def run(photo: Path, args) -> Report:
 
                 inpainter = load_lama_inpainter()
         prints = compose_sheet_prints(
-            image, labels, S["sheet"], S["z"], mode=mode, inpainter=inpainter
+            image,
+            labels,
+            S["sheet"],
+            S["z"],
+            mode=mode,
+            inpainter=inpainter,
+            support_route=args.support_route,
         )
         got = {p.sheet for p in prints.sheets}
         if got != set(S["z"]):
@@ -451,6 +458,7 @@ def run(photo: Path, args) -> Report:
             n_band_pairs=sum(len(p.bands) for p in prints.sheets),
             n_support_px=sum(p.n_support_px for p in prints.sheets),
             n_supports=sum(len(p.supports) for p in prints.sheets),
+            support_route=args.support_route or CFG.drawing.support_route,
             dpi=round(prints.dpi, 3),
         )
 
@@ -626,6 +634,12 @@ def main() -> int:
     )
     p.add_argument("--reuse", action="store_true", help="분할 · 깊이 결과가 있으면 다시 쓴다")
     p.add_argument("--no-matte", action="store_true", help="매팅하지 않는다")
+    p.add_argument(
+        "--support-route",
+        choices=("straight", "occluded"),
+        default=None,
+        help="지지대 경로 (기본 CFG.drawing.support_route). occluded = 앞 시트에 가려지는 쪽 최단 경로 (#197)",
+    )
     p.add_argument("--split", action="store_true", help="순환 처리에 분할 선택지를 켠다")
     p.add_argument(
         "--cycles",

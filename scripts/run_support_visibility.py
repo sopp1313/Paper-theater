@@ -4,6 +4,8 @@
     python scripts/run_support_visibility.py                 # data/out/pipeline 안 전부
     python scripts/run_support_visibility.py p035_object_cc0 --theta 10
     python scripts/run_support_visibility.py --no-reroute     # 경로 추정 빼고 빠르게
+    python scripts/run_support_visibility.py --bound          # 끝점까지 푼 우회의 상한 (free_route_bound) 도
+    python scripts/run_support_visibility.py --route occluded --no-reroute   # 가림 경로 지지대 (사전등록 E7)
 
 입력: ``data/out/pipeline/<id>/`` 의 labels.npy · assignment.json · z.json (``run_pipeline.py``)과
 ``data/raw/<id>.jpg``. 라벨맵은 도면 · 인쇄와 같이 매팅해서 쓴다 (``--no-matte`` 면 그대로).
@@ -47,12 +49,20 @@ def main() -> int:
     ap.add_argument("--theta", type=float, default=CFG.viewing.theta_deg)
     ap.add_argument("--no-matte", action="store_true")
     ap.add_argument("--no-reroute", action="store_true")
+    ap.add_argument("--bound", action="store_true", help="끝점 자유 우회 상한도 잰다")
+    ap.add_argument(
+        "--route",
+        choices=("straight", "occluded"),
+        default="straight",
+        help="지지 경로 방식 (print_sheet.support_paths)",
+    )
     args = ap.parse_args()
 
     from PIL import Image
 
     from paper_theater.io.photo import load_photo
     from paper_theater.metrics.support_visibility import (
+        free_route_bound,
         reroute_estimate,
         support_visibility,
     )
@@ -85,10 +95,14 @@ def main() -> int:
             from paper_theater.geometry.matting import matte_labels
 
             labels = matte_labels(image, labels).labels
-        vis = support_visibility(labels, sheet, z, theta_deg=args.theta)
-        doc = {"imageId": image_id, "K": len(z), **vis.to_doc()}
+        vis = support_visibility(
+            labels, sheet, z, theta_deg=args.theta, route=args.route
+        )
+        doc = {"imageId": image_id, "K": len(z), "route": args.route, **vis.to_doc()}
         if not args.no_reroute:
             doc["reroute"] = reroute_estimate(vis)
+        if args.bound:
+            doc["bound"] = free_route_bound(vis)
         doc["seconds"] = round(time.perf_counter() - t0, 1)
         Image.fromarray(overlay(image, vis)).save(args.out / f"{image_id}.png")
         rows.append(doc)
@@ -105,6 +119,12 @@ def main() -> int:
                 f" · 우회: 보이는 길이 {r['straight_visible_mm']:.0f} → {r['routed_visible_mm']:.0f} mm, "
                 f"전체 길이 {r['straight_mm']:.0f} → {r['routed_mm']:.0f} mm"
             )
+        if "bound" in doc and doc["bound"]["n_floating"]:
+            b = doc["bound"]
+            line += (
+                f" · 상한: 조각 {b['n_floating']} 중 숨김 {b['n_hideable']} (맨 앞 시트 {b['n_front_sheet']}), "
+                f"보이는 길이 {b['visible_mm']:.0f} mm / 경로 {b['path_mm']:.0f} mm"
+            )
         print(line, flush=True)
 
     tot = {
@@ -113,6 +133,7 @@ def main() -> int:
     }
     summary = {
         "theta_deg": args.theta,
+        "route": args.route,
         "matte": not args.no_matte,
         "n_images": len(rows),
         "n_segments": sum(r["n_segments"] for r in rows),
@@ -129,6 +150,12 @@ def main() -> int:
     if not args.no_reroute:
         summary["reroute"] = (
             {k: sum(r["reroute"][k] for r in rows) for k in rows[0]["reroute"]}
+            if rows
+            else {}
+        )
+    if args.bound:
+        summary["bound"] = (
+            {k: sum(r["bound"][k] for r in rows) for k in rows[0]["bound"]}
             if rows
             else {}
         )

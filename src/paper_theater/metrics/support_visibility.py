@@ -2,8 +2,9 @@
 
 담당: 정아람 · 이슈 #197
 
-지지대는 떠 있는 조각을 프레임 쪽에 잇는 가장 짧은 직선에 폭 ``w_min`` 을 준 종이 띠다
-(``graph.assign_local.SupportLength``, ``pixel.print_sheet.support_masks``). 기획대로라면 앞 시트
+지지대는 떠 있는 조각을 프레임 쪽에 잇는 경로에 폭 ``w_min`` 을 준 종이 띠다
+(``pixel.print_sheet.support_paths`` · ``support_masks``). 경로 방식 ``route`` 는 직선 (``straight``,
+``graph.assign_local.SupportLength``) 또는 가림 경로 (``occluded``) 이고, 인쇄 · 도면과 같은 함수를 쓴다. 기획대로라면 앞 시트
 뒤에 숨어야 하는데, 지금은 경로를 고를 때 가려지는지를 보지 않는다. 이 모듈은 얼마나 보이는지 잰다.
 
 무엇을 세는가
@@ -25,6 +26,14 @@
 (``skimage.graph.route_through_array``) 로 다시 잇는다. 가려졌다고 볼 화소는 비껴본 기준 (θ) 에
 띠 폭의 반을 더 깎은 것이다 — 띠 가운데선이 숨어도 가장자리가 삐져나오지 않게. 트리 구조 · 끝점은
 그대로라서 실제로 경로를 바꾸는 방법 (#197 ②) 의 효과를 조금 낮게 잡는다.
+
+끝점까지 풀면 어디까지 숨나 (:func:`free_route_bound`)
+-----------------------------------------------------
+경로를 바꿔서 얻을 수 있는 몫의 상한을 본다. 시트마다 종이 (영역 ∪ 노출 띠 ∪ 프레임) 의 4-연결 덩어리 중
+프레임에 닿지 않은 것이 떠 있는 조각이다. 프레임에 붙은 종이에서 출발해 보이는 화소 1 · 숨은 화소 (위
+기준) ≈ 0 의 다중 출발 최단 경로를 구하고, 가장 싸게 닿는 조각부터 하나씩 붙인다 (붙인 조각 · 경로도
+출발점이 된다). 조각의 어느 테두리에서든 닿을 수 있어 끝점이 자유다. 보이는 길이가 0 이면 그 조각은
+완전히 숨길 수 있다. 앞에 시트가 없는 맨 앞 시트의 조각은 자기 종이 위로만 숨는다.
 """
 
 from __future__ import annotations
@@ -38,6 +47,7 @@ import numpy as np
 __all__ = [
     "SheetVisibility",
     "SupportVisibility",
+    "free_route_bound",
     "reroute_estimate",
     "support_visibility",
 ]
@@ -134,13 +144,17 @@ def support_visibility(
     *,
     theta_deg: float | None = None,
     support_px: float | None = None,
+    route: str | None = None,
 ) -> SupportVisibility:
-    """시트별 지지 띠와 그중 보이는 넓이. 라벨맵은 도면 · 인쇄와 같은 (매팅한) 것을 넘긴다."""
+    """시트별 지지 띠와 그중 보이는 넓이. 라벨맵은 도면 · 인쇄와 같은 (매팅한) 것을 넘긴다.
+
+    ``theta_deg`` 는 잴 때의 관찰각이다. 가림 경로를 고르는 θ 는 인쇄와 같은 ``CFG.viewing.theta_deg`` 다.
+    """
     from scipy.ndimage import distance_transform_edt
 
     from paper_theater.config import CFG
     from paper_theater.geometry.drawing import frame_band
-    from paper_theater.pixel.print_sheet import band_masks, support_segments
+    from paper_theater.pixel.print_sheet import band_masks, support_paths
 
     labels = np.asarray(labels)
     theta = CFG.viewing.theta_deg if theta_deg is None else float(theta_deg)
@@ -156,7 +170,11 @@ def support_visibility(
     for rid in np.unique(labels):
         region[int(sheet[int(rid)])] |= labels == rid
     band = band_masks(labels, sheet, z_mm)
-    segs = support_segments(labels, sheet) if width > 0 else {}
+    segs = (
+        support_paths(labels, sheet, z_mm, route=route, support_px=width)
+        if width > 0
+        else {}
+    )
     support = {k: _rasterize(labels.shape, segs.get(k, []), width) for k in sheets}
     frame = frame_band(labels.shape)
 
@@ -277,3 +295,70 @@ def _visible_len(path: np.ndarray, hidden: np.ndarray) -> float:
     step = np.linalg.norm(np.diff(path, axis=0), axis=1)
     seen = ~hidden[path[1:, 0], path[1:, 1]]
     return float(step[seen].sum())
+
+
+def free_route_bound(vis: SupportVisibility, *, hidden_cost: float = 1e-4) -> dict:
+    """끝점이 자유인 우회 경로로 떠 있는 조각을 붙일 때 보이는 길이 (그리디 프림). 머리말 참고.
+
+    반환: 떠 있는 조각 수, 그중 완전히 숨길 수 있는 수 (보이는 길이 < 1 px), 보이는 길이 · 전체 경로 길이
+    합 [mm], 맨 앞 시트 (가려 줄 시트가 없음) 의 조각 수.
+    """
+    from scipy import ndimage
+    from skimage.graph import MCP_Geometric
+
+    from paper_theater.config import CFG
+
+    s = CFG.s_mm_per_px
+    half = vis.support_px / 2
+    out = {
+        "n_floating": 0,
+        "n_hideable": 0,
+        "n_front_sheet": 0,
+        "visible_mm": 0.0,
+        "path_mm": 0.0,
+    }
+    four = ndimage.generate_binary_structure(2, 1)
+    for k in vis.free:
+        paper = ~vis.free[k]
+        comp, n = ndimage.label(paper, structure=four)
+        edge = np.zeros(paper.shape, bool)
+        edge[0, :] = edge[-1, :] = edge[:, 0] = edge[:, -1] = True
+        anchored_ids = set(np.unique(comp[edge & paper]).tolist()) - {0}
+        floating = [i for i in range(1, n + 1) if i not in anchored_ids]
+        if not floating:
+            continue
+        out["n_floating"] += len(floating)
+        no_front = not np.isfinite(vis.hidden_depth[k]).any()
+        if no_front:
+            out["n_front_sheet"] += len(floating)
+        hidden = (vis.hidden_depth[k] > half) | paper
+        cost = np.where(hidden, hidden_cost, 1.0)
+        attached = np.isin(comp, list(anchored_ids))
+        todo = set(floating)
+        while todo:
+            ring = attached & ~ndimage.binary_erosion(attached, structure=four)
+            starts = np.argwhere(ring)
+            mcp = MCP_Geometric(cost, fully_connected=True)
+            cum, _ = mcp.find_costs(starts)
+            best, best_cost, best_px = None, np.inf, None
+            for i in todo:
+                rr, cc = np.nonzero(comp == i)
+                j = int(np.argmin(cum[rr, cc]))
+                if cum[rr[j], cc[j]] < best_cost:
+                    best, best_cost, best_px = i, cum[rr[j], cc[j]], (rr[j], cc[j])
+            if best is None or not np.isfinite(best_cost):
+                break
+            path = np.asarray(mcp.traceback(best_px))
+            out["path_mm"] += _path_len(path) * s
+            vis_len = _visible_len(path, hidden)
+            out["visible_mm"] += vis_len * s
+            out["n_hideable"] += int(vis_len < 1.0)
+            touched = set(np.unique(comp[path[:, 0], path[:, 1]]).tolist()) & todo
+            touched.add(best)
+            for i in touched:
+                attached |= comp == i
+            attached[path[:, 0], path[:, 1]] = True
+            todo -= touched
+            # 지나가며 붙은 다른 조각은 보이는 길이 0 으로 붙은 것과 같다
+            out["n_hideable"] += len(touched) - 1
+    return out
