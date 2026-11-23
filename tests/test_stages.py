@@ -165,6 +165,41 @@ def test_placement_without_redundant_has_zero_reassign_s(runs, monkeypatch):
     assert pl.sheet is r["first"]
 
 
+def test_reassigned_record_is_final_sheet_map(runs):
+    # 사전등록 E2 4-2 「기록 시점」: 재배정했으면 배정 지표 (*_after) 는 재배정 배정 = 최종 시트 맵 기준
+    from paper_theater.geometry.recheck import without_edges
+    from paper_theater.graph.acyclic import contract_merge_groups
+    from paper_theater.graph.assign_cost import assign_cost, seam_pairs
+    from paper_theater.stages import REASSIGN_METRICS
+
+    r, _ = runs
+    st, pl = r["st"], r["pl"]
+    rec = pl.record
+    if not pl.reassigned:
+        assert not any(f"{k}_after" in rec for k in REASSIGN_METRICS)
+        pytest.skip(f"{r['before'].image_id}: 재배정이 일어나지 않았다")
+    drop = [tuple(e) for e in rec["redundant"]]
+    trimmed = without_edges(st.resolved, drop)
+    again = solve_assignment_curve(
+        st.graph, trimmed, st.merge_groups, st.labels, ks=[r["K"]]
+    )
+    assert again.sheet == pl.sheet  # 기록한 재배정 = 최종 시트 맵
+    for k in REASSIGN_METRICS:
+        assert rec[f"{k}_after"] == again.chosen[k]
+    assert rec["total_cost_after"] == again.chosen["total"]
+    assert rec["n_sheets_after"] == again.chosen["n_used"] == len(set(pl.sheet.values()))
+
+    # pair_cost · seam_cost 는 시트 번호를 바꿔도 같다 — 최종 시트 맵에서 다시 세어 맞춘다.
+    # 재배정 비용표는 재검사로 뺀 간선이 없는 그래프 (trimmed) 의 것이다
+    g = contract_merge_groups(trimmed, st.merge_groups)
+    cost = assign_cost(g, r["K"], seams=seam_pairs(trimmed, st.merge_groups))
+    assert not set(drop) & set(cost.same_sheet_penalty)
+    assert set(again.cost.same_sheet_penalty) == set(cost.same_sheet_penalty)
+    on = {v: pl.sheet[v] for v in g.nx.nodes}
+    assert rec["pair_cost_after"] == pytest.approx(cost.pair_cost(on), rel=1e-9, abs=1e-9)
+    assert rec["seam_cost_after"] == pytest.approx(cost.seam_cost(on), rel=1e-9, abs=1e-9)
+
+
 def _inputs(image_id: str):
     d = FIX / image_id
     labels = np.load(d / "labels.npz")["labels"]
