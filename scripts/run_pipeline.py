@@ -50,6 +50,7 @@
     labels.npy · depth.npz · assignment.json · z.json   (labels.npy 는 assignment.json · SVG 와 같은 id.
                                                           분할했으면 자른 라벨맵)
     labels_merged.npy      분할 전 (병합 단계) 라벨맵 — 분할했을 때만
+    labels_drawing.npy     도면 · 인쇄가 쓴 (매팅한) 라벨맵. ``--no-matte`` 면 labels.npy 와 같다
     sheet_NN.svg · base.svg · side_wall.svg
     print_NN.png · print_NN_flat.png · print.json   시트별 인쇄 그림 (RGBA · 흰 바탕) 과 띠 기록
     validity.json          제조 유효성 — 마스크 · SVG 두 단계 통과율과 위반 목록 (시트 mm 좌표)
@@ -396,6 +397,8 @@ def run(photo: Path, args) -> Report:
             n_floating=sum(len(s.floating) for s in d.sheets),
         )
         S["drawings"] = d
+        # 도면 · 인쇄와 같은 (매팅한) 라벨맵. 측정용 인쇄 (scripts/r4/pvr_prepare.py) 가 읽는다
+        np.save(out / "labels_drawing.npy", d.labels.astype(np.int32))
 
     if "z" in S:
         rep.run("drawings", drawings)
