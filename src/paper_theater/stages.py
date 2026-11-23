@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from paper_theater.graph.assign_local import LocalSearchResult
 
 __all__ = [
+    "REASSIGN_METRICS",
     "Assignment",
     "Placement",
     "StageCycles",
@@ -42,6 +43,12 @@ __all__ = [
 ]
 
 SCOPE: EdgeScope = "all"
+
+REASSIGN_METRICS = (
+    "pair_cost", "depth_cost", "seam_cost", "n_floating", "support_px", "width_px",
+)
+"""재배정 배정에서 ``*_after`` 로 기록하는 곡선 행 키 (:class:`Placement` ``record``).
+``total`` · ``n_used`` 는 기존 ``total_cost_after`` · ``n_sheets_after`` 로 남긴다."""
 
 CycleMethod = Literal["greedy", "ilp"]
 """순환 처리 방법 (``acyclic_ilp.CycleMethod`` 와 같은 값. 그쪽은 mip 를 import 해서 따로 둔다)."""
@@ -267,9 +274,15 @@ class Placement:
     record: dict
     """place 단계 기록에 넣는 키 그대로 (``stub`` · ``infeasible`` · ``n_redundant`` · ``redundant`` ·
     ``reassigned`` · ``reassign_infeasible`` · ``K_after`` · ``n_sheets_after`` · ``total_cost_after`` ·
+    ``pair_cost_after`` · ``depth_cost_after`` · ``seam_cost_after`` · ``n_floating_after`` ·
+    ``support_px_after`` · ``width_px_after`` ·
     ``n_reviolated`` · ``reviolated`` · ``reassign_s`` · ``z_max_mm``). ``z_mm`` 은 넣지 않는다.
     ``reassign_s`` 는 재검사 재배정 (첫 배정의 K 하나로 :func:`solve_assignment_curve` 다시 풀기)
     시간 [s], 재배정이 없으면 0. ``K_after`` 는 재배정의 K (늘 첫 배정의 K 와 같다).
+    ``*_after`` 는 재배정했을 때만 있고, 재배정 배정 (그 ``Assignment.chosen`` 행) 의 값이다 —
+    ``n_sheets_after`` 는 ``n_used``, ``total_cost_after`` 는 ``total``, 나머지는 같은 이름의 열
+    (사전등록 E2 4-2 「기록 시점」: 최종 시트 맵 기준). 재배정하지 않았으면 최종 시트 맵이 첫 배정이라
+    부르는 쪽이 첫 배정의 ``chosen`` 을 쓴다.
     ``z_max_mm`` 은 돌려주는 ``z`` 의 최대 (스텁이면 스텁 z 의 최대)."""
     infeasible: str | None = None
     """첫 배치가 안 된 이유 (스텁일 때)."""
@@ -328,11 +341,13 @@ def place_with_recheck(
             z=z, stub=False, sheet=sheet, reassigned=False, record=rec, reassign_infeasible=str(e)
         )
     again = reviolated(full, resolved, z2, drop)
+    chosen = a.chosen
     rec.update(
         reassigned=True,
         K_after=cost.K,
         n_sheets_after=len(set(full.values())),
         total_cost_after=found.total,
+        **{f"{k}_after": chosen[k] for k in REASSIGN_METRICS},
         n_reviolated=len(again),
         reviolated=[list(e) for e in again],
         reassign_s=reassign_s,

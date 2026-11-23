@@ -239,6 +239,7 @@ def build_sheet_drawings(
     z_mm: Mapping[int, float] | None = None,
     bands: bool = True,
     support_px: float | None = None,
+    support_route: str | None = None,
 ) -> SheetDrawings:
     """사진 한 장의 시트 K 장을 절단 SVG 로 만든다 (탭 · 슬롯 없음).
 
@@ -253,6 +254,8 @@ def build_sheet_drawings(
             더한다. 안 주면 영역 ∪ 프레임만이다 (이전 동작).
         bands: ``z_mm`` 이 있을 때 노출 띠를 더할지. 인쇄를 ``plain`` (띠 없음) 으로 만들면 False.
         support_px: 지지대 폭 [px]. 기본 ``CFG.w_min_px``, 0 이면 지지대 없이. ``compose_sheet_prints`` 와 같게 준다.
+        support_route: 지지 경로 방식 (``print_sheet.support_paths``). 기본 ``CFG.drawing.support_route``.
+            ``compose_sheet_prints`` 와 같게 준다.
         mm_per_px: 안 주면 ``CFG.s_mm_per_px`` 이고, 장변이 ``CFG.output.long_side_px`` 가
             아니면 ValueError (s 가 틀어진다).
 
@@ -285,7 +288,11 @@ def build_sheet_drawings(
     if z_mm is not None:
         from paper_theater.pixel.print_sheet import band_masks, support_masks
 
-        extra = [support_masks(labels, sheet, support_px=support_px)]
+        extra = [
+            support_masks(
+                labels, sheet, support_px=support_px, z_mm=z_mm, route=support_route
+            )
+        ]
         if bands:
             extra.append(band_masks(labels, sheet, z_mm))
         for add in extra:

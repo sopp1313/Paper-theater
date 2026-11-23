@@ -33,6 +33,8 @@
               비인접 간선이 있으면 그 간선을 빼고 한 번 다시 배정 · 배치한다. 기록: ``n_redundant`` ·
               ``redundant`` · ``reassigned`` · ``n_reviolated`` (뺀 간선이 새 배치에서 다시 겹치는 수, 고치지 않음).
               다시 배치가 안 되면 첫 결과를 그대로 쓰고 ``reassign_infeasible`` 에 적는다.
+              ``final`` 은 최종 시트 맵 기준 배정 지표 (사전등록 E2 4-2 「기록 시점」, assign 단계와 같은
+              키) — 재배정했으면 재배정 배정, 아니면 assign 단계 값. assign 단계 기록은 첫 배정이다.
     drawings  시트별 절단 SVG           geometry.drawing.build_sheet_drawings
     print     시트별 인쇄 그림          pixel.print_sheet.compose_sheet_prints (``--no-print`` 면 off)
     assembly  탭 · 바닥판 · 정합 검사   geometry.assembly.build_assembly
@@ -41,7 +43,7 @@
 
 인쇄 단계
     도면과 같은 (매팅한) 라벨맵 · 배정 · z 로 시트마다 영역 + 노출 띠 (인페인팅) + 지지대 + 프레임을 그린다.
-    띠 폭은 두 시트의 z 차에서 나온다. 지지대는 떠 있는 조각의 직선 지지 선분에 w_min 폭을 준 자리다. 인페인터는 ``--print-inpainter`` (기본 lama — simple-lama-inpainting
+    띠 폭은 두 시트의 z 차에서 나온다. 지지대는 떠 있는 조각의 지지 경로 (기본 직선, ``--support-route occluded`` 면 앞 시트에 가려지는 쪽 최단 경로) 에 w_min 폭을 준 자리다. 인페인터는 ``--print-inpainter`` (기본 lama — simple-lama-inpainting
     과 가중치가 필요하다. ``telea`` 는 OpenCV 대체, 모양만 볼 때. ``none`` 은 띠 없이 plain).
     PNG 는 ``geometry.drawing.print_dpi`` 로 저장되어 왼쪽 위를 맞추면 절단 SVG 와 겹친다.
 
@@ -50,6 +52,7 @@
     labels.npy · depth.npz · assignment.json · z.json   (labels.npy 는 assignment.json · SVG 와 같은 id.
                                                           분할했으면 자른 라벨맵)
     labels_merged.npy      분할 전 (병합 단계) 라벨맵 — 분할했을 때만
+    labels_drawing.npy     도면 · 인쇄가 쓴 (매팅한) 라벨맵. ``--no-matte`` 면 labels.npy 와 같다
     sheet_NN.svg · base.svg · side_wall.svg
     print_NN.png · print_NN_flat.png · print.json   시트별 인쇄 그림 (RGBA · 흰 바탕) 과 띠 기록
     validity.json          제조 유효성 — 마스크 · SVG 두 단계 통과율과 위반 목록 (시트 mm 좌표)
@@ -171,6 +174,7 @@ def run(photo: Path, args) -> Report:
     from paper_theater.pixel.merge import merge_regions
     from paper_theater.pixel.segment import check_contract, segment_image
     from paper_theater.stages import (
+        REASSIGN_METRICS,
         cycle_metrics,
         place_with_recheck,
         resolve_stage,
@@ -332,13 +336,17 @@ def run(photo: Path, args) -> Report:
         nums = sorted(set(full.values()))
         if nums != list(range(len(nums))):
             rep.mismatch("assign", f"시트 번호가 0..n-1 연속이 아니다: {nums}")
+        # 첫 배정 기준이다 — 재검사로 재배정하면 최종 시트 맵 기준 지표는 place 단계의 ``final``
         rec.update(K=cost.K, n_sheets=len(nums), total_cost=found.total)
         chosen = a.chosen
-        for k in ("pair_cost", "depth_cost", "seam_cost", "n_floating", "support_px", "width_px"):
+        for k in REASSIGN_METRICS:
             rec[k] = chosen[k]
         rec["curve"] = a.curve
         write_assignment(full)
         S["sheet"], S["K"] = full, cost.K
+        S["assign_metrics"] = {
+            k: rec[k] for k in ("n_sheets", "total_cost", *REASSIGN_METRICS)
+        }
 
     if "contracted" in S:
         rep.run("assign", assign)
@@ -352,6 +360,17 @@ def run(photo: Path, args) -> Report:
             S["sheet"], S["resolved"], S["groups"], S["graph"], S["labels"], K=S["K"]
         )
         rec.update(pl.record)
+        # 최종 시트 맵 기준 배정 지표 (E2 4-2 「기록 시점」). 키는 assign 단계와 같다
+        if pl.reassigned:
+            final = {k: pl.record[f"{k}_after"] for k in REASSIGN_METRICS}
+            final.update(
+                n_sheets=pl.record["n_sheets_after"], total_cost=pl.record["total_cost_after"]
+            )
+        else:
+            final = dict(S["assign_metrics"])
+        rec["final"] = {
+            k: final[k] for k in ("n_sheets", "total_cost", *REASSIGN_METRICS)
+        }
         if pl.stub:
             rep.mismatch("place", f"배치 불가 → 스텁 z 로 이어 감: {pl.infeasible}")
         if pl.reassign_infeasible is not None:
@@ -385,6 +404,7 @@ def run(photo: Path, args) -> Report:
             title=image_id,
             z_mm=S["z"],
             bands=args.print_inpainter != "none",
+            support_route=args.support_route,
         )
         got = {s.sheet for s in d.sheets}
         if got != set(S["z"]):
@@ -395,6 +415,8 @@ def run(photo: Path, args) -> Report:
             n_floating=sum(len(s.floating) for s in d.sheets),
         )
         S["drawings"] = d
+        # 도면 · 인쇄와 같은 (매팅한) 라벨맵. 측정용 인쇄 (scripts/r4/pvr_prepare.py) 가 읽는다
+        np.save(out / "labels_drawing.npy", d.labels.astype(np.int32))
 
     if "z" in S:
         rep.run("drawings", drawings)
@@ -423,7 +445,13 @@ def run(photo: Path, args) -> Report:
 
                 inpainter = load_lama_inpainter()
         prints = compose_sheet_prints(
-            image, labels, S["sheet"], S["z"], mode=mode, inpainter=inpainter
+            image,
+            labels,
+            S["sheet"],
+            S["z"],
+            mode=mode,
+            inpainter=inpainter,
+            support_route=args.support_route,
         )
         got = {p.sheet for p in prints.sheets}
         if got != set(S["z"]):
@@ -461,6 +489,7 @@ def run(photo: Path, args) -> Report:
             n_band_pairs=sum(len(p.bands) for p in prints.sheets),
             n_support_px=sum(p.n_support_px for p in prints.sheets),
             n_supports=sum(len(p.supports) for p in prints.sheets),
+            support_route=args.support_route or CFG.drawing.support_route,
             dpi=round(prints.dpi, 3),
         )
 
@@ -636,6 +665,12 @@ def main() -> int:
     )
     p.add_argument("--reuse", action="store_true", help="분할 · 깊이 결과가 있으면 다시 쓴다")
     p.add_argument("--no-matte", action="store_true", help="매팅하지 않는다")
+    p.add_argument(
+        "--support-route",
+        choices=("straight", "occluded"),
+        default=None,
+        help="지지대 경로 (기본 CFG.drawing.support_route). occluded = 앞 시트에 가려지는 쪽 최단 경로 (#197)",
+    )
     p.add_argument("--split", action="store_true", help="순환 처리에 분할 선택지를 켠다")
     p.add_argument(
         "--cycles",

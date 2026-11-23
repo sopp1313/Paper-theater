@@ -68,7 +68,8 @@ export const useJobStore = create<JobState>((set) => ({
         await sleep(POLL_MS)
       }
     } catch (e) {
-      if (mine === token) set({ error: String(e) })
+      // 서버가 준 문장 (예: 대기열이 꽉 찼을 때의 503 error) 을 "Error: " 없이 그대로 보여 준다
+      if (mine === token) set({ error: e instanceof Error ? e.message : String(e) })
     }
   },
 

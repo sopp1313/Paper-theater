@@ -1,0 +1,42 @@
+# paper-theater — Caddy 설정 (deploy/setup.sh 가 /etc/caddy/Caddyfile 로 복사한다)
+#
+# 환경 변수 (setup.sh 가 /etc/systemd/system/caddy.service.d/paper-theater.conf 에 적는다)
+#   DOMAIN     <공인IP>.sslip.io  — Caddy 가 Let's Encrypt 인증서를 자동으로 받는다 (80 · 443 열려 있어야 함)
+#   SITE_ROOT  /srv/paper-theater — web/dist 사본 (홈 폴더는 caddy 사용자가 읽지 못해서 복사해 둔다)
+#
+# /api/* 는 scripts/serve.py (127.0.0.1:8000) 로, 나머지는 정적 파일 + SPA 대체 (index.html).
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	handle /api/* {
+		# serve.py 의 MAX_UPLOAD 와 같다 (30 MiB). 넘으면 Caddy 가 413 으로 끊는다
+		request_body {
+			max_size 30MiB
+		}
+		reverse_proxy 127.0.0.1:8000 {
+			transport http {
+				dial_timeout 5s
+				# 업로드는 본문을 다 받은 뒤 바로 답하고 (파이프라인은 뒤에서 돈다), 결과 zip 은
+				# 메모리에서 묶는다. 느린 회선의 30 MB 업로드 · zip 내려받기를 고려해 넉넉히 둔다
+				response_header_timeout 5m
+				read_timeout 10m
+				write_timeout 10m
+			}
+		}
+	}
+
+	handle {
+		root * {$SITE_ROOT}
+		# 해시가 붙은 빌드 산출물은 오래 캐시하고, index.html 은 매번 확인한다 (갱신이 바로 보이게)
+		# (header 는 try_files 보다 먼저 판정되므로 SPA 경로 /foo 도 not /assets/* 쪽에 걸린다)
+		@assets path /assets/*
+		@pages not path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header @pages Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+	# 접근 로그는 남기지 않는다 (업로드한 사람의 IP 를 모을 이유가 없다).
+	# Caddy 자체 로그 (인증서 발급 등) 는 journalctl -u caddy 로 본다.
+}
