@@ -646,6 +646,15 @@ class DrawingSpec:
     어긋난 화소가 모두 마스크 경계 1 px 안이어야 한다는 조건과 함께 본다.
     """
 
+    support_route: str = "straight"
+    """지지대 경로 (#197). ``straight`` 는 최소 신장 트리 직선 (``graph.assign_local.SupportLength``),
+    ``occluded`` 는 앞 시트에 가려진 화소를 싸게 치는 최단 경로 (``pixel.print_sheet.support_paths``).
+    기본은 직선 — 사전등록 E7 결과를 보고 바꾼다."""
+
+    support_hidden_cost: float = 0.05
+    """``occluded`` 경로에서 가려진 화소 한 걸음의 비용 α (보이는 화소 β = 1). 사전등록 E7 에 고정한 값.
+    α = 0.05 면 가려진 우회가 직선보다 20배 길어도 고른다."""
+
 
 # ---------------------------------------------------------------------------
 # 조립 — 탭 · 슬롯 · 바닥판 (정아람)
