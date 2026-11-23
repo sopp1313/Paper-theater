@@ -73,6 +73,8 @@ python scripts/r4/geom_plan.py                 # → data/out/r4/geom_plan.csv (
 1. `geom_plan.csv` 를 인쇄해 옆에 둔다. **`placement` 가 바뀔 때마다 삼각대를 원호에서 들어냈다가 그 θ 표시에
    다시 놓고**, 높이 · 방향을 다시 맞춘다 (12번). 이어지는 두 블록의 θ 가 같아도 다시 놓는다 — 회차마다
    카메라 배치 오차가 새로 생겨야 회차가 독립 반복이 된다 (사전등록 E4 「표본」 · 「4」).
+   **각도 오차는 0.5° 이내** — 400 mm 원호에서 θ 표시와 약 3.5 mm 안이다. 이보다 크면 ε 와 상관없이 판정 불가로
+   기울기 쉽다 (사전등록 E4 변경 기록 2026-11-23).
 2. 줄마다 뒤 시트를 그 g 슬롯 (슬롯 번호 = g / 2) 에 꽂고, 정렬 눈금을 확인하고, 찍는다.
 3. 사진을 `filename` 이름으로 바꿔 `data/raw/r4_geom/` 에 둔다 (커밋 안 함, 드라이브 공유). `done` 칸에 표시한다.
 4. 72장을 다 찍으면:
@@ -87,7 +89,7 @@ python scripts/r4/analyze_geom.py      # → data/out/r4/geom_result.json, 판�
 - `low_contrast` · `no_edge` (마커는 찾았는데 띠 측정 실패) 는 빼지 않는다. 확인 이미지를 보고 손으로 잰 값을
   `data/out/r4/geom_manual.csv` (열 `filename,measured_mm`) 에 적고 `analyze_geom.py` 를 다시 돌린다.
 - `analyze_geom.py` 는 실용 범위 ε (`measure/geom_fit.py` `SLOPE_EPS` · `INTERCEPT_EPS`, 사전등록 E4 「5」) 가
-  비어 있으면 판정하지 않는다. 측정 전에 팀이 정해 둔다.
+  비어 있으면 판정하지 않는다. 정한 값: ε_b = 0.05, ε_a = 0.15 mm (2026-11-23, 측정 전).
 - 판정 결과를 `preregistration.md` E4 「결과」 칸에 옮긴다 (기준 커밋과 다른 커밋).
 
 측정 방법: 뒤 시트 마커로 사진을 뒤 시트 평면 mm 좌표 (10 px/mm) 로 펴고, 잉크 양을 가로 2 mm (체커 주기)

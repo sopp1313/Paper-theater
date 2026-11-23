@@ -39,9 +39,9 @@ VERDICT_OFFSET = "상수 오프셋 있음"
 VERDICT_BOTH = "보정 계수 · 오프셋 모두 필요"
 VERDICT_IMPRECISE = "판정 불가 (구간이 실용 범위보다 넓음)"
 
-SLOPE_EPS: float | None = None
-"""ε_b — 기울기 실용 범위 반폭. 사전등록 E4 「5」 에 팀이 정한 값을 측정 전에 적는다. None 이면 판정하지 않는다."""
-INTERCEPT_EPS: float | None = None
+SLOPE_EPS: float | None = 0.05
+"""ε_b — 기울기 실용 범위 반폭. 사전등록 E4 「5」 에 팀이 정한 값 (2026-11-23). None 이면 판정하지 않는다."""
+INTERCEPT_EPS: float | None = 0.15
 """ε_a [mm] — 절편 실용 범위 반폭. 위와 같다."""
 
 CoefStatus = Literal["equivalent", "different", "inconclusive"]
