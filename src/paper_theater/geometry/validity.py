@@ -18,6 +18,11 @@
                4-이웃 경계 화소 쌍의 **합계**가 w_min (7 px) 이상, 프레임 쪽은 프레임 띠 **안쪽
                경계선** 고리 하나에서 **최장 연속 구간**이 w_min 이상. 흩어진 접점이 합계로 넘는
                경우의 가는 목은 ``thin`` 이 잡는다.
+               **이음 재료** (2026-11-23, 사전등록 E9 변경 기록): 프레임 띠 안쪽에서 그 시트의 영역이
+               아닌 재료 (지지대 · 노출 띠) 의 4-연결 덩어리를 영역처럼 한 꼭짓점으로 본다. 영역과는 같은
+               경계 합계 기준으로, 프레임과는 같은 고리 기준으로 잇는다. 프레임 띠 안에만 있어 고리에 닿지
+               않는 영역은 띠 재료와 경계 합계 w_min 이상이면 잇는다. 지지대 (#167) 가 생기기 전에 정한
+               규칙이라 지지대로 붙은 조각을 고립으로 셌다. ``connectors=False`` 면 예전 규칙이다.
 - ``missing``  SVG 에 그 영역 화소가 하나도 남지 않았다 (potrace turdsize 가 지운 작은 조각 등).
 
 프레임 · 탭 화소에만 걸친 가는 부분은 영역이 아니므로 통과율에 넣지 않고 ``frame`` 위반으로
@@ -291,8 +296,12 @@ def _place(canvas: SheetCanvas, rows, cols, kind, sheet, regions, **extra) -> Vi
     )
 
 
-def _isolated(rmap: np.ndarray, canvas: SheetCanvas, image_shape, k, need, band):
-    """J1-12 연결 기준으로 프레임에 이어지지 않는 영역 묶음."""
+def _isolated(
+    rmap: np.ndarray, canvas: SheetCanvas, image_shape, k, need, band, connectors
+):
+    """J1-12 연결 기준으로 프레임에 이어지지 않는 영역 묶음. ``connectors`` 는 머리말 「이음 재료」."""
+    from scipy.ndimage import label as label_components
+
     h, w = image_shape
     sub = rmap[canvas.oy : canvas.oy + h, canvas.ox : canvas.ox + w]
     present = sorted(set(np.unique(sub[sub >= 0]).tolist()))
@@ -301,16 +310,40 @@ def _isolated(rmap: np.ndarray, canvas: SheetCanvas, image_shape, k, need, band)
     # build_adjacency 는 음수 라벨을 받지 않는다. FRAME · EMPTY 를 큰 id 로 옮긴다
     top = int(sub.max()) + 1
     shifted = np.where(sub == FRAME, top, np.where(sub == EMPTY, top + 1, sub))
-    adj = build_adjacency(shifted)
     keep = set(present)
+    if connectors:
+        # 프레임 띠 (고리 바깥) 는 빼야 프레임 쪽 기준이 고리의 최장 연속 구간 그대로 남는다
+        t = math.ceil(band)
+        inner = np.zeros(sub.shape, bool)
+        inner[t : h - t, t : w - t] = True
+        lab, n = label_components((sub == FRAME) & inner, structure=_CROSS)
+        shifted = np.where(lab > 0, top + 1 + lab, shifted)
+        keep |= set(range(top + 2, top + 2 + n))
+    adj = build_adjacency(shifted)
     pairs = frozenset(
         (a, b)
         for (a, b), n in adj.pairs.items()
         if a in keep and b in keep and n >= need
     )
     anchored = anchored_on_frame_ring(shifted, min_contact_px=need, band_px=band) & keep
-    conn = Connectivity(frozenset(present), pairs, frozenset(anchored))
-    return find_unanchored({r: k for r in present}, conn)
+    if connectors:
+        # 프레임 띠 안에만 있는 영역 (고리에 닿지 않음) 은 띠 재료와 경계 합계로 잇는다
+        in_ring = set(np.unique(sub[inner & (sub >= 0)]).tolist())
+        anchored |= {
+            r
+            for r in present
+            if r not in in_ring and adj.pairs.get((r, top), 0) >= need
+        }
+    conn = Connectivity(frozenset(keep), pairs, frozenset(anchored))
+    regions = set(present)
+    return [
+        comp
+        for comp in (
+            tuple(v for v in c if v in regions)
+            for c in find_unanchored(dict.fromkeys(keep, k), conn)
+        )
+        if comp
+    ]
 
 
 def evaluate_sheet(
@@ -322,11 +355,12 @@ def evaluate_sheet(
     w_min_mm: float | None = None,
     frame_px: float | None = None,
     rule: Rule = JUDGE_RULE,
+    connectors: bool = True,
 ) -> SheetResult:
     """시트 k 의 재료 마스크에서 위반 영역을 찾는다 (가늘다 · 고립 · 사라짐 · 프레임만 가늘다).
 
     ``labels`` 는 SVG 를 그린 라벨맵 (매팅 후), ``sheet`` 는 영역 → 시트. 기본값은 config
-    (``CFG.optimization.min_sheet_width_mm``, ``CFG.w_f_px``).
+    (``CFG.optimization.min_sheet_width_mm``, ``CFG.w_f_px``). ``connectors`` 는 머리말 「이음 재료」.
     """
     from scipy.ndimage import find_objects
     from scipy.ndimage import label as label_components
@@ -364,7 +398,7 @@ def evaluate_sheet(
         )
 
     # 고립
-    for comp in _isolated(rmap, canvas, labels.shape, k, need, band):
+    for comp in _isolated(rmap, canvas, labels.shape, k, need, band, connectors):
         rows, cols = np.nonzero(np.isin(rmap, comp))
         out.append(_place(canvas, rows, cols, "isolated", k, comp))
 
