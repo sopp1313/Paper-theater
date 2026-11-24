@@ -105,9 +105,50 @@ def test_contact_narrower_than_w_min_is_isolated():
     assert iso == []
 
 
+def test_support_strip_connects_floating_region():
+    """이음 재료: 프레임까지 폭 w_min 이상의 지지 띠로 이은 원은 고립이 아니다 (예전 규칙이면 고립)."""
+    yy, xx = np.mgrid[:H, :W]
+    labels = np.zeros((H, W), np.int32)
+    labels[np.hypot(yy - 55, xx - 60) <= 25] = 1
+    sheet = {0: 1, 1: 0}
+    m = sheet_masks(labels, sheet, frame_px=FRAME_PX)[0].copy()
+    canvas_strip = np.zeros_like(m)
+    canvas_strip[51:59, 0:40] = True  # 원 왼쪽에서 프레임까지 폭 8 px
+    m |= canvas_strip
+    canvas = mask_canvas(m, S)
+
+    def iso(**kw):
+        res = evaluate_sheet(canvas, labels, sheet, 0, **KW, **kw)
+        return [v.regions for v in res.violations if v.kind == "isolated"]
+
+    assert iso() == []
+    assert iso(connectors=False) == [(1,)]
+    # 띠가 프레임까지 닿지 않으면 여전히 고립
+    m2 = sheet_masks(labels, sheet, frame_px=FRAME_PX)[0].copy()
+    m2[51:59, 20:40] = True
+    res = evaluate_sheet(mask_canvas(m2, S), labels, sheet, 0, **KW)
+    assert [v.regions for v in res.violations if v.kind == "isolated"] == [(1,)]
+
+
+def test_region_inside_frame_band_is_attached():
+    """프레임 띠 안에만 있는 작은 영역은 띠 재료와 붙어 있다 (예전 규칙이면 고리에 안 닿아 고립)."""
+    labels = np.zeros((H, W), np.int32)
+    labels[1:5, 70:90] = 1  # 띠 (6 px) 안
+    labels[30:90, 0:60] = 2  # 같은 시트, 프레임에 닿는 덩어리
+    sheet = {0: 1, 1: 0, 2: 0}
+    canvas = mask_canvas(sheet_masks(labels, sheet, frame_px=FRAME_PX)[0], S)
+
+    def iso(**kw):
+        res = evaluate_sheet(canvas, labels, sheet, 0, **KW, **kw)
+        return [v.regions for v in res.violations if v.kind == "isolated"]
+
+    assert iso() == []
+    assert iso(connectors=False) == [(1,)]
+
+
 @pytest.mark.parametrize("image_id", ["p054_portrait_cc0", "p046_object_cc0"])
 def test_isolated_matches_connectivity_on_fixtures(image_id):
-    """마스크 단계의 고립 영역 = 예은의 연결 기준 (frame_connectivity + find_unanchored)."""
+    """예전 규칙 (connectors=False) 의 고립 영역 = 예은의 연결 기준 (frame_connectivity + find_unanchored)."""
     from paper_theater.config import CFG
     from paper_theater.graph.connectivity import find_unanchored, frame_connectivity
     from paper_theater.io.fixtures import load_fixture_v1
@@ -119,7 +160,7 @@ def test_isolated_matches_connectivity_on_fixtures(image_id):
     masks = sheet_masks(fx.labels, fx.sheet)
     got = []
     for k, m in masks.items():
-        res = evaluate_sheet(mask_canvas(m), fx.labels, fx.sheet, k)
+        res = evaluate_sheet(mask_canvas(m), fx.labels, fx.sheet, k, connectors=False)
         got += [v.regions for v in res.violations if v.kind == "isolated"]
     assert sorted(got) == expected
     assert CFG.w_min_px < 7  # 7 px 부터 통과 (논의 기준)
