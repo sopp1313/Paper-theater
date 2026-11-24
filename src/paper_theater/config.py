@@ -394,7 +394,7 @@ class PixelSpec:
     """병합 판정에서 깊이 백분위를 히스토그램으로 근사할 때의 구간 수 (정밀도 1/256)."""
 
     merge_edge_max: float = 250.0
-    """병합 경계 조건 (``merge_regions(edge_max=…)``, ``run_pipeline --merge-edge``, 기본은 끔).
+    """병합 경계 조건 (``merge_regions(edge_max=…)``, ``run_pipeline`` 기본 켬 · 함수 기본 끔).
 
     합칠 두 그룹의 공유 경계 평균 기울기 (Lab Sobel 크기, ``merge.boundary_gradient``) 가 이 값을
     넘으면 합치지 않는다. 깊이가 비슷한 서로 다른 물체가 합쳐지는 것을 막으려는 것이다.

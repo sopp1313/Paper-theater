@@ -5,7 +5,7 @@
     python scripts/run_pipeline_batch.py --no-print --force         # 끝난 사진도 다시
     python scripts/run_pipeline_batch.py --ids p054_portrait_cc0,p078_portrait_cc0 --no-print
     python scripts/run_pipeline_batch.py --dry-run                  # 무엇을 돌릴지만
-    python scripts/run_pipeline_batch.py --no-print -- --merge-edge # -- 뒤는 run_pipeline.py 에 그대로
+    python scripts/run_pipeline_batch.py --no-print -- --no-fill-missed --no-merge-edge   # -- 뒤는 run_pipeline.py 에 그대로
 
 사진마다 ``run_pipeline.py <id> --reuse [옵션]`` 을 **새 프로세스**로 부른다 (한 장이 죽어도 다음 장으로
 간다, 모델 메모리가 쌓이지 않는다). 분할 · 깊이는 있으면 다시 쓴다 (``--reuse``).
@@ -17,7 +17,9 @@
 
 건너뛰기: ``pipeline_report.json`` 의 모든 단계가 ok · off 면 끝난 사진으로 본다 (``--force`` 면 다시).
 중간에 죽은 장 (단계가 running · skipped 로 남음) 은 다시 돈다.
-같은 옵션으로 돌렸는지는 보지 않는다 — 옵션을 바꿨으면 ``--force``.
+같은 옵션으로 돌렸는지는 보지 않는다 — 옵션을 바꿨으면 ``--force``. 그 장이 어떤 옵션으로 돌았는지는
+``pipeline_report.json`` 의 ``options`` 에 남는다. ``run_pipeline.py`` 는 빠진 영역 채우기 · 병합 경계 조건이 기본 켬이라,
+그 전 기본값 (둘 다 끔) 으로 만든 결과를 다시 내려면 위 예처럼 ``--no-fill-missed --no-merge-edge`` 를 넘긴다.
 
 산출 (``data/out/pipeline/``, 커밋하지 않는다)
     <id>/...                관통 결과 (run_pipeline.py 그대로)

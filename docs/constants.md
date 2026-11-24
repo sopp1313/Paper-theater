@@ -125,7 +125,7 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 | `min_region_area_px` | 400 px | 이보다 작은 성분은 이웃에 흡수 (L1-6) |
 | `min_region_width_px` | 4 px | 이보다 가는 성분도 흡수. 면적으로 못 잡는 가장자리 띠용 |
 | `region_connectivity` | 4 | 한 라벨 = 4-연결 단일 성분. 예은과 합의 |
-| `fill_missed_grid_px` / `fill_missed_min_radius_px` | 24 px / 6 px | SAM 이 놓친 화소 재질문 (#172, `segment_image(fill_missed=True)`, 기본은 끔). 미배정 화소 위 격자 간격과, 점을 찍는 안쪽 반지름 하한 (윤곽선 · 가는 틈 제외) |
+| `fill_missed_grid_px` / `fill_missed_min_radius_px` | 24 px / 6 px | SAM 이 놓친 화소 재질문 (#172, `segment_image(fill_missed=True)`. `run_pipeline` 은 기본 켬 · `--no-fill-missed` 면 끔, 함수 기본은 끔). 미배정 화소 위 격자 간격과, 점을 찍는 안쪽 반지름 하한 (윤곽선 · 가는 틈 제외) |
 | `fill_missed_min_score` / `fill_missed_min_unassigned` | 0.85 / 0.6 | 재질문 마스크의 SAM 점수 하한, 미배정 화소 비율 하한 (이미 잡힌 물체를 다시 덮지 않게) |
 | `fill_missed_max_area_frac` / `fill_missed_nms_overlap` | 0.25 / 0.3 | 재질문 마스크 면적 상한 (사진 대비), 이미 고른 마스크와의 겹침 상한 |
 | `fill_missed_depth_tau` | 0.05 | 남은 미배정 화소를 이웃 영역 쪽으로 채울 때 깊이 중앙값 차 상한. 병합 τ 와 같은 값. 넘으면 새 영역 |
@@ -143,7 +143,7 @@ CPU 추론 시간은 `python scripts/check_env.py --bench`로 측정한다. 측�
 | `merge_depth_range_tau` (`τ`) | **0.05** | 인접 영역 병합 후 허용하는 내부 깊이 범위 (p90 − p10) 상한. 2026-10-28 확정 (이윤교). 근거는 아래 「τ 확정」. `is_split_needed` 의 기본 기준이기도 하다 |
 | `merge_tau_sweep` | 0.05 / 0.10 / 0.15 / 0.20 | L2-4 τ 스윕 후보. 확정 뒤에는 비교 실험용 |
 | `merge_hist_bins` | 256 | 병합 판정에서 깊이 백분위를 근사하는 히스토그램 구간 수 |
-| `merge_edge_max` | 250 | 병합 경계 조건 (`merge_regions(edge_max=…)`, `run_pipeline --merge-edge`, 기본은 끔). 두 그룹의 공유 경계 평균 기울기 (Lab Sobel 크기) 가 이 값을 넘으면 합치지 않는다. 깊이가 비슷한 서로 다른 물체가 합쳐지는 것을 막는다 |
+| `merge_edge_max` | 250 | 병합 경계 조건 (`merge_regions(edge_max=…)`, `run_pipeline` 은 기본 켬 · `--no-merge-edge` 면 끔, 함수 기본은 끔). 두 그룹의 공유 경계 평균 기울기 (Lab Sobel 크기) 가 이 값을 넘으면 합치지 않는다. 깊이가 비슷한 서로 다른 물체가 합쳐지는 것을 막는다 |
 | `direction_min_depth_diff` | 0.005 | 밴드 중앙값 차가 이보다 작으면 방향 미정 (L2-8) |
 | `depth_uncertainty_method` | **tta_std** | 입력 변환 추론의 화소별 표준편차 (L2-1a 확정). 근거는 아래 「깊이 불확실도 방식」 |
 | `depth_uncertainty_variants` | identity / hflip / gamma 0.85 / gamma 1.15 | tta_std 의 입력 변환 4 개. 추론 4 회 (CPU 2 코어에서 회당 약 1.4 s) |
