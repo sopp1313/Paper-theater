@@ -24,7 +24,9 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 TOOL_VERSION = "0.1"
-GUIDE_VERSION = "0.1"  # docs/annotation-guide.md 머리의 버전과 같아야 한다
+GUIDE_VERSION = "0.2"  # docs/annotation-guide.md 머리의 버전과 같아야 한다
+# 0.2 는 「의견이 갈린 쌍의 정답」 절만 더했다. 주석 범주 · 주석 방법은 0.1 과 같아 0.1 주석 파일을 그대로 쓴다
+GUIDE_COMPATIBLE = ("0.1", "0.2")
 
 ANNOTATORS = ("yungyo", "yeeun", "aram")
 DIRECTIONS = (1, -1, 0, None)  # +1 a 가 앞 · -1 b 가 앞 · 0 가림 없음 · None 모름
@@ -186,7 +188,7 @@ def load_annotation(image_id: str, who: str, pairs_doc: dict[str, Any], director
         raise ValueError(
             f"{path.name}: annotator 가 {doc.get('annotator')!r} 인데 --who {who!r}"
         )
-    if doc.get("guide_version") != GUIDE_VERSION:
+    if doc.get("guide_version") not in GUIDE_COMPATIBLE:
         print(
             f"주의: {path.name} 은 가이드 {doc.get('guide_version')} 으로 만든 주석이다 "
             f"(지금 {GUIDE_VERSION})",
