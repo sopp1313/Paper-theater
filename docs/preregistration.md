@@ -25,7 +25,7 @@
 | E5 | 노출 결함 감지 문턱 (R4) | 정아람 (운영 보조 이윤교) | | ☑ 기준 고정 ☐ 실행 ☐ 결과 기록 |
 | E6 | R5 지각 실험 — 깊이 이동 문턱 · 결과물 비교 | 이윤교 · 정아람 · 이예은 | | ☑ 기준 고정 ☐ 실행 ☐ 결과 기록 |
 | E7 | 지지대 가림 경로 (직선 대 가림 비용 최단 경로) | 정아람 | `5321a73` | ☑ 기준 고정 ☑ 실행 ☑ 결과 기록 |
-| E9 | 관계 신뢰도 식 비교 재실행 (판정 반영) | 이윤교 | | ☑ 기준 고정 ☐ 실행 ☐ 결과 기록 |
+| E10 | 관계 신뢰도 식 비교 재실행 (판정 반영) | 이윤교 | | ☑ 기준 고정 ☐ 실행 ☐ 결과 기록 |
 
 > E3 은 E2 4-3 에서 「강제 분절 하한 · 초과 분절률」 정의용으로 잡아 둔 번호라 비워 둔다.
 
@@ -762,7 +762,7 @@ python scripts/r4/analyze_geom.py         # 회귀 · 판정 → geom_result.jso
 
 ---
 
-### E9 — 관계 신뢰도 식 비교 재실행 — 판정 반영 (이윤교, 11주차)
+### E10 — 관계 신뢰도 식 비교 재실행 — 판정 반영 (이윤교, 11주차)
 
 **기준 고정일**: 2026-11-24 · **기준 커밋**: (이 항목을 넣은 커밋)
 
@@ -777,7 +777,7 @@ python scripts/r4/analyze_geom.py         # 회귀 · 판정 → geom_result.jso
 #### 1. 질문과 가설
 
 - 질문: 의견이 갈린 쌍의 판정까지 넣은 정답에서, 깊이 차만 쓰는 점수가 지금의 임시식보다 틀린 간선을 더 낮게 놓는가. 그렇다면 신뢰도 식을 바꾼다.
-- 가설 H9: 사진 안 AUC 에서 `|Δd| 만` > `임시식 |Δd|·L`.
+- 가설 H10: 사진 안 AUC 에서 `|Δd| 만` > `임시식 |Δd|·L`.
 - 귀무 / 대립: `dd_minus_temp.diff` ≤ 0 / > 0.
 
 #### 2. 표본
@@ -818,7 +818,7 @@ python scripts/r4/analyze_geom.py         # 회귀 · 판정 → geom_result.jso
 
 - 주 지표: `dd_minus_temp.diff` 와 `dd_minus_temp.ci95` (판정 표본 9장, 허위 가림 포함 — 기본 옵션).
 - 기준
-  - `ci95` 하한 > 0 → **「깊이 차만으로 바꾼다」**. H9 채택.
+  - `ci95` 하한 > 0 → **「깊이 차만으로 바꾼다」**. H10 채택.
   - `ci95` 가 0 을 포함 → **「바꾸지 않는다」** (임시식 유지, `learned = False` 그대로).
   - `ci95` 상한 < 0 → **「바꾸지 않는다」**, 경계 길이 L 이 신뢰도에 기여한다고 적는다.
 - 최소 효과 크기는 두지 않는다. 9장이라 구간이 이미 넓어, 따로 문턱을 두면 근거 없는 수를 하나 더 정하게 된다.
@@ -850,10 +850,10 @@ python scripts/r4/analyze_geom.py         # 회귀 · 판정 → geom_result.jso
 #### 8. 재현
 
 ```
-python scripts/fit_confidence.py --verdicts data/annot/_verdict/verdicts.json --out data/out/confidence/e9                          # 주 지표 (9장)
-python scripts/fit_confidence.py --verdicts data/annot/_verdict/verdicts.json --images judged --out data/out/confidence/e9_judged   # 참고 (10장)
-python scripts/fit_confidence.py --verdicts data/annot/_verdict/verdicts.json --no-false-occlusion --out data/out/confidence/e9_nfo  # 참고 (허위 가림 제외)
-python scripts/fit_confidence.py --verdicts data/annot/_verdict/verdicts_판정만.json --out data/out/confidence/e9_judged_only      # 참고 (규칙 쌍 제외)
+python scripts/fit_confidence.py --verdicts data/annot/_verdict/verdicts.json --out data/out/confidence/e10                          # 주 지표 (9장)
+python scripts/fit_confidence.py --verdicts data/annot/_verdict/verdicts.json --images judged --out data/out/confidence/e10_judged   # 참고 (10장)
+python scripts/fit_confidence.py --verdicts data/annot/_verdict/verdicts.json --no-false-occlusion --out data/out/confidence/e10_nfo  # 참고 (허위 가림 제외)
+python scripts/fit_confidence.py --verdicts data/annot/_verdict/verdicts_판정만.json --out data/out/confidence/e10_judged_only      # 참고 (규칙 쌍 제외)
 ```
 
 기본 옵션 그대로 쓴다: `--folds 5 --repeats 30 --boot 2000`. 산출물: 각 `--out` 폴더의 `fit.json` (커밋하지 않는다).
@@ -876,6 +876,7 @@ python scripts/fit_confidence.py --verdicts data/annot/_verdict/verdicts_판정�
 | 날짜 | 바꾼 것 | 이유 | 커밋 |
 | --- | --- | --- | --- |
 | 2026-11-24 | 판정 파일 sha256 · 쌍 수 기입 (2절), 최소 효과 크기 없음 (5절), 판정 범위 474쌍 (6절), 판정 파일 위치 (8절) | 정답과 판정 기준을 실행 전에 고정 | (이 커밋) |
+| 2026-11-24 | 번호 E9 → **E10** (가설 이름도 H9 → H10) | 정아람의 E9 (80장 제조 가능 판정 fab_pass, PR #205, 2026-11-23 등록) 과 번호가 겹쳤다. 먼저 등록한 쪽을 E9 로 둔다 (E7 · E8 때와 같은 원칙). 내용 · 기준 · 판정 파일은 바뀌지 않았다. 신뢰도 식 비교는 아직 실행 전이다 | (이 커밋) |
 
 ---
 
