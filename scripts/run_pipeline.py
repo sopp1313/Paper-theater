@@ -6,6 +6,7 @@
     python scripts/run_pipeline.py p054_portrait_cc0 --reuse      # 분할 · 깊이는 있으면 다시 쓴다
     python scripts/run_pipeline.py p054_portrait_cc0 --tau 0.1 --no-matte
     python scripts/run_pipeline.py p054_portrait_cc0 --split      # 순환 처리에 분할 선택지 (Y6-5)
+    python scripts/run_pipeline.py p054_portrait_cc0 --no-fill-missed --no-merge-edge   # 예전 기본 (둘 다 끔)
 
 **목적은 결과가 아니라 인터페이스 오류를 찾는 것이다.** 단계마다 시간과 성공 여부, 단계 사이
 계약 검사 (크기 · id 집합 · 시트 번호) 를 ``pipeline_report.json`` 에 적는다. 단계가 실패하면
@@ -14,11 +15,13 @@
 
 단계
     segment   SAM 분할                  pixel.segment.segment_image
-              ``--fill-missed`` 면 SAM 이 놓친 화소를 재질문하고 깊이로 채운다 (pixel/missed.py).
-              그때는 depth 를 segment 보다 먼저 돌린다
+              SAM 이 놓친 화소를 재질문하고 깊이로 채운다 (pixel/missed.py, 기본 켬 · ``--no-fill-missed``
+              면 끔). 켜면 depth 를 segment 보다 먼저 돌린다
     depth     깊이 추정                 pixel.depth.estimate_depth
     merge     깊이 범위 병합 (τ)        pixel.merge.merge_regions
-              ``--merge-edge`` 면 공유 경계 기울기가 ``merge_edge_max`` 를 넘는 쌍은 합치지 않는다 (#185)
+              공유 경계 기울기가 ``merge_edge_max`` 를 넘는 쌍은 합치지 않는다 (#185, 기본 켬 ·
+              ``--no-merge-edge`` 면 끔). 두 옵션의 함수 기본값 (``segment_image`` · ``merge_regions``) 은
+              그대로 끔이다 — 배치 실험 (run_assign_batch 등) 은 바뀌지 않는다
     graph     가림 관계 → RegionGraph   graph.from_relation.graph_from_labels
     cycles    순환 처리                 stages.resolve_stage → contract_merge_groups
               ``--cycles greedy`` (기본, graph.acyclic.resolve_cycles) · ``--cycles ilp`` (정확해,
@@ -185,6 +188,14 @@ def run(photo: Path, args) -> Report:
     out = OUT_DIR / image_id
     out.mkdir(parents=True, exist_ok=True)
     rep = Report(image_id, out / "pipeline_report.json")
+    # 이번 실행의 선택 — 같은 사진이라도 옵션에 따라 결과가 다르니 함께 남긴다
+    rep.doc["options"] = {
+        "tau": args.tau,
+        "fill_missed": args.fill_missed,
+        "merge_edge": args.merge_edge,
+        "split": args.split,
+        "cycles": args.cycles,
+    }
     S: dict = {}  # 단계 사이로 넘기는 값
 
     # -- segment -----------------------------------------------------------
@@ -255,7 +266,7 @@ def run(photo: Path, args) -> Report:
         np.save(out / "labels.npy", m.labels.astype(np.int32))
         S["labels"] = m.labels
 
-    if "depth" in S:
+    if "depth" in S and "labels0" in S:  # 채우기를 켜면 깊이가 먼저라 분할 실패를 따로 본다
         rep.run("merge", merge)
 
     # -- graph -------------------------------------------------------------
@@ -654,7 +665,7 @@ def run(photo: Path, args) -> Report:
     return rep
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("photo", help="사진 경로 또는 data/raw 의 id")
     p.add_argument(
@@ -687,13 +698,15 @@ def main() -> int:
     p.add_argument("--no-print", action="store_true", help="인쇄 그림 단계를 끈다")
     p.add_argument(
         "--fill-missed",
-        action="store_true",
-        help="SAM 이 놓친 화소를 재질문하고 깊이로 채운다 (깊이를 분할보다 먼저 계산, pixel/missed.py)",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="SAM 이 놓친 화소를 재질문하고 깊이로 채운다 (깊이를 분할보다 먼저 계산, pixel/missed.py). 기본 켬",
     )
     p.add_argument(
         "--merge-edge",
-        action="store_true",
-        help="병합 경계 조건: 공유 경계 기울기가 merge_edge_max 를 넘는 쌍은 합치지 않는다 (pixel/merge.py)",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="병합 경계 조건: 공유 경계 기울기가 merge_edge_max 를 넘는 쌍은 합치지 않는다 (pixel/merge.py). 기본 켬",
     )
     p.add_argument(
         "--print-inpainter",
@@ -701,7 +714,11 @@ def main() -> int:
         default="lama",
         help="인쇄 띠 인페인터. lama (기본) · telea (OpenCV 대체) · none (띠 없이 plain)",
     )
-    args = p.parse_args()
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
 
     photo = resolve_photo(args.photo)
     rep = run(photo, args)

@@ -41,7 +41,7 @@ python scripts/run_pipeline.py p054_portrait_cc0 --reuse    # 분할 · 깊이�
 | 경계 | 계약 | 결과 |
 | --- | --- | --- |
 | segment → depth | 라벨맵과 깊이맵이 같은 작업 해상도 (장변 1024) | 맞음 |
-| depth → segment (`--fill-missed`) | 놓친 화소를 깊이로 채울 때는 깊이가 먼저다. 같은 작업 해상도 | 맞음 (#172) |
+| depth → segment (`--fill-missed`, 기본 켬) | 놓친 화소를 깊이로 채울 때는 깊이가 먼저다. 같은 작업 해상도 | 맞음 (#172) |
 | depth | float32, [0, 1], 클수록 멂 | 맞음 |
 | segment/merge | `check_contract` — id 0..N-1 연속, 한 라벨 한 연결 성분 | 맞음 |
 | merge → graph | 그래프 정점 id 집합 = 라벨 id 집합 | 맞음 |
