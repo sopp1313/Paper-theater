@@ -43,13 +43,15 @@ function Sheet({ placed }: { placed: SheetPlacement }) {
   const tex = useTexture(part.printUrl)
   if (!visible) return null
 
-  // 인쇄 그림은 절단 SVG 와 왼쪽 위를 맞춘다. 탭 영역이 빠져 SVG 보다 낮으므로 그림 비율대로 위쪽에 붙인다
+  // 인쇄 그림은 사진 영역만이고 원점 = 사진 왼쪽 위 = SVG 좌표 (0, 0) 이다. 탭은 그 밖 (위 · 아래 · 좌우) 으로
+  // 나오므로 viewBox 원점만큼 비켜서 붙인다. 좌우 탭은 대칭이라 사진 폭 = SVG 폭 + 2 × 원점 x
   const img = tex?.image as { width: number; height: number } | undefined
-  const texH = img ? (part.widthMm * img.height) / img.width : part.heightMm
-  const top = center[1] + part.heightMm / 2
+  const photoW = part.widthMm + 2 * part.originXMm
+  const texH = img ? (photoW * img.height) / img.width : part.heightMm
+  const photoTop = center[1] + part.heightMm / 2 + part.originYMm
   return (
-    <mesh position={tex ? [center[0], top - texH / 2, center[2]] : center}>
-      <planeGeometry args={[part.widthMm, tex ? texH : part.heightMm]} />
+    <mesh position={tex ? [center[0], photoTop - texH / 2, center[2]] : center}>
+      <planeGeometry args={[tex ? photoW : part.widthMm, tex ? texH : part.heightMm]} />
       {/* key: 그림이 도착하면 머티리얼을 새로 만든다. map 만 바꾸면 셰이더가 다시 컴파일되지 않아 안 보인다 */}
       {tex ? (
         // 알파 0 인 곳은 종이가 없는 곳이다

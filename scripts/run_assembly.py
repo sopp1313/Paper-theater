@@ -14,6 +14,7 @@
 
     sheet_00.svg …    탭을 단 시트 절단 SVG (0 이 맨 앞)
     base.svg          바닥판 (x-z 평면도, 슬롯 · 시트 번호 표식. 옆벽이 있으면 옆벽 슬롯도)
+    top.svg           위판 — 시트 상단 탭을 끼운다 (assembly.top_tabs). 바닥판과 같은 도형
     side_wall.svg     옆벽 — 측면 지지 탭을 달 때만. 하단 탭으로 바닥판에 끼운다.
                       왼쪽 · 오른쪽에 한 장씩 쓴다 (한 장은 뒤집는다)
     assembly.json     쓴 치수, 시트별 z, 정합 검사 결과
@@ -71,11 +72,18 @@ def run_image(image_id: str, args) -> dict:
 
     d = OUT_DIR / image_id
     d.mkdir(parents=True, exist_ok=True)
-    for old in (*d.glob("sheet_*.svg"), d / "base.svg", d / "side_wall.svg"):
+    for old in (
+        *d.glob("sheet_*.svg"),
+        d / "base.svg",
+        d / "top.svg",
+        d / "side_wall.svg",
+    ):
         old.unlink(missing_ok=True)
     for s in a.sheets:
         _write(d / f"sheet_{s.sheet:02d}.svg", s.svg)
     _write(d / "base.svg", a.base_svg)
+    if a.top_svg is not None:
+        _write(d / "top.svg", a.top_svg)
     if a.side_wall_svg is not None:
         _write(d / "side_wall.svg", a.side_wall_svg)
     # SVG 를 그린 라벨맵 (매팅 후). J5-3 이 영역 귀속 · 마스크 단계 검사에 쓴다
@@ -97,12 +105,14 @@ def run_image(image_id: str, args) -> dict:
             "tab_count": p.tab_count,
             "base_margin_mm": p.margin_mm,
             "side_tab_ratio": p.side_tab_ratio,
+            "top_tabs": p.top_tabs,
             "kerf_offset_mm": p.kerf_mm,
             "z_tol_mm": p.z_tol_mm,
         },
         "sheet_mm": [round(drawings.width_mm, 3), round(drawings.height_mm, 3)],
         "base_mm": [round(a.base.width_mm, 3), round(a.base.height_mm, 3)],
         "side_wall": a.side_wall is not None,
+        "top": a.top is not None,
         "z_mm": {str(k): round(v, 6) for k, v in a.z_mm.items()},
         "check": {
             "ok": c.ok,

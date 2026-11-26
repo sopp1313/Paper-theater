@@ -57,8 +57,11 @@ LaMa 는 ``simple-lama-inpainting`` 을 쓴다. 설치 방법은 requirements.tx
 
 from __future__ import annotations
 
+import io
+import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from unittest import mock
 
 import numpy as np
 
@@ -560,7 +563,18 @@ def load_lama_inpainter(device: str | None = None) -> Inpainter:
             "pip install simple-lama-inpainting==0.1.2 --no-deps"
         ) from exc
 
-    lama = SimpleLama(device=torch.device(device or CFG.resolve_device()))
+    # torch.jit.load(경로) 는 C++ fopen 으로 파일을 열어, Windows 에서 경로에 한글 등 비 ASCII 가 있으면
+    # (예: C:\Users\<한글 이름>\.cache\torch\hub) errno 42 로 실패한다. 파일은 파이썬으로 열어 넘긴다
+    jit_load = torch.jit.load
+
+    def _jit_load_via_python(f, *args, **kwargs):
+        if isinstance(f, (str, os.PathLike)):
+            with open(f, "rb") as fh:
+                return jit_load(io.BytesIO(fh.read()), *args, **kwargs)
+        return jit_load(f, *args, **kwargs)
+
+    with mock.patch.object(torch.jit, "load", _jit_load_via_python):
+        lama = SimpleLama(device=torch.device(device or CFG.resolve_device()))
 
     def _inpaint(image: np.ndarray, mask_u8: np.ndarray) -> np.ndarray:
         """사진과 지울 자리(0 또는 255)를 LaMa 에 넘기고 결과를 배열로 돌려준다."""

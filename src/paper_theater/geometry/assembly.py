@@ -1,4 +1,4 @@
-"""시트 하단 탭 · 바닥판 슬롯 · 조립 정합 검사 (J5-2).
+"""시트 하단 · 상단 탭 · 바닥판 · 위판 슬롯 · 조립 정합 검사 (J5-2).
 
 담당: 정아람 · 작업 항목: J5-2. 입력은 J5-1 (``geometry/drawing.py``) 의 시트 도형과 3.3 배치
 (``geometry/place.py``) 의 시트별 z 다.
@@ -11,9 +11,17 @@
     슬롯 폭 (z 방향) = 종이 두께 + 슬롯 여유     (CFG.assembly.sheet_thickness_mm + CFG.placement.slot_clearance_mm)
     슬롯 길이 (x 방향) = 탭 폭 + 슬롯 여유
 
+위판 (``CFG.assembly.top_tabs``, 기본 켬)
+------------------------------------------
+페이퍼 시어터처럼 시트를 위아래 두 판 사이에 끼운다. 시트 위 가장자리에 하단 탭과 **같은 x** 로
+상단 탭 (y < 0 으로 나온다) 을 달고, 위판에 그 탭이 들어갈 슬롯을 뚫는다. 탭 x 와 시트 z 가 바닥판과
+같으므로 위판은 바닥판과 같은 도형이다 (위에서 내려다본 좌표 그대로). 옆벽이 있으면 옆벽 위
+가장자리에도 하단 탭과 같은 자리에 탭을 달아 위판의 옆벽 슬롯에 끼운다.
+
 좌표
 ----
-- **시트** (x-y 정면): J5-1 과 같다. 원점 = 사진 왼쪽 위, y 아래, mm. 탭은 사진 아래 (y > H) 로 나온다.
+- **시트** (x-y 정면): J5-1 과 같다. 원점 = 사진 왼쪽 위, y 아래, mm. 탭은 사진 아래 (y > H) 로,
+  상단 탭은 사진 위 (y < 0) 로 나온다.
   측면 지지 탭은 좌우 (x < 0, x > W) 로 나온다. 사진 영역의 좌표가 그대로라 인쇄용 PNG 정렬이 유지된다.
 - **바닥판** (x-z 평면도): 판 위 좌표 (X, Y) = (x + 여백, z + 앞 여백). x 는 시트와 같은 축이라 탭
   위치가 그대로 슬롯 위치다. Y 가 클수록 뒤쪽이다. 앞 여백 = 여백 + 슬롯 폭 / 2 (맨 앞 슬롯 앞에
@@ -51,7 +59,7 @@ x = −탭 높이 / 2 와 x = W + 탭 높이 / 2 에 선다. 옆벽 X 축과 바
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from paper_theater.config import CFG
 from paper_theater.geometry.drawing import SheetDrawings
@@ -71,6 +79,8 @@ __all__ = [
     "side_tabs",
     "side_wall",
     "tab_centers",
+    "top_plate",
+    "top_tabs",
     "wall_tabs",
 ]
 
@@ -89,6 +99,8 @@ class AssemblyParams:
     tab_count: int
     margin_mm: float
     side_tab_ratio: float | None
+    top_tabs: bool
+    """시트 (옆벽) 위 가장자리에도 탭을 달고 위판을 만든다."""
     frame_mm: float
     """프레임 띠 폭. 탭을 이만큼의 절반 깊이로 프레임에 겹쳐 붙인다."""
     w_min_mm: float
@@ -106,6 +118,7 @@ class AssemblyParams:
             "tab_count": a.tab_count,
             "margin_mm": a.base_margin_mm,
             "side_tab_ratio": a.side_tab_ratio,
+            "top_tabs": a.top_tabs,
             "frame_mm": CFG.output.w_f_mm,
             "w_min_mm": CFG.optimization.min_sheet_width_mm,
             "z_tol_mm": a.z_tol_mm,
@@ -178,6 +191,15 @@ def bottom_tabs(width_mm: float, height_mm: float, p: AssemblyParams) -> list:
     ]
 
 
+def top_tabs(width_mm: float, p: AssemblyParams) -> list:
+    """시트 위 가장자리 탭. :func:`bottom_tabs` 와 같은 x 에서 y < 0 으로 나온다."""
+    half = p.tab_width_mm / 2
+    return [
+        _rect(cx - half, -p.tab_height_mm, cx + half, p.frame_mm / 2)
+        for cx in tab_centers(width_mm, p.tab_count)
+    ]
+
+
 def needs_side_tabs(height_mm: float, p: AssemblyParams) -> bool:
     """시트 높이 / 하단 탭 폭 합 이 ``side_tab_ratio`` 를 넘으면 True. 임계가 None 이면 False."""
     if p.side_tab_ratio is None:
@@ -220,23 +242,28 @@ class Plate:
     """바닥판: 옆벽 하단 탭이 들어갈 슬롯 (설계값). 옆벽 · 옆벽 없는 바닥판은 비어 있다."""
     tabs: tuple[object, ...] = ()
     """옆벽: 바닥판에 끼우는 하단 탭 (판 좌표). 바닥판은 비어 있다."""
+    top_tabs: tuple[object, ...] = ()
+    """옆벽: 위판에 끼우는 상단 탭 (판 좌표, Y < 0). 하단 탭과 같은 X 다. 위판이 없으면 비어 있다."""
 
 
 def _plate_depth(z_mm: Mapping[int, float], p: AssemblyParams) -> float:
     return max(z_mm.values()) + p.slot_width_mm + 2 * p.margin_mm
 
 
-def wall_tabs(depth_mm: float, height_mm: float, p: AssemblyParams) -> list:
+def wall_tabs(
+    depth_mm: float, height_mm: float, p: AssemblyParams, top: bool = False
+) -> list:
     """옆벽 하단 탭 (판 좌표). 판 깊이가 짧으면 수와 폭을 줄여 탭끼리 · 판 끝과 겹치지 않게 한다.
 
     수 = min(tab_count, ⌊깊이 / (2 · 탭 폭)⌋) (최소 1), 폭 = min(탭 폭, 깊이 / (2 · 수)).
+    ``top`` 이면 같은 X 의 상단 탭 (Y < 0) 을 돌려준다.
     """
     n = max(1, min(p.tab_count, int(depth_mm // (2 * p.tab_width_mm))))
     half = min(p.tab_width_mm, depth_mm / (2 * n)) / 2
-    return [
-        _rect(cx - half, height_mm, cx + half, height_mm + p.tab_height_mm)
-        for cx in tab_centers(depth_mm, n)
-    ]
+    y0, y1 = (
+        (-p.tab_height_mm, 0.0) if top else (height_mm, height_mm + p.tab_height_mm)
+    )
+    return [_rect(cx - half, y0, cx + half, y1) for cx in tab_centers(depth_mm, n)]
 
 
 def base_plate(
@@ -287,10 +314,19 @@ def base_plate(
     return Plate("base", geom, width, depth, slots, "Y", origin, wall_slots)
 
 
+def top_plate(base: Plate) -> Plate:
+    """위판. 상단 탭은 하단 탭과 x 가 같고 시트 z 도 같아 바닥판과 같은 도형이다 (이름만 다르다).
+
+    위에서 내려다본 좌표 (X = x + origin, Y = z + front) 그대로라 뒤집지 않고 얹으면 맞는다.
+    """
+    return replace(base, name="top")
+
+
 def side_wall(z_mm: Mapping[int, float], height_mm: float, p: AssemblyParams) -> Plate:
     """옆벽 (측면 지지 탭용). 시트 k 의 슬롯은 X = z_k + front, Y = 높이 가운데.
 
-    아래 가장자리 (Y > H) 에 바닥판에 끼우는 하단 탭을 단다 (:func:`wall_tabs`).
+    아래 가장자리 (Y > H) 에 바닥판에 끼우는 하단 탭을 단다 (:func:`wall_tabs`). ``p.top_tabs`` 면
+    위 가장자리 (Y < 0) 에도 같은 X 로 위판에 끼우는 상단 탭을 단다.
     """
     import shapely
 
@@ -302,10 +338,11 @@ def side_wall(z_mm: Mapping[int, float], height_mm: float, p: AssemblyParams) ->
         for k, z in sorted(z_mm.items())
     }
     tabs = tuple(wall_tabs(depth, height_mm, p))
+    tops = tuple(wall_tabs(depth, height_mm, p, top=True)) if p.top_tabs else ()
     holes = shapely.union_all([s for ss in slots.values() for s in ss])
-    body = shapely.union_all([_rect(0, 0, depth, height_mm), *tabs])
+    body = shapely.union_all([_rect(0, 0, depth, height_mm), *tabs, *tops])
     geom = body.difference(holes)
-    return Plate("side_wall", geom, depth, height_mm, slots, "X", 0.0, (), tabs)
+    return Plate("side_wall", geom, depth, height_mm, slots, "X", 0.0, (), tabs, tops)
 
 
 # ---------------------------------------------------------------------------
@@ -322,7 +359,7 @@ class AssemblyCheck:
     """
 
     n_slots: int
-    """판 도형에서 찾은 구멍 수 (바닥판 + 옆벽 한 장)."""
+    """판 도형에서 찾은 구멍 수 (바닥판 + 위판 + 옆벽 한 장)."""
     expected_slots: int
     slot_width_err_mm: float
     """잰 구멍의 두께 방향 크기 − (종이 두께 + 여유) 의 절댓값 최대."""
@@ -369,8 +406,9 @@ def _holes(plate: Plate, problems: list[str]) -> list:
     parts = list(shapely.get_parts(g))
     if len(parts) != 1:
         problems.append(f"{plate.name}: 판이 한 조각이 아니다 ({len(parts)} 조각)")
+    y0 = min([0.0, *(t.bounds[1] for t in plate.top_tabs)])
     y1 = max([plate.height_mm, *(t.bounds[3] for t in plate.tabs)])
-    want = (0.0, 0.0, plate.width_mm, y1)
+    want = (0.0, y0, plate.width_mm, y1)
     if not all(abs(a - b) <= 1e-6 for a, b in zip(g.bounds, want, strict=True)):
         problems.append(f"{plate.name}: 바깥 윤곽 {g.bounds} ≠ {want}")
     return [shapely.Polygon(r) for part in parts for r in part.interiors]
@@ -427,14 +465,65 @@ def _span(g, axis: int) -> tuple[float, float]:
     return b[axis], b[axis + 2]
 
 
+def _plate_expected(
+    placed: Sequence[TabbedSheet],
+    plate: Plate,
+    z_mm: Mapping[int, float],
+    p: AssemblyParams,
+    side: Plate | None,
+    top: bool,
+) -> list[_Slot]:
+    """바닥판 (``top`` 이면 위판) 에 있어야 할 슬롯. 시트 · 옆벽의 하단 (상단) 탭 도형에서 구한다."""
+    thick = p.slot_width_mm  # 종이 두께 + 여유
+    which = "상단" if top else "하단"
+    # 시트 탭 → (X = 탭 중심 x + origin, Y = z + front)
+    expected = [
+        _Slot(
+            (t.bounds[0] + t.bounds[2]) / 2 + plate.origin_mm,
+            z_mm[s.sheet] + p.front_mm,
+            t.bounds[2] - t.bounds[0] + p.clearance_mm,
+            thick,
+            "Y",
+            f"시트 {s.sheet} {which} 탭 {i}",
+        )
+        for s in placed
+        for i, t in enumerate(s.top_tabs if top else s.bottom_tabs)
+    ]
+    # 옆벽 탭 → (X = 옆벽 면 x + origin, Y = 옆벽 탭 X). 옆벽 면은 시트 측면 탭이
+    # 시트 밖으로 나온 길이의 가운데 (시트 도형에서 잰다).
+    if side is not None and placed:
+        s0 = placed[0]
+        bx0, bx1 = _span(s0.base_geometry, 0)
+        sx0 = min(t.bounds[0] for t in s0.side_tabs)
+        sx1 = max(t.bounds[2] for t in s0.side_tabs)
+        for name, x in (("왼쪽", (sx0 + bx0) / 2), ("오른쪽", (sx1 + bx1) / 2)):
+            expected += [
+                _Slot(
+                    x + plate.origin_mm,
+                    (t.bounds[0] + t.bounds[2]) / 2,
+                    thick,
+                    t.bounds[2] - t.bounds[0] + p.clearance_mm,
+                    "X",
+                    f"{name} 옆벽 {which} 탭 {i}",
+                    is_sheet=False,
+                )
+                for i, t in enumerate(side.top_tabs if top else side.tabs)
+            ]
+    return expected
+
+
 def check_assembly(
     sheets: Sequence[TabbedSheet],
     base: Plate,
     z_mm: Mapping[int, float],
     p: AssemblyParams,
     side: Plate | None = None,
+    top: Plate | None = None,
 ) -> AssemblyCheck:
-    """판 도형의 구멍을 재서 시트 · 옆벽 탭과 배치 z 에 맞는지, 재료가 남는지 확인한다."""
+    """판 도형의 구멍을 재서 시트 · 옆벽 탭과 배치 z 에 맞는지, 재료가 남는지 확인한다.
+
+    ``top`` (위판) 을 주면 시트 · 옆벽의 상단 탭과도 맞춘다.
+    """
     import shapely
 
     problems: list[str] = []
@@ -445,41 +534,16 @@ def check_assembly(
     placed = [s for s in sheets if s.sheet in z_mm]
     thick = p.slot_width_mm  # 종이 두께 + 여유
 
-    # 바닥판: 시트 하단 탭 → (X = 탭 중심 x + origin, Y = z + front)
-    expected = [
-        _Slot(
-            (t.bounds[0] + t.bounds[2]) / 2 + base.origin_mm,
-            z_mm[s.sheet] + p.front_mm,
-            t.bounds[2] - t.bounds[0] + p.clearance_mm,
-            thick,
-            "Y",
-            f"시트 {s.sheet} 탭 {i}",
-        )
-        for s in placed
-        for i, t in enumerate(s.bottom_tabs)
-    ]
-    # 바닥판: 옆벽 하단 탭 → (X = 옆벽 면 x + origin, Y = 옆벽 탭 X). 옆벽 면은 시트 측면 탭이
-    # 시트 밖으로 나온 길이의 가운데 (시트 도형에서 잰다).
-    if side is not None and placed:
-        s0 = placed[0]
-        bx0, bx1 = _span(s0.base_geometry, 0)
-        sx0 = min(t.bounds[0] for t in s0.side_tabs)
-        sx1 = max(t.bounds[2] for t in s0.side_tabs)
-        for name, x in (("왼쪽", (sx0 + bx0) / 2), ("오른쪽", (sx1 + bx1) / 2)):
-            expected += [
-                _Slot(
-                    x + base.origin_mm,
-                    (t.bounds[0] + t.bounds[2]) / 2,
-                    thick,
-                    t.bounds[2] - t.bounds[0] + p.clearance_mm,
-                    "X",
-                    f"{name} 옆벽 탭 {i}",
-                    is_sheet=False,
-                )
-                for i, t in enumerate(side.tabs)
-            ]
+    expected = _plate_expected(placed, base, z_mm, p, side, top=False)
     n_expected = len(expected)
     errs = [_measure(base, expected, problems)]
+
+    if top is not None:
+        top_expected = _plate_expected(placed, top, z_mm, p, side, top=True)
+        if not top_expected:
+            problems.append("위판이 있는데 상단 탭이 없다")
+        n_expected += len(top_expected)
+        errs.append(_measure(top, top_expected, problems))
 
     if side is not None:
         # 옆벽: 시트 왼쪽 측면 탭 → (X = z + front, Y = 탭 중심 y)
@@ -529,11 +593,14 @@ def check_assembly(
     attached = all(
         t.intersection(s.base_geometry).area > 0
         for s in sheets
-        for t in (*s.bottom_tabs, *s.side_tabs)
+        for t in (*s.bottom_tabs, *s.top_tabs, *s.side_tabs)
     )
     # 옆벽 탭은 판에서 깎이지 않았는지 (한 조각인지는 _holes 가 본다)
     if side is not None:
-        attached &= all(t.difference(side.geometry).area < 1e-9 for t in side.tabs)
+        attached &= all(
+            t.difference(side.geometry).area < 1e-9
+            for t in (*side.tabs, *side.top_tabs)
+        )
     if not attached:
         problems.append("재료와 붙어 있지 않은 탭이 있다")
 
@@ -598,6 +665,8 @@ class TabbedSheet:
     geometry: object
     """탭을 합친 도형 [mm], 커프 오프셋 전."""
     svg: str
+    top_tabs: tuple[object, ...] = ()
+    """위판에 끼우는 상단 탭 (y < 0). ``top_tabs`` 를 끄면 비어 있다."""
 
 
 @dataclass(frozen=True)
@@ -610,6 +679,9 @@ class Assembly:
     side_wall: Plate | None
     side_wall_svg: str | None
     check: AssemblyCheck
+    top: Plate | None = None
+    """위판 (``top_tabs`` 를 끄면 None)."""
+    top_svg: str | None = None
 
 
 def build_assembly(
@@ -619,7 +691,7 @@ def build_assembly(
     title: str = "",
     **params,
 ) -> Assembly:
-    """J5-1 시트 도면에 탭을 달고 바닥판 (필요하면 옆벽과 그 고정 슬롯) 을 만든 뒤 정합을 검사한다.
+    """J5-1 시트 도면에 탭을 달고 바닥판 · 위판 (필요하면 옆벽과 그 고정 슬롯) 을 만든 뒤 정합을 검사한다.
 
     입력
         drawings: ``build_sheet_drawings`` 의 결과.
@@ -637,21 +709,25 @@ def build_assembly(
     use_side = needs_side_tabs(H, p)
 
     first_tab = tab_centers(W, p.tab_count)[0]
+    y_top = (
+        -p.tab_height_mm if p.top_tabs else 0.0
+    )  # 상단 탭이 있으면 viewBox 가 사진 위로 넓어진다
     sheets = []
     for d in drawings.sheets:
         base_geom = affinity.scale(d.geometry_px, s, s, origin=(0, 0))
         bt = tuple(bottom_tabs(W, H, p))
+        tt = tuple(top_tabs(W, p)) if p.top_tabs else ()
         st = tuple(side_tabs(W, H, p)) if use_side else ()
-        geom = union_all([base_geom, *bt, *st])
+        geom = union_all([base_geom, *bt, *tt, *st])
         x0 = -p.tab_height_mm if use_side else 0.0
         x1 = W + p.tab_height_mm if use_side else W
         svg = _svg(
             _kerf(geom, p),
-            (x0, 0.0, x1, H + p.tab_height_mm),
+            (x0, y_top, x1, H + p.tab_height_mm),
             f"{title} sheet {d.sheet}".strip(),
             [(first_tab, H + p.tab_height_mm / 2, str(d.sheet))],
         )
-        sheets.append(TabbedSheet(d.sheet, base_geom, bt, st, geom, svg))
+        sheets.append(TabbedSheet(d.sheet, base_geom, bt, st, geom, svg, tt))
 
     side = side_svg = None
     if use_side:
@@ -659,7 +735,7 @@ def build_assembly(
         side_marks = [(z + p.front_mm, p.margin_mm, str(k)) for k, z in z_mm.items()]
         side_svg = _svg(
             _kerf(side.geometry, p),
-            (0, 0, side.width_mm, side.height_mm + p.tab_height_mm),
+            (0, y_top, side.width_mm, side.height_mm + p.tab_height_mm),
             f"{title} side wall".strip(),
             side_marks,
         )
@@ -671,5 +747,16 @@ def build_assembly(
         f"{title} base".strip(),
         base_marks,
     )
-    check = check_assembly(sheets, base, z_mm, p, side)
-    return Assembly(p, z_mm, tuple(sheets), base, base_svg, side, side_svg, check)
+    top = top_svg = None
+    if p.top_tabs:
+        top = top_plate(base)
+        top_svg = _svg(
+            _kerf(top.geometry, p),
+            (0, 0, top.width_mm, top.height_mm),
+            f"{title} top".strip(),
+            base_marks,
+        )
+    check = check_assembly(sheets, base, z_mm, p, side, top)
+    return Assembly(
+        p, z_mm, tuple(sheets), base, base_svg, side, side_svg, check, top, top_svg
+    )

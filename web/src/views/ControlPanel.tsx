@@ -46,7 +46,27 @@ const LAMBDA_SLIDERS: { key: keyof LambdaWeights; label: string; hint: string }[
 
 const TAG = 'rounded-full border border-line px-2.5 py-0.5 text-[13px] hover:bg-track'
 
-// 업로드 결과 — 전체 받기 (.zip) 와 시트별 SVG · PNG
+function DownloadIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 4v12m0 0l-5-5m5 5l5-5M4 20h16" />
+    </svg>
+  )
+}
+
+const BIG_LINK = 'flex items-center gap-2 text-[15px] font-medium text-accent hover:underline'
+
+// 업로드 결과 — 전체 받기 (.zip) · 바로 인쇄할 PDF 와 시트별 SVG · PNG
 function Downloads() {
   const jobId = useAppStore((s) => s.jobId)
   const index = useJobStore((s) => s.jobIndex)
@@ -59,26 +79,16 @@ function Downloads() {
         <span className="size-2 rounded-full bg-done" />
         완료 · 시트 {index.sheets.length} 장
       </span>
-      <a
-        href={jobZipUrl(jobId)}
-        download
-        className="flex items-center gap-2 text-[15px] font-medium text-accent hover:underline"
-      >
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M12 4v12m0 0l-5-5m5 5l5-5M4 20h16" />
-        </svg>
+      <a href={jobZipUrl(jobId)} download className={BIG_LINK}>
+        <DownloadIcon />
         전체 받기 (.zip)
       </a>
+      {index.printReady && (
+        <a href={`${base}/${index.printReady}`} download={index.printReady} className={BIG_LINK}>
+          <DownloadIcon />
+          바로 인쇄 (.pdf, A4 실제 크기)
+        </a>
+      )}
       <ul className="flex flex-col gap-2">
         {index.sheets.map((s) => (
           <li key={s.sheet} className="flex items-center gap-2 text-[15px]">
