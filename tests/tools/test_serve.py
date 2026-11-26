@@ -268,3 +268,100 @@ def test_workers_two_runs_two_jobs_at_once(tmp_path, monkeypatch):
 def test_configure_workers_rejects_zero():
     with pytest.raises(ValueError):
         serve.configure_workers(0)
+
+
+# ---------------------------------------------------------------------------
+# 다시 돌리기 (웹 세부 조절)
+
+PARAMS = {"thetaDeg": 25, "gapMm": 8.5, "k": None, "lambda": {"d": 1, "s": 1.4, "c": 0.9, "w": 1}}
+
+
+def test_parse_params_accepts_slider_values():
+    p, err = serve.parse_params({**PARAMS, "k": 4})
+    assert err is None
+    assert p == {
+        "thetaDeg": 25.0,
+        "gapMm": 8.5,
+        "k": 4,
+        "lambda": {"d": 1.0, "s": 1.4, "c": 0.9, "w": 1.0},
+    }
+    assert serve.parse_params(PARAMS)[0]["k"] is None  # null = K 를 고른다
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {**PARAMS, "thetaDeg": 90},  # tan 이 터진다
+        {**PARAMS, "gapMm": 1},
+        {**PARAMS, "k": 2.5},
+        {**PARAMS, "k": 0},
+        {**PARAMS, "k": True},
+        {**PARAMS, "lambda": {"d": 1, "s": 1, "c": 1}},  # w 없음
+        {**PARAMS, "lambda": {"d": -0.1, "s": 1, "c": 1, "w": 1}},
+        {**PARAMS, "gapMm": "8"},
+        [],
+    ],
+)
+def test_parse_params_rejects_out_of_range(bad):
+    p, err = serve.parse_params(bad)
+    assert p is None and err
+
+
+def test_params_env_scales_lambda_by_config_default():
+    p, _ = serve.parse_params(PARAMS)
+    env = serve.params_env(p)
+    base = serve.OptimizationSpec()
+    assert float(env["PT_THETA_DEG"]) == 25.0
+    assert float(env["PT_GSTAR_MM"]) == 8.5
+    assert float(env["PT_LAMBDA_D"]) == pytest.approx(base.depth_distortion_weight)
+    assert float(env["PT_LAMBDA_S"]) == pytest.approx(1.4 * base.seam_weight)
+    assert float(env["PT_LAMBDA_C"]) == pytest.approx(0.9 * base.support_weight)
+    assert serve.params_args(p) == ["--reuse"]
+    assert serve.params_args({**p, "k": 3}) == ["--reuse", "--k", "3"]
+
+
+def _post_json(base: str, path: str, doc) -> tuple[int, dict]:
+    req = urllib.request.Request(
+        f"{base}{path}", data=json.dumps(doc).encode(), method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_http_rerun_copies_photo_and_caches(server, monkeypatch):
+    started = []
+    monkeypatch.setattr(serve, "_start", lambda *a: started.append(a))
+    src = "u" + "a" * 12
+    (serve.UPLOAD_DIR / src).mkdir(parents=True)
+    (serve.UPLOAD_DIR / src / f"{src}.png").write_bytes(b"photo")
+    (serve.PIPELINE_DIR / src).mkdir(parents=True)
+    (serve.PIPELINE_DIR / src / "depth.npz").write_bytes(b"d")
+    (serve.PIPELINE_DIR / src / "labels_raw_fill.npy").write_bytes(b"l")
+    (serve.PIPELINE_DIR / src / "labels.npy").write_bytes(b"x")  # 설정에 따라 바뀌는 것은 복사하지 않는다
+
+    code, doc = _post_json(server, f"/api/jobs/{src}/rerun", {**PARAMS, "k": 3})
+    assert code == 202
+    new = doc["id"]
+    assert serve.JOB_RE.match(new) and new != src
+    assert (serve.UPLOAD_DIR / new / f"{new}.png").read_bytes() == b"photo"
+    assert sorted(p.name for p in (serve.PIPELINE_DIR / new).iterdir()) == [
+        "depth.npz",
+        "labels_raw_fill.npy",
+    ]
+    (job_id, photo, extra, _keep, env), = started
+    assert job_id == new and photo.stem == new
+    assert extra == ["--reuse", "--k", "3"]
+    assert float(env["PT_GSTAR_MM"]) == 8.5
+    assert serve._jobs[new]["state"] == "queued"
+
+
+def test_http_rerun_errors(server):
+    gone = "u" + "b" * 12
+    assert _post_json(server, f"/api/jobs/{gone}/rerun", PARAMS) == (410, {"error": serve.PHOTO_GONE})
+    code, doc = _post_json(server, f"/api/jobs/{gone}/rerun", {**PARAMS, "gapMm": 99})
+    assert code == 400 and "gapMm" in doc["error"]
+    assert _post_json(server, "/api/jobs/nope/rerun", PARAMS)[0] == 404
+    assert serve._jobs == {}  # 거절한 요청은 대기열에 올리지 않는다

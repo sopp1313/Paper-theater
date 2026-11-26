@@ -29,10 +29,15 @@
 API
     POST /api/jobs?name=<파일명>       요청 본문 = 사진 바이트 (jpg · png). → {"id": ...}
                                        대기(queued) 작업이 --max-queue 개 이상이면 503 {"error": ...}
+    POST /api/jobs/<id>/rerun          요청 본문 = 설정 JSON {thetaDeg, gapMm, k, lambda: {d, s, c, w}} → {"id": 새 작업}
+                                       같은 사진을 그 설정으로 다시 돌린다 (웹 세부 조절). 범위는 PARAM_RANGES,
+                                       k 가 null 이면 K 를 고르고 λ 는 config 기본값에 곱하는 배율이다.
+                                       설정은 분할 · 깊이에 영향이 없어서 그 결과를 새 작업 폴더로 복사해 다시 쓴다
+                                       (--reuse). 원본 사진이 정리돼 없으면 410, 대기열이 꽉 차면 503
     GET  /api/jobs/<id>                {status, stages: {단계: {status, seconds}}, current, mismatches, error}
                                        status: queued · running · done · failed
     GET  /api/jobs/<id>/files/<파일>    index.json · graph.json · centroids.json · photo.jpg · assign.json · place.json · validity.json ·
-                                       sheet_NN.svg · base.svg · top.svg · side_wall.svg · print_NN.png · print_ready.pdf
+                                       params.json · sheet_NN.svg · base.svg · top.svg · side_wall.svg · print_NN.png · print_ready.pdf
     GET  /api/jobs/<id>/download.zip   절단 SVG + 인쇄 PNG + print_ready.pdf 묶음
     GET  /api/status                   {running, queued, maxQueue, keepHours, workers} — 지금 처리 · 대기 중인 작업 수
                                        (deploy/update.sh 가 재시작 전에 확인한다)
@@ -46,6 +51,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import math
 import os
 import re
 import secrets
@@ -64,15 +70,16 @@ from urllib.parse import parse_qs, urlparse
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from paper_theater.config import CFG
+from paper_theater.config import CFG, OptimizationSpec
 
 PIPELINE_DIR = CFG.data_out_dir / "pipeline"
 UPLOAD_DIR = CFG.data_out_dir / "uploads"
 MAX_UPLOAD = 30 * 1024 * 1024
+MAX_PARAMS = 4096
 PHOTO_EXTS = {".jpg", ".jpeg", ".png"}
 JOB_RE = re.compile(r"^u[0-9a-f]{12}$")
 FILE_RE = re.compile(
-    r"^(index|graph|centroids|assign|place|validity|pipeline_report)\.json$|^sheet_\d+\.svg$"
+    r"^(index|graph|centroids|assign|place|validity|params|pipeline_report)\.json$|^sheet_\d+\.svg$"
     r"|^(base|top|side_wall)\.svg$|^print_\d+\.png$|^photo\.jpg$|^print_ready\.pdf$"
 )
 TYPES = {
@@ -84,6 +91,23 @@ TYPES = {
 }
 
 QUEUE_FULL = "지금은 기다리는 사진이 많아요. 몇 분 뒤에 다시 올려 주세요."
+PHOTO_GONE = "원본 사진이 지워져서 다시 돌릴 수 없어요. 사진을 새로 올려 주세요."
+
+# 다시 돌리기 설정의 허용 범위 (웹 세부 조절 슬라이더와 같다). λ 는 config 기본값에 곱하는 배율
+PARAM_RANGES = {
+    "thetaDeg": (5.0, 45.0),
+    "gapMm": (2 * CFG.output.g_min_mm, 15.0),  # 시트 하나 건너뛰는 가림 쌍 (2·g_min) 은 놓일 수 있게
+    "k": (1, CFG.max_sheets_by_thickness),
+    "lambda": (0.0, 2.0),
+}
+LAMBDA_ENV = {  # 슬라이더 키 → (환경변수, OptimizationSpec 필드). config._load_overrides 가 읽는다
+    "d": ("PT_LAMBDA_D", "depth_distortion_weight"),
+    "s": ("PT_LAMBDA_S", "seam_weight"),
+    "c": ("PT_LAMBDA_C", "support_weight"),
+    "w": ("PT_LAMBDA_W", "min_width_weight"),
+}
+# 설정이 바꾸지 않는 단계 (분할 · 깊이) 의 캐시. 다시 돌릴 때 새 작업 폴더로 복사하고 --reuse 로 읽힌다
+REUSE_FILES = ("labels_raw_fill.npy", "labels_raw.npy", "depth.npz")
 
 _run_slots = threading.BoundedSemaphore(1)  # 동시에 도는 파이프라인 수 (--workers, configure_workers)
 _workers = 1
@@ -107,13 +131,91 @@ def threads_per_job(workers: int, cpus: int | None = None) -> int:
     return max(1, cpus // max(1, workers))
 
 
-def _env() -> dict:
+def _env(overrides: dict[str, str] | None = None) -> dict:
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PYTHONIOENCODING": "utf-8"}
     if _workers > 1:  # 1 이면 지금까지처럼 라이브러리 기본값 (코어 전부) 을 쓴다
         n = str(threads_per_job(_workers))
         for k in _THREAD_VARS:
             env.setdefault(k, n)
+    env.update(overrides or {})
     return env
+
+
+def parse_params(doc) -> tuple[dict | None, str | None]:
+    """다시 돌리기 설정 JSON 을 검사한다. (정리한 설정, None) 또는 (None, 한국어 오류)."""
+    if not isinstance(doc, dict):
+        return None, "설정은 JSON 객체여야 해요"
+
+    def number(v, lo, hi, name, integer=False):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise TypeError(f"{name} 는 숫자여야 해요")
+        if integer and v != int(v):
+            raise ValueError(f"{name} 는 정수여야 해요")
+        if not lo <= v <= hi:
+            raise ValueError(f"{name} 는 {lo:g} ~ {hi:g} 사이여야 해요")
+        return int(v) if integer else float(v)
+
+    try:
+        out = {
+            "thetaDeg": number(doc.get("thetaDeg"), *PARAM_RANGES["thetaDeg"], "thetaDeg"),
+            "gapMm": number(doc.get("gapMm"), *PARAM_RANGES["gapMm"], "gapMm"),
+            "k": None
+            if doc.get("k") is None
+            else number(doc["k"], *PARAM_RANGES["k"], "k", integer=True),
+        }
+        lam = doc.get("lambda")
+        if not isinstance(lam, dict):
+            raise TypeError("lambda 는 {d, s, c, w} 객체여야 해요")
+        out["lambda"] = {
+            key: number(lam.get(key), *PARAM_RANGES["lambda"], f"lambda.{key}")
+            for key in LAMBDA_ENV
+        }
+    except (TypeError, ValueError) as e:
+        return None, str(e)
+    return out, None
+
+
+def params_env(params: dict) -> dict[str, str]:
+    """설정 → run_pipeline 환경변수 (config._load_overrides). λ 배율은 기본값을 곱해 절댓값으로 넘긴다."""
+    base = OptimizationSpec()
+    env = {"PT_THETA_DEG": repr(params["thetaDeg"]), "PT_GSTAR_MM": repr(params["gapMm"])}
+    for key, (var, name) in LAMBDA_ENV.items():
+        env[var] = repr(params["lambda"][key] * getattr(base, name))
+    return env
+
+
+def params_args(params: dict) -> list[str]:
+    """설정 → run_pipeline 인자. 분할 · 깊이는 복사해 둔 캐시를 다시 쓴다."""
+    return ["--reuse", *([] if params["k"] is None else ["--k", str(params["k"])])]
+
+
+def source_photo(job_id: str) -> Path | None:
+    """작업의 원본 사진 ``uploads/<id>/<id>.<ext>``. 정리돼 없으면 None."""
+    d = UPLOAD_DIR / job_id
+    for ext in sorted(PHOTO_EXTS):
+        if (d / f"{job_id}{ext}").is_file():
+            return d / f"{job_id}{ext}"
+    return None
+
+
+def prepare_rerun(src_id: str, job_id: str) -> Path:
+    """새 작업 폴더에 원본 사진과 분할 · 깊이 캐시를 복사한다. 새 사진 경로를 돌려준다.
+
+    run_pipeline 은 사진 이름 (stem) 을 결과 폴더 이름으로 쓰므로 사진도 새 id 로 복사한다.
+    """
+    src = source_photo(src_id)
+    if src is None:
+        raise FileNotFoundError(src_id)
+    d = UPLOAD_DIR / job_id
+    d.mkdir(parents=True)
+    photo = d / f"{job_id}{src.suffix}"
+    shutil.copyfile(src, photo)
+    out = PIPELINE_DIR / job_id
+    out.mkdir(parents=True, exist_ok=True)
+    for name in REUSE_FILES:
+        if (PIPELINE_DIR / src_id / name).is_file():
+            shutil.copyfile(PIPELINE_DIR / src_id / name, out / name)
+    return photo
 
 
 def counts() -> dict[str, int]:
@@ -178,14 +280,22 @@ def cleanup(keep_hours: float) -> list[Path]:
     return gone
 
 
-def _run_job(job_id: str, photo: Path, extra: list[str], keep_hours: float = 0) -> None:
+def _run_job(
+    job_id: str,
+    photo: Path,
+    extra: list[str],
+    keep_hours: float = 0,
+    env: dict[str, str] | None = None,
+) -> None:
     try:
-        _run_one(job_id, photo, extra)
+        _run_one(job_id, photo, extra, env)
     finally:
         cleanup(keep_hours)
 
 
-def _run_one(job_id: str, photo: Path, extra: list[str]) -> None:
+def _run_one(
+    job_id: str, photo: Path, extra: list[str], env: dict[str, str] | None = None
+) -> None:
     with _run_slots:
         with _jobs_lock:
             _jobs[job_id]["state"] = "running"
@@ -194,7 +304,7 @@ def _run_one(job_id: str, photo: Path, extra: list[str]) -> None:
         out.mkdir(parents=True, exist_ok=True)
         with (out / "run.log").open("w", encoding="utf-8") as f:
             code = subprocess.run(
-                cmd, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, env=_env()
+                cmd, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, env=_env(env)
             ).returncode
         # 종료 코드 1 은 계약 불일치가 있다는 뜻이다. 결과 파일이 있으면 보여 준다.
         done = (out / "index.json").is_file()
@@ -205,9 +315,15 @@ def _run_one(job_id: str, photo: Path, extra: list[str]) -> None:
             )
 
 
-def _start(job_id: str, photo: Path, extra: list[str], keep_hours: float) -> None:
+def _start(
+    job_id: str,
+    photo: Path,
+    extra: list[str],
+    keep_hours: float,
+    env: dict[str, str] | None = None,
+) -> None:
     threading.Thread(
-        target=_run_job, args=(job_id, photo, extra, keep_hours), daemon=True
+        target=_run_job, args=(job_id, photo, extra, keep_hours, env), daemon=True
     ).start()
 
 
@@ -258,8 +374,38 @@ def make_handler(extra: list[str], max_queue: int = 3, keep_hours: float = 0, wo
         def _json(self, code, doc: dict) -> None:
             self._send(code, json.dumps(doc, ensure_ascii=False).encode("utf-8"))
 
+        def _rerun(self, src_id: str) -> None:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > MAX_PARAMS:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "설정 JSON 이 비었거나 너무 커요"})
+            try:
+                doc = json.loads(self.rfile.read(n))
+            except ValueError:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "설정이 JSON 이 아니에요"})
+            params, err = parse_params(doc)
+            if err:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": err})
+            if source_photo(src_id) is None:
+                return self._json(HTTPStatus.GONE, {"error": PHOTO_GONE})
+            job_id = admit(max_queue)
+            if job_id is None:
+                return self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": QUEUE_FULL})
+            try:
+                photo = prepare_rerun(src_id, job_id)
+            except OSError:  # 그 사이 정리됐거나 디스크 문제 — 등록을 되돌린다
+                with _jobs_lock:
+                    _jobs.pop(job_id, None)
+                return self._json(HTTPStatus.GONE, {"error": PHOTO_GONE})
+            _start(job_id, photo, [*extra, *params_args(params)], keep_hours, params_env(params))
+            self._json(HTTPStatus.ACCEPTED, {"id": job_id})
+
         def do_POST(self) -> None:  # noqa: N802
             url = urlparse(self.path)
+            parts = url.path.strip("/").split("/")
+            if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "rerun":
+                if not JOB_RE.match(parts[2]):
+                    return self._json(HTTPStatus.NOT_FOUND, {"error": "없는 작업"})
+                return self._rerun(parts[2])
             if url.path != "/api/jobs":
                 return self._json(HTTPStatus.NOT_FOUND, {"error": "없는 경로"})
             n = int(self.headers.get("Content-Length") or 0)

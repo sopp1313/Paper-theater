@@ -74,7 +74,10 @@ cd web && npm run dev                              # /api 를 :8000 으로 넘�
 ```
 
 `POST /api/jobs?name=<파일명>` (본문 = 사진) → `GET /api/jobs/<id>` 를 폴링 (`pipeline_report.json` 을
-단계마다 써서 진행 상태를 읽는다) → `GET /api/jobs/<id>/files/<파일>` · `download.zip`. 파이프라인은
+단계마다 써서 진행 상태를 읽는다) → `GET /api/jobs/<id>/files/<파일>` · `download.zip`.
+결과 화면의 세부 조절은 `POST /api/jobs/<id>/rerun` (본문 = `params.json` 과 같은 모양의 설정 JSON) 으로
+같은 사진을 새 작업으로 다시 돌린다. θ · g* · λ 는 `PT_*` 환경변수, K 는 `--k` 로 넘기고 분할 · 깊이는 복사한
+캐시를 `--reuse` 로 다시 쓴다. 웹은 결과를 열 때 `params.json` 을 읽어 슬라이더를 그 값에 놓는다. 파이프라인은
 한 번에 하나만 돈다. 한 장에 3~5 분이고 SAM 이 메모리를 많이 쓴다 — 여유 메모리가 모자라면 `segment` 에서
 네이티브 크래시 (종료 코드 3221225477) 로 죽을 수 있다 (이 경우 서버는 `failed` 로 알린다).
 
