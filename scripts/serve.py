@@ -4,6 +4,7 @@
     python scripts/serve.py                     # http://127.0.0.1:8000
     python scripts/serve.py --port 8001 --print-inpainter telea
     python scripts/serve.py --max-queue 3 --keep-hours 24     # 공개 서버 (deploy/paper-theater.service)
+    python scripts/serve.py --max-queue 5       # 대기 작업은 5개까지, 그다음 업로드는 503
 
 의존성 없이 표준 라이브러리만 쓴다. 파이프라인은 한 번에 하나씩 돈다 (모델 메모리 때문에, 나머지는 줄을 선다).
 기본 주소는 127.0.0.1 이다. 공개 배포에서는 Caddy 가 HTTPS 로 받아 ``/api/*`` 만 여기로 넘긴다 (docs/deploy.md).
@@ -22,6 +23,7 @@
 
 API
     POST /api/jobs?name=<파일명>       요청 본문 = 사진 바이트 (jpg · png). → {"id": ...}
+                                       대기(queued) 작업이 --max-queue 개 이상이면 503 {"error": ...}
     GET  /api/jobs/<id>                {status, stages: {단계: {status, seconds}}, current, mismatches, error}
                                        status: queued · running · done · failed
     GET  /api/jobs/<id>/files/<파일>    index.json · graph.json · centroids.json · photo.jpg · assign.json · place.json · validity.json ·
