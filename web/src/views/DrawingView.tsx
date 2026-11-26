@@ -114,7 +114,8 @@ function DrawingCanvas({ placed, visibility, onZoom, onCursor, onWarn }: CanvasP
           `${part.fileName}: Paper.js 가 읽은 폭 ${item.bounds.width.toFixed(1)} ≠ ${part.widthMm} mm`,
         )
       }
-      item.translate(new paper.Point(x, y))
+      // Paper.js 는 SVG 좌표를 그대로 쓴다. viewBox 왼쪽 위 (위 · 옆 탭이 있으면 음수) 를 (x, y) 에 맞춘다
+      item.translate(new paper.Point(x - part.originXMm, y - part.originYMm))
       styleItem(item, partColor(part), translucent)
       item.visible = visRef.current[part.id] !== false
       scope.project.activeLayer.addChild(item)
@@ -204,7 +205,9 @@ function Row({ part }: { part: DrawingPart }) {
       ? `시트 ${part.sheet}${part.sheet === 0 ? ' (맨 앞)' : ''}`
       : part.kind === 'base'
         ? '바닥판'
-        : '옆벽'
+        : part.kind === 'top'
+          ? '위판'
+          : '옆벽'
   return (
     <label className="flex items-center gap-2">
       <input type="checkbox" checked={visible} onChange={() => setVisible(part.id, !visible)} />
@@ -275,7 +278,7 @@ export function DrawingView() {
             }}
           />
           <span className="text-xs text-gray-500">
-            sheet_NN.svg · base.svg · side_wall.svg (+ z.json 이면 z 표시).
+            sheet_NN.svg · base.svg · top.svg · side_wall.svg (+ z.json 이면 z 표시).
             data/out/pipeline/&lt;id&gt;/
           </span>
         </label>

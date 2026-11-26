@@ -6,8 +6,11 @@
     python scripts/make_print_ready.py p078_portrait_cc0 --no-image        # 절단선만 (그림 없이)
 
 입력: ``data/out/pipeline/<id>/`` 의 ``print_NN_flat.png`` (관통 ``print`` 단계) 과 ``sheet_NN.svg`` ·
-``base.svg`` · ``side_wall.svg`` (있으면). 인쇄 그림은 사진 영역만 (원점 = 사진 왼쪽 위) 이고 절단 SVG 는
+``base.svg`` · ``top.svg`` · ``side_wall.svg`` (있으면). 인쇄 그림은 사진 영역만 (원점 = 사진 왼쪽 위) 이고 절단 SVG 는
 같은 mm 좌표에 탭이 사진 밖으로 나온다 (``geometry/assembly.py`` 머리말). 그래서 원점만 맞춰 겹친다.
+
+관통 (``run_pipeline.py``) 의 export 단계도 :func:`build_print_ready` 로 ``<결과 폴더>/print_ready.pdf`` 를
+만든다 — 웹에서 받는 인쇄용 PDF 다.
 
 산출 ``<입력 폴더>/print_ready/``
     print_ready.pdf        A4 세로, 실제 크기 (300 dpi). 시트 순서대로 쌓고 바닥판 · 옆벽은 절단선만.
@@ -156,18 +159,14 @@ def write_svg(it: dict, size_mm, out: Path) -> None:
     out.write_text(head + image + body + "</svg>\n", encoding="utf-8", newline="\n")
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("target", help="data/out/pipeline 의 id 또는 관통 결과 폴더")
-    ap.add_argument("--no-image", action="store_true", help="절단선만")
-    args = ap.parse_args()
+def build_print_ready(
+    src: Path, pdf: Path | None = None, no_image: bool = False
+) -> Path | None:
+    """관통 결과 폴더 ``src`` 에서 print_ready.pdf 와 시트별 SVG (``src/print_ready/``) 를 만든다.
 
-    src = Path(args.target)
-    if not src.is_dir():
-        src = CFG.data_out_dir / "pipeline" / args.target
-    if not src.is_dir():
-        print(f"관통 결과 폴더가 없다: {args.target}")
-        return 1
+    ``pdf`` 를 주면 PDF 는 그 자리에 쓴다 (관통 export 는 ``src/print_ready.pdf`` — 웹이 받는 자리).
+    절단 SVG 가 하나도 없으면 아무것도 쓰지 않고 None.
+    """
     meta = {}
     if (src / "print.json").is_file():
         meta = json.loads((src / "print.json").read_text(encoding="utf-8"))
@@ -178,7 +177,7 @@ def main() -> int:
     for svg in sorted(src.glob("sheet_*.svg")):
         k = int(re.search(r"sheet_(\d+)", svg.stem).group(1))
         png = src / f"print_{k:02d}_flat.png"
-        if args.no_image:
+        if no_image:
             png = None
         elif not png.is_file():
             print(
@@ -197,13 +196,13 @@ def main() -> int:
         items.append(item(svg, png, label))
     for name, label in (
         ("base.svg", "base (cut only)"),
+        ("top.svg", "top (cut only)"),
         ("side_wall.svg", "side wall (cut only, x2)"),
     ):
         if (src / name).is_file():
             items.append(item(src / name, None, label))
     if not items:
-        print(f"절단 SVG 가 없다: {src}")
-        return 1
+        return None
 
     out = src / "print_ready"
     out.mkdir(exist_ok=True)
@@ -225,9 +224,27 @@ def main() -> int:
         if it["svg"].name.startswith("sheet_"):
             write_svg(it, size_mm, out / f"{it['svg'].stem}_print.svg")
     pages.append(page)
-    pdf = out / "print_ready.pdf"
+    pdf = pdf or out / "print_ready.pdf"
     pages[0].save(pdf, "PDF", resolution=DPI, save_all=True, append_images=pages[1:])
     print(f"{len(items)}개 → {pdf} ({len(pages)}쪽) · 시트별 SVG {out}")
+    return pdf
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("target", help="data/out/pipeline 의 id 또는 관통 결과 폴더")
+    ap.add_argument("--no-image", action="store_true", help="절단선만")
+    args = ap.parse_args()
+
+    src = Path(args.target)
+    if not src.is_dir():
+        src = CFG.data_out_dir / "pipeline" / args.target
+    if not src.is_dir():
+        print(f"관통 결과 폴더가 없다: {args.target}")
+        return 1
+    if build_print_ready(src, no_image=args.no_image) is None:
+        print(f"절단 SVG 가 없다: {src}")
+        return 1
     return 0
 
 

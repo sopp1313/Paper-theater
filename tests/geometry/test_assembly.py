@@ -1,4 +1,4 @@
-"""J5-2: 시트 하단 탭 · 바닥판 슬롯 · 정합 검사."""
+"""J5-2: 시트 하단 · 상단 탭 · 바닥판 · 위판 슬롯 · 정합 검사."""
 
 from __future__ import annotations
 
@@ -53,10 +53,11 @@ def test_slots_match_placement(K):
     a = build_assembly(stripes(K), z)
     c = a.check
     assert c.ok, c.problems
+    # 바닥판 + 위판
     assert (
         c.n_slots
-        == K * CFG.assembly.tab_count
-        == len([s for ss in a.base.slots.values() for s in ss])
+        == 2 * K * CFG.assembly.tab_count
+        == 2 * len([s for ss in a.base.slots.values() for s in ss])
     )
     assert c.z_err_mm <= CFG.assembly.z_tol_mm
     # 슬롯 중심 Y − 앞 여백 = z, 시트 순서대로
@@ -96,14 +97,45 @@ def test_tabs_sit_under_the_frame_and_keep_one_piece():
     W, H = d.width_mm, d.height_mm
     for s in a.sheets:
         assert len(shapely.get_parts(s.geometry)) == 1
-        assert s.geometry.bounds == pytest.approx(
-            (0, 0, W, H + CFG.assembly.tab_height_mm)
-        )
-        for t, cx in zip(
-            s.bottom_tabs, tab_centers(W, CFG.assembly.tab_count), strict=True
-        ):
+        th = CFG.assembly.tab_height_mm
+        assert s.geometry.bounds == pytest.approx((0, -th, W, H + th))
+        centers = tab_centers(W, CFG.assembly.tab_count)
+        for t, cx in zip(s.bottom_tabs, centers, strict=True):
             assert (t.bounds[0] + t.bounds[2]) / 2 == pytest.approx(cx)
+        # 상단 탭은 하단 탭과 같은 x, 사진 위로 나온다
+        for t, b in zip(s.top_tabs, s.bottom_tabs, strict=True):
+            assert (t.bounds[0], t.bounds[2]) == pytest.approx(
+                (b.bounds[0], b.bounds[2])
+            )
+            assert t.bounds[1] == pytest.approx(-th)
     assert a.check.tabs_attached
+
+
+def test_top_plate_matches_base_and_holds_top_tabs():
+    """위판은 바닥판과 같은 도형이고, 검사는 상단 탭과 따로 맞춘다."""
+    a = build_assembly(stripes(3), zs(3), title="toy")
+    assert a.top is not None and a.top_svg is not None
+    assert a.top.geometry.equals(a.base.geometry)
+    assert a.top_svg.replace("toy top", "toy base") == a.base_svg
+    assert a.check.ok, a.check.problems
+
+
+def test_top_tabs_can_be_turned_off():
+    d = stripes(2)
+    a = build_assembly(d, zs(2), top_tabs=False)
+    assert a.top is None and a.top_svg is None
+    assert all(s.top_tabs == () for s in a.sheets)
+    assert a.sheets[0].geometry.bounds[1] == pytest.approx(0)
+    assert a.check.ok and a.check.n_slots == 2 * CFG.assembly.tab_count
+
+
+def test_check_catches_top_plate_without_slots():
+    """위판 구멍이 없으면 상단 탭 슬롯이 없다고 나온다 (바닥판이 멀쩡해도)."""
+    a = build_assembly(stripes(2), zs(2))
+    solid = replace(a.top, geometry=shapely.box(0, 0, a.top.width_mm, a.top.height_mm))
+    c = check_assembly(a.sheets, a.base, a.z_mm, a.params, None, solid)
+    assert not c.ok
+    assert any("상단 탭" in m and "판에 없다" in m for m in c.problems)
 
 
 def test_floating_piece_is_not_hidden_by_tabs():
@@ -169,11 +201,17 @@ def test_side_wall_is_held_by_tabs_in_base_slots():
     assert wall.tabs and all(
         t.bounds[1] == pytest.approx(d.height_mm) for t in wall.tabs
     )
+    assert wall.geometry.bounds[1] == pytest.approx(-p.tab_height_mm)
     assert wall.geometry.bounds[3] == pytest.approx(d.height_mm + p.tab_height_mm)
-    # 바닥판 구멍 = 시트 슬롯 + 옆벽 슬롯 (양쪽)
+    # 옆벽 상단 탭은 하단 탭과 같은 X
+    assert [t.bounds[0] for t in wall.top_tabs] == pytest.approx(
+        [t.bounds[0] for t in wall.tabs]
+    )
+    # 바닥판 구멍 = 시트 슬롯 + 옆벽 슬롯 (양쪽). 위판도 같다
     n_holes = len(base.geometry.interiors)
     assert n_holes == 3 * p.tab_count + 2 * len(wall.tabs)
-    assert a.check.n_slots == a.check.expected_slots == n_holes + 3
+    assert len(a.top.geometry.interiors) == n_holes
+    assert a.check.n_slots == a.check.expected_slots == 2 * n_holes + 3
     # 옆벽 슬롯: x = −탭 높이 / 2, W + 탭 높이 / 2 · Y 는 옆벽 탭 X 와 같다
     xs = sorted({round((s.bounds[0] + s.bounds[2]) / 2, 9) for s in base.wall_slots})
     assert xs == pytest.approx(
@@ -265,7 +303,8 @@ def test_check_catches_merged_slots():
     """시트 간격이 슬롯 폭보다 좁으면 구멍이 합쳐져 개수가 모자란다."""
     a = build_assembly(stripes(2), {0: 0.0, 1: 0.5})
     assert not a.check.ok
-    assert a.check.n_slots == a.params.tab_count < a.check.expected_slots
+    # 바닥판 · 위판 모두 합쳐진다
+    assert a.check.n_slots == 2 * a.params.tab_count < a.check.expected_slots
 
 
 def parse(svg: str):
@@ -276,7 +315,10 @@ def test_svgs_have_cut_and_mark_layers():
     d = stripes(3)
     a = build_assembly(d, zs(3), title="toy")
     sheet = parse(a.sheets[1].svg)
-    assert sheet.get("height") == f"{d.height_mm + CFG.assembly.tab_height_mm:.3f}mm"
+    th = CFG.assembly.tab_height_mm
+    assert sheet.get("height") == f"{d.height_mm + 2 * th:.3f}mm"
+    # 원점 = 사진 왼쪽 위 그대로, viewBox 가 상단 탭만큼 위로 넓어진다
+    assert sheet.get("viewBox").split()[:2] == ["0.000", f"{-th:.3f}"]
     cut = sheet.find(f"{SVG_NS}path").get("d")
     assert all(sub.endswith("Z") for sub in cut.split("M")[1:])
     assert [t.text for t in sheet.iter(f"{SVG_NS}text")] == ["1"]

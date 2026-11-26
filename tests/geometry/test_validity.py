@@ -199,7 +199,7 @@ def test_svg_round_trip_matches_mask_stage(tmp_path):
 
 
 def test_tabs_extend_the_canvas(tmp_path):
-    """탭이 사진 아래로 나오면 격자가 넓어지고, 탭 화소는 프레임이다."""
+    """탭이 사진 위 · 아래로 나오면 격자가 넓어지고, 탭 화소는 프레임이다."""
     from paper_theater.geometry.assembly import build_assembly
 
     labels = np.repeat(np.arange(W)[None, :] * 2 // W, H, axis=0).astype(np.int32)
@@ -213,9 +213,13 @@ def test_tabs_extend_the_canvas(tmp_path):
     path = tmp_path / "sheet_0.svg"
     path.write_text(a.sheets[0].svg, encoding="utf-8")
     canvas = rasterize_sheet(read_svg(path), labels.shape, S)
-    assert canvas.material.shape[0] == H + 14  # 2 mm = 14 px
+    assert canvas.material.shape[0] == H + 28  # 위 · 아래 2 mm = 14 px 씩
+    assert canvas.oy == 14
     rmap = region_map(canvas, labels, sheet, 0)
-    assert (rmap[H:][canvas.material[H:]] == FRAME).all()
+    outside = np.ones(canvas.material.shape[0], bool)
+    outside[canvas.oy : canvas.oy + H] = False  # 사진 밖 (탭) 행
+    assert canvas.material[outside].any()
+    assert (rmap[outside][canvas.material[outside]] == FRAME).all()
     res = evaluate_sheet(canvas, labels, sheet, 0, **KW)
     assert res.violating == set()
 

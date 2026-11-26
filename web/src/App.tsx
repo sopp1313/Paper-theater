@@ -5,6 +5,7 @@ import { LandingScreen } from './views/LandingScreen'
 import { ProgressScreen } from './views/ProgressScreen'
 import { ResultHeader } from './views/ResultHeader'
 import { SceneView } from './views/SceneView'
+import { ViewErrorBoundary } from './views/ViewErrorBoundary'
 import { useAppStore } from './store/useAppStore'
 import { useJobStore } from './store/useJobStore'
 
@@ -22,9 +23,11 @@ function App() {
       <main id="center" className="flex items-start gap-6 px-8 pb-8">
         <ControlPanel />
         <div className="min-w-0 flex-1 rounded-3xl border border-line bg-surface p-6 shadow-card">
-          {viewMode === 'graph' && <GraphView />}
-          {viewMode === 'scene' && <SceneView />}
-          {viewMode === 'plan' && <DrawingView />}
+          <ViewErrorBoundary key={viewMode}>
+            {viewMode === 'graph' && <GraphView />}
+            {viewMode === 'scene' && <SceneView />}
+            {viewMode === 'plan' && <DrawingView />}
+          </ViewErrorBoundary>
         </div>
       </main>
     </div>

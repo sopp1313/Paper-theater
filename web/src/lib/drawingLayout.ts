@@ -16,12 +16,12 @@ export interface Placed {
 }
 
 export function partColor(part: DrawingPart): string {
-  if (part.kind === 'base') return BASE_COLOR
+  if (part.kind === 'base' || part.kind === 'top') return BASE_COLOR
   if (part.kind === 'side') return SIDE_COLOR
   return d3.schemeTableau10[(part.sheet ?? 0) % d3.schemeTableau10.length]
 }
 
-/** mm 좌표에서 각 도면의 왼쪽 위. 시트는 겹치거나 가로로 나열하고, 바닥판 · 옆벽은 그 아래에 둔다. */
+/** mm 좌표에서 각 도면의 왼쪽 위. 시트는 겹치거나 가로로 나열하고, 바닥판 · 위판 · 옆벽은 그 아래에 둔다. */
 export function layoutParts(parts: DrawingPart[], mode: LayoutMode): Placed[] {
   const sheets = parts.filter((p) => p.kind === 'sheet')
   const rest = parts.filter((p) => p.kind !== 'sheet')

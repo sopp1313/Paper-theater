@@ -42,7 +42,7 @@
     print     시트별 인쇄 그림          pixel.print_sheet.compose_sheet_prints (``--no-print`` 면 off)
     assembly  탭 · 바닥판 · 정합 검사   geometry.assembly.build_assembly
     validity  제조 유효성 (통과율)      geometry.validity.evaluate_sheet (run_validity 와 같은 규칙)
-    export    웹 뷰어 입력              index.json · assign.json · place.json · graph.json (J6-7)
+    export    웹 뷰어 입력              index.json · assign.json · place.json · graph.json (J6-7) · print_ready.pdf
 
 인쇄 단계
     도면과 같은 (매팅한) 라벨맵 · 배정 · z 로 시트마다 영역 + 노출 띠 (인페인팅) + 지지대 + 프레임을 그린다.
@@ -56,9 +56,10 @@
                                                           분할했으면 자른 라벨맵)
     labels_merged.npy      분할 전 (병합 단계) 라벨맵 — 분할했을 때만
     labels_drawing.npy     도면 · 인쇄가 쓴 (매팅한) 라벨맵. ``--no-matte`` 면 labels.npy 와 같다
-    sheet_NN.svg · base.svg · side_wall.svg
+    sheet_NN.svg · base.svg · top.svg · side_wall.svg   (top.svg 는 위판, assembly.top_tabs 를 켰을 때)
     print_NN.png · print_NN_flat.png · print.json   시트별 인쇄 그림 (RGBA · 흰 바탕) 과 띠 기록
     validity.json          제조 유효성 — 마스크 · SVG 두 단계 통과율과 위반 목록 (시트 mm 좌표)
+    print_ready.pdf · print_ready/   바로 인쇄할 A4 PDF (인쇄 그림 + 절단선) 와 시트별 SVG (make_print_ready.py)
     index.json · assign.json · place.json · graph.json   웹 뷰어 입력. 이 폴더를 그대로 뷰어에 먹인다
                            (index.json 이 시트 · z · 인쇄 그림 · SVG 목록, web/src/lib/drawing.ts 의 IndexFile)
 종료 코드: 모든 단계와 계약 검사를 통과하면 0, 아니면 1.
@@ -513,11 +514,18 @@ def run(photo: Path, args) -> Report:
     # -- assembly ----------------------------------------------------------
     def assembly(rec):
         a = build_assembly(S["drawings"], S["z"], title=image_id)
-        for old in (*out.glob("sheet_*.svg"), out / "base.svg", out / "side_wall.svg"):
+        for old in (
+            *out.glob("sheet_*.svg"),
+            out / "base.svg",
+            out / "top.svg",
+            out / "side_wall.svg",
+        ):
             old.unlink(missing_ok=True)
         for s in a.sheets:
             _write(out / f"sheet_{s.sheet:02d}.svg", s.svg)
         _write(out / "base.svg", a.base_svg)
+        if a.top_svg is not None:
+            _write(out / "top.svg", a.top_svg)
         if a.side_wall_svg is not None:
             _write(out / "side_wall.svg", a.side_wall_svg)
         c = a.check
@@ -634,17 +642,30 @@ def run(photo: Path, args) -> Report:
             )
             + "\n",
         )
+        # 바로 인쇄할 PDF (인쇄 그림 + 절단선, A4 실제 크기). 실패해도 나머지 웹 입력은 쓴다
+        ready = out / "print_ready.pdf"
+        ready.unlink(missing_ok=True)
+        try:
+            sys.path.insert(0, str(ROOT / "scripts"))
+            from make_print_ready import build_print_ready
+
+            build_print_ready(out, pdf=ready)
+        except Exception as exc:  # noqa: BLE001
+            rep.mismatch("export", f"print_ready.pdf 를 만들지 못했다: {exc!r}")
         side = out / "side_wall.svg"
+        top = out / "top.svg"
         index = {
             "imageId": image_id,
             "unit": "mm",
             "sheets": sheets,
             "base": "base.svg",
+            "top": top.name if top.is_file() else None,
             "sideWall": side.name if side.is_file() else None,
             "graph": "graph.json",
             "photo": "photo.jpg",
             "centroids": "centroids.json",
             "validity": "validity.json" if (out / "validity.json").is_file() else None,
+            "printReady": ready.name if ready.is_file() else None,
         }
         _write(out / "index.json", json.dumps(index, ensure_ascii=False, indent=2) + "\n")
         region_to_sheet = {str(r): int(k) for r, k in sorted(S["sheet"].items())}

@@ -32,8 +32,8 @@ API
     GET  /api/jobs/<id>                {status, stages: {단계: {status, seconds}}, current, mismatches, error}
                                        status: queued · running · done · failed
     GET  /api/jobs/<id>/files/<파일>    index.json · graph.json · centroids.json · photo.jpg · assign.json · place.json · validity.json ·
-                                       sheet_NN.svg · base.svg · side_wall.svg · print_NN.png
-    GET  /api/jobs/<id>/download.zip   절단 SVG + 인쇄 PNG 묶음
+                                       sheet_NN.svg · base.svg · top.svg · side_wall.svg · print_NN.png · print_ready.pdf
+    GET  /api/jobs/<id>/download.zip   절단 SVG + 인쇄 PNG + print_ready.pdf 묶음
     GET  /api/status                   {running, queued, maxQueue, keepHours, workers} — 지금 처리 · 대기 중인 작업 수
                                        (deploy/update.sh 가 재시작 전에 확인한다)
 
@@ -73,13 +73,14 @@ PHOTO_EXTS = {".jpg", ".jpeg", ".png"}
 JOB_RE = re.compile(r"^u[0-9a-f]{12}$")
 FILE_RE = re.compile(
     r"^(index|graph|centroids|assign|place|validity|pipeline_report)\.json$|^sheet_\d+\.svg$"
-    r"|^(base|side_wall)\.svg$|^print_\d+\.png$|^photo\.jpg$"
+    r"|^(base|top|side_wall)\.svg$|^print_\d+\.png$|^photo\.jpg$|^print_ready\.pdf$"
 )
 TYPES = {
     ".json": "application/json",
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".jpg": "image/jpeg",
+    ".pdf": "application/pdf",
 }
 
 QUEUE_FULL = "지금은 기다리는 사진이 많아요. 몇 분 뒤에 다시 올려 주세요."

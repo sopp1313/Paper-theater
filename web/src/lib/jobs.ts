@@ -20,7 +20,10 @@ export interface JobIndex {
   imageId: string
   sheets: { sheet: number; file: string; print: string | null; zMm: number | null }[]
   base: string | null
+  top?: string | null
   sideWall: string | null
+  /** 바로 인쇄할 A4 PDF (인쇄 그림 + 절단선, scripts/make_print_ready.py). 못 만들었으면 null */
+  printReady?: string | null
 }
 
 export const STAGE_LABELS: Record<string, string> = {
