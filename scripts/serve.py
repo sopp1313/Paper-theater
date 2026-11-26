@@ -5,13 +5,18 @@
     python scripts/serve.py --port 8001 --print-inpainter telea
     python scripts/serve.py --max-queue 3 --keep-hours 24     # 공개 서버 (deploy/paper-theater.service)
     python scripts/serve.py --max-queue 5       # 대기 작업은 5개까지, 그다음 업로드는 503
+    python scripts/serve.py --workers 2         # 파이프라인을 동시에 2개까지 돌린다
 
-의존성 없이 표준 라이브러리만 쓴다. 파이프라인은 한 번에 하나씩 돈다 (모델 메모리 때문에, 나머지는 줄을 선다).
+의존성 없이 표준 라이브러리만 쓴다. 파이프라인은 기본으로 한 번에 하나씩 돈다 (나머지는 줄을 선다).
+작업마다 run_pipeline.py 가 따로 떠서 SAM · Depth · LaMa 를 각자 메모리에 올리므로, ``--workers N`` 으로
+동시 실행을 늘리면 메모리도 대략 N 배 든다. N > 1 이면 CPU 스레드를 작업마다 (코어 수 / N) 개로 나눠
+작업끼리 코어를 다투지 않게 한다 (OMP_NUM_THREADS 등).
 기본 주소는 127.0.0.1 이다. 공개 배포에서는 Caddy 가 HTTPS 로 받아 ``/api/*`` 만 여기로 넘긴다 (docs/deploy.md).
 
 공개용 제한
     대기열 상한 ``--max-queue`` (기본 3): 기다리는 작업 (queued) 이 상한만큼 있으면 POST 가 503 + 한국어 error.
-                                           처리 중인 1개는 세지 않는다.
+                                           처리 중인 작업은 세지 않는다.
+    동시 실행 ``--workers`` (기본 1)       : 동시에 도는 run_pipeline 수.
     결과 정리 ``--keep-hours`` (기본 0 = 지우지 않는다. 공개 서버 유닛은 24): 0 보다 크면 서버를 시작할 때와
                                            작업이 끝날 때마다
                                            ``data/out/uploads`` · ``data/out/pipeline`` 에서 이름이 업로드 작업 id
@@ -29,7 +34,7 @@ API
     GET  /api/jobs/<id>/files/<파일>    index.json · graph.json · centroids.json · photo.jpg · assign.json · place.json · validity.json ·
                                        sheet_NN.svg · base.svg · side_wall.svg · print_NN.png
     GET  /api/jobs/<id>/download.zip   절단 SVG + 인쇄 PNG 묶음
-    GET  /api/status                   {running, queued, maxQueue, keepHours} — 지금 처리 · 대기 중인 작업 수
+    GET  /api/status                   {running, queued, maxQueue, keepHours, workers} — 지금 처리 · 대기 중인 작업 수
                                        (deploy/update.sh 가 재시작 전에 확인한다)
 
 작업 폴더: 사진 ``data/out/uploads/<id>/<id>.<ext>``, 결과 ``data/out/pipeline/<id>/`` (커밋하지 않는다).
@@ -79,13 +84,35 @@ TYPES = {
 
 QUEUE_FULL = "지금은 기다리는 사진이 많아요. 몇 분 뒤에 다시 올려 주세요."
 
-_run_lock = threading.Lock()  # 파이프라인은 한 번에 하나
+_run_slots = threading.BoundedSemaphore(1)  # 동시에 도는 파이프라인 수 (--workers, configure_workers)
+_workers = 1
+_THREAD_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS")
 _jobs_lock = threading.Lock()  # _jobs 를 읽고 쓰는 쪽 (대기열 상한 검사와 등록을 한 번에)
 _jobs: dict[str, dict] = {}  # id → {"state": queued|running|done|failed, "error": str|None}
 
 
+def configure_workers(n: int) -> None:
+    """동시 실행 수를 정한다. 서버를 띄우기 전에 한 번 부른다."""
+    global _run_slots, _workers
+    if n < 1:
+        raise ValueError("workers 는 1 이상")
+    _workers = n
+    _run_slots = threading.BoundedSemaphore(n)
+
+
+def threads_per_job(workers: int, cpus: int | None = None) -> int:
+    """작업 하나가 쓸 CPU 스레드 수 = 코어 수 / 동시 실행 수 (최소 1)."""
+    cpus = cpus or os.cpu_count() or 1
+    return max(1, cpus // max(1, workers))
+
+
 def _env() -> dict:
-    return {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PYTHONIOENCODING": "utf-8"}
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PYTHONIOENCODING": "utf-8"}
+    if _workers > 1:  # 1 이면 지금까지처럼 라이브러리 기본값 (코어 전부) 을 쓴다
+        n = str(threads_per_job(_workers))
+        for k in _THREAD_VARS:
+            env.setdefault(k, n)
+    return env
 
 
 def counts() -> dict[str, int]:
@@ -158,7 +185,7 @@ def _run_job(job_id: str, photo: Path, extra: list[str], keep_hours: float = 0) 
 
 
 def _run_one(job_id: str, photo: Path, extra: list[str]) -> None:
-    with _run_lock:
+    with _run_slots:
         with _jobs_lock:
             _jobs[job_id]["state"] = "running"
         cmd = [sys.executable, str(ROOT / "scripts" / "run_pipeline.py"), str(photo), *extra]
@@ -215,7 +242,7 @@ def _status(job_id: str) -> dict | None:
     }
 
 
-def make_handler(extra: list[str], max_queue: int = 3, keep_hours: float = 0):
+def make_handler(extra: list[str], max_queue: int = 3, keep_hours: float = 0, workers: int = 1):
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code, body: bytes, ctype="application/json", headers=None) -> None:
             self.send_response(code)
@@ -264,7 +291,13 @@ def make_handler(extra: list[str], max_queue: int = 3, keep_hours: float = 0):
             parts = urlparse(self.path).path.strip("/").split("/")
             if parts == ["api", "status"]:
                 return self._json(
-                    HTTPStatus.OK, {**counts(), "maxQueue": max_queue, "keepHours": keep_hours}
+                    HTTPStatus.OK,
+                    {
+                        **counts(),
+                        "maxQueue": max_queue,
+                        "keepHours": keep_hours,
+                        "workers": workers,
+                    },
                 )
             if len(parts) < 3 or parts[:2] != ["api", "jobs"] or not JOB_RE.match(parts[2]):
                 return self._json(HTTPStatus.NOT_FOUND, {"error": "없는 경로"})
@@ -314,7 +347,13 @@ def main() -> int:
         "--max-queue",
         type=int,
         default=3,
-        help="기다릴 수 있는 작업 수 (처리 중 1개 제외). 꽉 차면 POST 가 503 (기본 %(default)s)",
+        help="기다릴 수 있는 작업 수 (처리 중인 작업 제외). 꽉 차면 POST 가 503 (기본 %(default)s)",
+    )
+    ap.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="파이프라인을 동시에 몇 개까지 돌릴지. 늘리면 메모리도 그만큼 든다 (기본 %(default)s)",
     )
     ap.add_argument(
         "--keep-hours",
@@ -324,15 +363,20 @@ def main() -> int:
         " (기본 %(default)g = 지우지 않음, 공개 서버 유닛은 24)",
     )
     args = ap.parse_args()
+    if args.workers < 1:
+        ap.error("--workers 는 1 이상")
+    configure_workers(args.workers)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     cleanup(args.keep_hours)
     handler = make_handler(
-        ["--print-inpainter", args.print_inpainter], args.max_queue, args.keep_hours
+        ["--print-inpainter", args.print_inpainter], args.max_queue, args.keep_hours, args.workers
     )
     srv = ThreadingHTTPServer((args.host, args.port), handler)
     keep = f"{args.keep_hours:g} 시간" if args.keep_hours > 0 else "지우지 않음"
     print(
-        f"http://{args.host}:{args.port}  (업로드 → run_pipeline.py, 대기 상한 {args.max_queue},"
+        f"http://{args.host}:{args.port}  (업로드 → run_pipeline.py, 동시 {args.workers}개"
+        f" · 작업당 스레드 {threads_per_job(args.workers) if args.workers > 1 else '기본'},"
+        f" 대기 상한 {args.max_queue},"
         f" 결과 보관 {keep})",
         flush=True,
     )

@@ -138,7 +138,7 @@ def test_http_queue_full_is_503_with_korean_error(server):
 def test_http_status(server):
     assert _get(server, "/api/status") == (
         200,
-        {"running": 0, "queued": 0, "maxQueue": 1, "keepHours": 24},
+        {"running": 0, "queued": 0, "maxQueue": 1, "keepHours": 24, "workers": 1},
     )
     _post(server)
     assert _get(server, "/api/status")[1]["queued"] == 1
@@ -205,3 +205,66 @@ def test_cleanup_removes_dirs_and_forgets_finished_jobs(tmp_path):
     assert list(serve._jobs) == ["u0000000000bb"]
 
     assert serve.cleanup(0) == []  # 0 이면 끈다
+
+
+# ---------------------------------------------------------------------------
+# 동시 실행 (--workers)
+
+
+def test_threads_per_job_splits_cores():
+    assert serve.threads_per_job(1, cpus=8) == 8
+    assert serve.threads_per_job(2, cpus=8) == 4
+    assert serve.threads_per_job(3, cpus=2) == 1  # 최소 1
+
+
+def test_env_sets_thread_limits_only_when_parallel(monkeypatch):
+    for k in serve._THREAD_VARS:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(serve, "_workers", 1)
+    assert not any(k in serve._env() for k in serve._THREAD_VARS)
+    monkeypatch.setattr(serve, "_workers", 2)
+    monkeypatch.setattr(serve.os, "cpu_count", lambda: 8)
+    env = serve._env()
+    assert all(env[k] == "4" for k in serve._THREAD_VARS)
+
+
+def test_workers_two_runs_two_jobs_at_once(tmp_path, monkeypatch):
+    """--workers 2 면 두 작업이 동시에 running 이 되고, 세 번째는 기다린다."""
+    serve.configure_workers(2)
+    try:
+        gate = threading.Event()
+        started = []
+
+        def fake_run(cmd, cwd, stdout, stderr, env):
+            started.append(cmd)
+            gate.wait(5)
+            out = serve.PIPELINE_DIR / Path(cmd[2]).stem
+            (out / "index.json").write_text("{}")
+            return type("R", (), {"returncode": 0})()
+
+        monkeypatch.setattr(serve.subprocess, "run", fake_run)
+        ids = []
+        for _ in range(3):
+            j = serve.admit(5)
+            ids.append(j)
+            photo = tmp_path / f"{j}.jpg"
+            photo.write_bytes(b"x")
+            threading.Thread(target=serve._run_one, args=(j, photo, []), daemon=True).start()
+        for _ in range(100):
+            if serve.counts()["running"] == 2:
+                break
+            time.sleep(0.02)
+        assert serve.counts() == {"running": 2, "queued": 1}
+        gate.set()
+        for _ in range(200):
+            if all(serve._jobs[j]["state"] == "done" for j in ids):
+                break
+            time.sleep(0.02)
+        assert all(serve._jobs[j]["state"] == "done" for j in ids)
+    finally:
+        serve.configure_workers(1)
+
+
+def test_configure_workers_rejects_zero():
+    with pytest.raises(ValueError):
+        serve.configure_workers(0)
