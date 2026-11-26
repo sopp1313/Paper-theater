@@ -1,4 +1,4 @@
-import { jobFilesUrl, jobZipUrl } from '../lib/jobs'
+import { jobFilesUrl, jobZipUrl, type RunParams } from '../lib/jobs'
 import { useAppStore, type LambdaWeights } from '../store/useAppStore'
 import { useJobStore } from '../store/useJobStore'
 
@@ -108,12 +108,55 @@ function Downloads() {
   )
 }
 
+// 슬라이더 값이 지금 결과를 만든 설정과 같은지. 같으면 다시 돌릴 이유가 없다
+function sameParams(a: RunParams, b: RunParams): boolean {
+  return (
+    a.thetaDeg === b.thetaDeg &&
+    a.gapMm === b.gapMm &&
+    a.k === b.k &&
+    LAMBDA_SLIDERS.every(({ key }) => a.lambda[key] === b.lambda[key])
+  )
+}
+
+// 슬라이더 설정으로 같은 사진을 다시 돌린다. 범위는 scripts/serve.py 의 PARAM_RANGES 와 같다
+function RerunButton() {
+  const jobId = useAppStore((s) => s.jobId)
+  const changed = useAppStore(
+    (s) => s.baseline === null || !sameParams(s.runParams(), s.baseline.params),
+  )
+  const rerun = useJobStore((s) => s.rerun)
+  const rerunError = useJobStore((s) => s.rerunError)
+  const disabled = !jobId || !changed
+  return (
+    <div className="flex flex-col gap-2 pt-2">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => void rerun()}
+        className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-full bg-accent px-5 py-2.5 text-[15px] font-medium text-surface shadow-[0_3px_0_#8c2e1a] transition hover:brightness-105 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none disabled:hover:brightness-100"
+      >
+        이 설정으로 다시 돌리기
+      </button>
+      {!jobId && (
+        <span className="text-[13px] text-muted">사진을 올린 결과에서만 다시 돌릴 수 있어요</span>
+      )}
+      {rerunError && (
+        <span role="alert" className="text-[13px] text-accent">
+          {rerunError}
+        </span>
+      )}
+    </div>
+  )
+}
+
 export function ControlPanel() {
   const thetaDeg = useAppStore((s) => s.thetaDeg)
+  const gapMm = useAppStore((s) => s.gapMm)
   const k = useAppStore((s) => s.k)
   const maxK = useAppStore((s) => s.maxK)
   const lambda = useAppStore((s) => s.lambda)
   const setThetaDeg = useAppStore((s) => s.setThetaDeg)
+  const setGapMm = useAppStore((s) => s.setGapMm)
   const setK = useAppStore((s) => s.setK)
   const setLambda = useAppStore((s) => s.setLambda)
 
@@ -126,12 +169,23 @@ export function ControlPanel() {
           label="보는 각도"
           hint="옆으로 이만큼 비켜서 봐도 자연스럽게 보여요"
           value={thetaDeg}
-          min={0}
-          max={90}
+          min={5}
+          max={45}
           step={1}
           onChange={setThetaDeg}
           format={(v) => `${v.toFixed(0)}°`}
         />
+        <Slider
+          label="앞뒤 시트 간격"
+          hint="넓힐수록 입체감이 커지고 상자가 두꺼워져요"
+          value={gapMm}
+          min={6}
+          max={15}
+          step={0.5}
+          onChange={setGapMm}
+          format={(v) => `${v.toFixed(1)} mm`}
+        />
+        <hr className="my-1 border-line/50" />
         <Slider
           label="종이 장수"
           hint="많을수록 입체감이 커지고 자를 종이도 늘어요"
@@ -154,6 +208,7 @@ export function ControlPanel() {
             onChange={(value) => setLambda(key, value)}
           />
         ))}
+        <RerunButton />
       </fieldset>
     </aside>
   )
