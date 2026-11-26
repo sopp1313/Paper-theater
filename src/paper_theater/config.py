@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -873,8 +873,9 @@ class Config:
 def _load_overrides() -> dict[str, Any]:
     """환경변수로 값을 덮어쓴다. 실험용이며 커밋되는 값은 아니다.
 
-    PT_THETA_DEG, PT_DEVICE, PT_TAU 만 지원한다. 덮어쓴 값으로 지표를
-    보고하면 안 된다.
+    PT_THETA_DEG, PT_DEVICE, PT_TAU 와 웹 다시 돌리기 (scripts/serve.py) 가 넘기는
+    PT_GSTAR_MM, PT_LAMBDA_D · PT_LAMBDA_S · PT_LAMBDA_C · PT_LAMBDA_W (λ 절댓값) 만
+    지원한다. 덮어쓴 값으로 지표를 보고하면 안 된다.
     """
     out: dict[str, Any] = {}
     if (val := os.environ.get("PT_THETA_DEG")) is not None:
@@ -883,7 +884,21 @@ def _load_overrides() -> dict[str, Any]:
         out["device"] = val
     if (val := os.environ.get("PT_TAU")) is not None:
         out["tau"] = float(val)
+    if (val := os.environ.get("PT_GSTAR_MM")) is not None:
+        out["gstar_mm"] = float(val)
+    for env, name in _LAMBDA_ENV.items():
+        if (val := os.environ.get(env)) is not None:
+            out[name] = float(val)
     return out
+
+
+_LAMBDA_ENV = {
+    "PT_LAMBDA_D": "depth_distortion_weight",
+    "PT_LAMBDA_S": "seam_weight",
+    "PT_LAMBDA_C": "support_weight",
+    "PT_LAMBDA_W": "min_width_weight",
+}
+"""λ 덮어쓰기 환경변수 → :class:`OptimizationSpec` 필드."""
 
 
 def _build() -> Config:
@@ -891,7 +906,17 @@ def _build() -> Config:
     viewing = ViewingSpec(theta_deg=ov.get("theta_deg", ViewingSpec.theta_deg))
     runtime = RuntimeSpec(device=ov.get("device", RuntimeSpec.device))
     pixel = PixelSpec(merge_depth_range_tau=ov["tau"]) if "tau" in ov else PixelSpec()
-    return Config(viewing=viewing, runtime=runtime, pixel=pixel)
+    placement = PlacementSpec(gstar_mm=ov.get("gstar_mm", PlacementSpec.gstar_mm))
+    optimization = replace(
+        OptimizationSpec(), **{n: ov[n] for n in _LAMBDA_ENV.values() if n in ov}
+    )
+    return Config(
+        viewing=viewing,
+        runtime=runtime,
+        pixel=pixel,
+        placement=placement,
+        optimization=optimization,
+    )
 
 
 CFG: Config = _build()
