@@ -7,6 +7,7 @@
     python scripts/run_pipeline.py p054_portrait_cc0 --tau 0.1 --no-matte
     python scripts/run_pipeline.py p054_portrait_cc0 --split      # 순환 처리에 분할 선택지 (Y6-5)
     python scripts/run_pipeline.py p054_portrait_cc0 --no-fill-missed --no-merge-edge   # 예전 기본 (둘 다 끔)
+    python scripts/run_pipeline.py p054_portrait_cc0 --k 3        # 시트 수를 3 으로 고정 (웹 다시 돌리기)
 
 **목적은 결과가 아니라 인터페이스 오류를 찾는 것이다.** 단계마다 시간과 성공 여부, 단계 사이
 계약 검사 (크기 · id 집합 · 시트 번호) 를 ``pipeline_report.json`` 에 적는다. 단계가 실패하면
@@ -31,6 +32,7 @@
               ``--split`` 이면 분할 선택지를 켠다. 자르면 라벨맵 · 그래프가 바뀌고, 뒤 단계는
               자른 것을 쓴다 (labels.npy 를 자른 라벨맵으로 덮어쓰고, 분할 전은 labels_merged.npy)
     assign    시트 배정                 assign_cost → Ishikawa → 국소 탐색 (run_assign 과 같다)
+              ``--k`` 를 주면 그 K 하나로만 푼다 (기본은 1..상한 중 총비용이 가장 작은 K)
     place     시트별 z                  geometry.place.place   (실패하면 스텁 z)
               배치 후 비인접 간선 재검사 (geometry.recheck, #171). 실제 간격으로 겹쳐 보일 수 없는
               비인접 간선이 있으면 그 간선을 빼고 한 번 다시 배정 · 배치한다. 기록: ``n_redundant`` ·
@@ -52,6 +54,7 @@
 
 산출: ``data/out/pipeline/<id>/`` (커밋하지 않는다)
     pipeline_report.json   단계별 기록 + 계약 검사 + 불일치 목록 (``mismatches``)
+    params.json            이번 실행의 설정 — 웹 세부 조절 슬라이더가 읽는다 (:func:`run_params`)
     labels.npy · depth.npz · assignment.json · z.json   (labels.npy 는 assignment.json · SVG 와 같은 id.
                                                           분할했으면 자른 라벨맵)
     labels_merged.npy      분할 전 (병합 단계) 라벨맵 — 분할했을 때만
@@ -80,7 +83,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import numpy as np
 
-from paper_theater.config import CFG
+from paper_theater.config import CFG, OptimizationSpec
 
 OUT_DIR = CFG.data_out_dir / "pipeline"
 STAGES = (
@@ -170,6 +173,31 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def run_params(k: int | None) -> dict:
+    """이번 실행의 설정 (``params.json``). 웹이 슬라이더를 이 값에 놓고, 다시 돌릴 때 서버가 넘긴다.
+
+    θ · g* · λ 는 실제로 쓴 CFG 값이다 (scripts/serve.py 가 PT_* 환경변수로 덮어쓴다).
+    λ 는 config 기본값에 대한 배율로 적는다 — 슬라이더의 1.00 이 기본값이다.
+    ``k`` 는 고정한 시트 수, None 이면 K 를 골랐다는 뜻이다 (실제 장수는 index.json).
+    """
+    o, base = CFG.optimization, OptimizationSpec()
+    return {
+        "thetaDeg": CFG.viewing.theta_deg,
+        "gapMm": CFG.placement.gstar_mm,
+        "k": k,
+        "maxK": CFG.max_sheets_by_thickness,
+        "lambda": {
+            key: round(getattr(o, name) / getattr(base, name), 4)
+            for key, name in (
+                ("d", "depth_distortion_weight"),
+                ("s", "seam_weight"),
+                ("c", "support_weight"),
+                ("w", "min_width_weight"),
+            )
+        },
+    }
+
+
 def run(photo: Path, args) -> Report:
     from paper_theater.geometry.assembly import build_assembly
     from paper_theater.geometry.drawing import build_sheet_drawings
@@ -196,7 +224,9 @@ def run(photo: Path, args) -> Report:
         "merge_edge": args.merge_edge,
         "split": args.split,
         "cycles": args.cycles,
+        "k": args.k,
     }
+    _write(out / "params.json", json.dumps(run_params(args.k), indent=2) + "\n")
     S: dict = {}  # 단계 사이로 넘기는 값
 
     # -- segment -----------------------------------------------------------
@@ -336,7 +366,13 @@ def run(photo: Path, args) -> Report:
         )
 
     def assign(rec):
-        a = solve_assignment_curve(S["graph"], S["resolved"], S["groups"], S["labels"])
+        a = solve_assignment_curve(
+            S["graph"],
+            S["resolved"],
+            S["groups"],
+            S["labels"],
+            ks=None if args.k is None else [args.k],
+        )
         cost, found, full = a.cost, a.found, a.sheet
         ids = {v.region_id for v in S["graph"].vertices}
         if set(full) != ids:
@@ -704,6 +740,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="지지대 경로 (기본 CFG.drawing.support_route). occluded = 앞 시트에 가려지는 쪽 최단 경로 (#197)",
     )
     p.add_argument("--split", action="store_true", help="순환 처리에 분할 선택지를 켠다")
+    p.add_argument(
+        "--k",
+        type=int,
+        default=None,
+        help="시트 수 K 를 이 값으로 고정한다 (기본: 1..max_sheets_by_thickness 중 총비용 최소)",
+    )
     p.add_argument(
         "--cycles",
         choices=["greedy", "ilp"],
