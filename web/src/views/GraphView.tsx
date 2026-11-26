@@ -345,6 +345,11 @@ function GraphCanvas({ graph, info, scope, showDeleted, depthLayout, layout }: C
       return id === undefined ? NEUTRAL : color(id)
     }
 
+    // 사진 배경 맞춤: 캔버스에 맞춰 줄이고 가운데에 둔다. 아래 정점 고정 좌표도 이 값을 쓰므로 먼저 구한다
+    const fit = layout ? Math.min(WIDTH / layout.width, HEIGHT / layout.height) : 1
+    const offX = layout ? (WIDTH - layout.width * fit) / 2 : 0
+    const offY = layout ? (HEIGHT - layout.height * fit) / 2 : 0
+
     const nodes: SimNode[] = graph.vertices.map((v) => {
       const c = layout?.centroids.get(v.region_id)
       if (c) {
@@ -360,10 +365,7 @@ function GraphCanvas({ graph, info, scope, showDeleted, depthLayout, layout }: C
       .map((e) => ({ source: e.u, target: e.v, edge: e }))
 
     const root = svg.append('g')
-    // 사진 배경: 캔버스에 맞춰 줄이고 가운데에 둔다. 확대 · 이동은 사진과 함께 움직인다
-    const fit = layout ? Math.min(WIDTH / layout.width, HEIGHT / layout.height) : 1
-    const offX = layout ? (WIDTH - layout.width * fit) / 2 : 0
-    const offY = layout ? (HEIGHT - layout.height * fit) / 2 : 0
+    // 사진 배경. 확대 · 이동은 사진과 함께 움직인다
     if (layout) {
       root
         .append('image')
