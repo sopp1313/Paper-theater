@@ -30,9 +30,10 @@ export interface JobIndex {
 /** 작업을 돌린 설정 (params.json, scripts/run_pipeline.py 의 run_params). 다시 돌릴 때도 이 모양으로 보낸다 */
 export interface RunParams {
   thetaDeg: number
-  /** 가림이 있는 두 시트 사이 간격 상한 g* [mm] */
+  /** 가림이 있는 두 시트 사이 간격 상한 g* [mm]. 웹 간격 슬라이더는 미리보기 전용이라 다시 돌릴 때는 원래 값을 보낸다 */
   gapMm: number
-  /** 고정한 시트 수. null 이면 파이프라인이 비용이 가장 작은 K 를 골랐다 */
+  /** 시트 수 상한 K. 빈 시트는 빠지므로 실제 장수 (index.json) 는 더 적을 수 있다.
+   *  null 이면 파이프라인이 비용이 가장 작은 K 를 골랐다 */
   k: number | null
   /** config 기본값에 곱하는 배율. 1 이 기본값 */
   lambda: LambdaWeights

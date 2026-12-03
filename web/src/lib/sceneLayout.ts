@@ -16,11 +16,12 @@ export interface SheetPlacement {
 /** z 가 없는 입력에서 시트 사이를 벌리는 간격. 파이프라인 z 가 들어오면 쓰이지 않는다. */
 export const FALLBACK_GAP_MM = 3.5
 
-export function placeSheets(parts: DrawingPart[]): SheetPlacement[] {
+/** gapScale: 앞뒤 시트 간격 미리보기 배율 (슬라이더 간격 / 결과를 만든 간격). 1 이면 파이프라인 z 그대로 */
+export function placeSheets(parts: DrawingPart[], gapScale = 1): SheetPlacement[] {
   return parts
     .filter((p) => p.kind === 'sheet' && p.sheet !== null)
     .map((part) => {
-      const z = -(part.zMm ?? (part.sheet ?? 0) * FALLBACK_GAP_MM)
+      const z = -(part.zMm ?? (part.sheet ?? 0) * FALLBACK_GAP_MM) * gapScale
       return { part, z, center: [0, part.heightMm / 2, z] as [number, number, number] }
     })
 }

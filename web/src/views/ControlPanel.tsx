@@ -6,6 +6,8 @@ interface SliderProps {
   label: string
   /** 라벨 아래 한 줄 설명. 기호 대신 사용자가 보는 변화로 쓴다 */
   hint: string
+  /** 설명 아래 한 줄 더. 슬라이더를 쓸 때 알아 둘 점 */
+  note?: string
   value: number
   min: number
   max: number
@@ -14,7 +16,7 @@ interface SliderProps {
   format?: (value: number) => string
 }
 
-function Slider({ label, hint, value, min, max, step, onChange, format }: SliderProps) {
+function Slider({ label, hint, note, value, min, max, step, onChange, format }: SliderProps) {
   const display = format ? format(value) : value.toFixed(2)
   return (
     <label className="flex flex-col gap-2 text-[15px]">
@@ -23,6 +25,7 @@ function Slider({ label, hint, value, min, max, step, onChange, format }: Slider
         <span className="font-medium text-accent">{display}</span>
       </span>
       <span className="-mt-1 text-[13px] text-muted">{hint}</span>
+      {note && <span className="-mt-1.5 text-[13px] text-muted">{note}</span>}
       <input
         type="range"
         min={min}
@@ -108,11 +111,11 @@ function Downloads() {
   )
 }
 
-// 슬라이더 값이 지금 결과를 만든 설정과 같은지. 같으면 다시 돌릴 이유가 없다
+// 슬라이더 값이 지금 결과를 만든 설정과 같은지. 같으면 다시 돌릴 이유가 없다.
+// 간격은 미리보기 전용이라 (runParams 가 원래 값을 보낸다) 비교하지 않는다
 function sameParams(a: RunParams, b: RunParams): boolean {
   return (
     a.thetaDeg === b.thetaDeg &&
-    a.gapMm === b.gapMm &&
     a.k === b.k &&
     LAMBDA_SLIDERS.every(({ key }) => a.lambda[key] === b.lambda[key])
   )
@@ -154,6 +157,7 @@ export function ControlPanel() {
   const gapMm = useAppStore((s) => s.gapMm)
   const k = useAppStore((s) => s.k)
   const maxK = useAppStore((s) => s.maxK)
+  const nSheets = useAppStore((s) => s.baseline?.nSheets ?? null)
   const lambda = useAppStore((s) => s.lambda)
   const setThetaDeg = useAppStore((s) => s.setThetaDeg)
   const setGapMm = useAppStore((s) => s.setGapMm)
@@ -178,6 +182,7 @@ export function ControlPanel() {
         <Slider
           label="앞뒤 시트 간격"
           hint="넓힐수록 입체감이 커지고 상자가 두꺼워져요"
+          note="3D 화면에서만 보여 주고, 출력물엔 반영되지 않아요"
           value={gapMm}
           min={6}
           max={15}
@@ -187,14 +192,15 @@ export function ControlPanel() {
         />
         <hr className="my-1 border-line/50" />
         <Slider
-          label="종이 장수"
-          hint="많을수록 입체감이 커지고 자를 종이도 늘어요"
+          label="최대 종이 장수"
+          hint="이만큼까지 나눠요. 덜 써도 되면 더 적은 장수로 만들어요"
+          note={nSheets === null ? undefined : `이번 결과는 ${nSheets}장이에요`}
           value={k}
           min={1}
           max={maxK}
           step={1}
           onChange={setK}
-          format={(v) => v.toFixed(0)}
+          format={(v) => `${v.toFixed(0)}장까지`}
         />
         {LAMBDA_SLIDERS.map(({ key, label, hint }) => (
           <Slider

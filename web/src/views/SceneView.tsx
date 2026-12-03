@@ -6,7 +6,7 @@ import { loadDrawingFromUrl, type DrawingSet } from '../lib/drawing'
 import { jobFilesUrl } from '../lib/jobs'
 import { partColor } from '../lib/drawingLayout'
 import { cameraDistance, orbitLimits, placeSheets, type SheetPlacement } from '../lib/sceneLayout'
-import { useAppStore } from '../store/useAppStore'
+import { selectGapScale, useAppStore } from '../store/useAppStore'
 
 // J6-6 3D 뷰 최소 기능. 시트를 z 에 띄우고, 인쇄 그림 (print_NN.png) 을 입히고, 관람 각도를 θ 로 제한한다.
 // 시트 표시 여부는 도면 뷰와 같은 스토어 layerVisibility (키 'sheet-N') 를 쓴다.
@@ -72,7 +72,8 @@ function Sheet({ placed }: { placed: SheetPlacement }) {
 
 function Scene({ drawing }: { drawing: DrawingSet }) {
   const thetaDeg = useAppStore((s) => s.thetaDeg)
-  const placed = useMemo(() => placeSheets(drawing.parts), [drawing])
+  const gapScale = useAppStore(selectGapScale)
+  const placed = useMemo(() => placeSheets(drawing.parts, gapScale), [drawing, gapScale])
   const limits = orbitLimits(thetaDeg)
 
   const zs = placed.map((p) => p.z)
